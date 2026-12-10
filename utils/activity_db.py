@@ -92,6 +92,7 @@ class ActivityDB:
                     channel_id TEXT NOT NULL,
                     channel_name TEXT NOT NULL DEFAULT '',
                     last_message_id INTEGER NOT NULL DEFAULT 0,
+                    cursor_before_id INTEGER NOT NULL DEFAULT 0,
                     cutoff_message_id INTEGER NOT NULL DEFAULT 0,
                     messages_scanned INTEGER NOT NULL DEFAULT 0,
                     completed INTEGER NOT NULL DEFAULT 0,
@@ -103,10 +104,14 @@ class ActivityDB:
                     ON member_daily (guild_id, day);
                 """
             )
-            # Migration for existing DBs missing first_message_date column
+            # Migrations for existing DBs
             cols = {row["name"] for row in conn.execute("PRAGMA table_info(member_stats)").fetchall()}
             if "first_message_date" not in cols:
                 conn.execute("ALTER TABLE member_stats ADD COLUMN first_message_date TEXT")
+
+            bf_cols = {row["name"] for row in conn.execute("PRAGMA table_info(channel_backfill_state)").fetchall()}
+            if "cursor_before_id" not in bf_cols:
+                conn.execute("ALTER TABLE channel_backfill_state ADD COLUMN cursor_before_id INTEGER NOT NULL DEFAULT 0")
 
             now_iso = datetime.now(VN_TZ).isoformat()
             conn.execute(
@@ -160,17 +165,18 @@ class ActivityDB:
         cutoff_message_id: int,
     ) -> dict[str, Any]:
         now_iso = datetime.now(VN_TZ).isoformat()
+        initial_cursor = int(cutoff_message_id) + 1
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
                 INSERT OR IGNORE INTO channel_backfill_state
-                    (guild_id, channel_id, channel_name, last_message_id, cutoff_message_id, messages_scanned, completed, updated_at)
-                VALUES (?, ?, ?, 0, ?, 0, 0, ?)
+                    (guild_id, channel_id, channel_name, last_message_id, cursor_before_id, cutoff_message_id, messages_scanned, completed, updated_at)
+                VALUES (?, ?, ?, 0, ?, ?, 0, 0, ?)
                 """,
-                (str(guild_id), str(channel_id), channel_name, int(cutoff_message_id), now_iso),
+                (str(guild_id), str(channel_id), channel_name, initial_cursor, int(cutoff_message_id), now_iso),
             )
             row = conn.execute(
-                "SELECT last_message_id, cutoff_message_id, messages_scanned, completed "
+                "SELECT last_message_id, cursor_before_id, cutoff_message_id, messages_scanned, completed "
                 "FROM channel_backfill_state WHERE guild_id = ? AND channel_id = ?",
                 (str(guild_id), str(channel_id)),
             ).fetchone()
@@ -188,11 +194,11 @@ class ActivityDB:
         daily_counts: dict[tuple[str, str], int],
         hourly_counts: dict[int, int],
         channel_msg_delta: int,
-        last_message_id: int,
+        cursor_before_id: int,
         scanned_delta: int,
         completed: bool = False,
     ) -> None:
-        """Atomically persist one backfill batch and update the channel cursor."""
+        """Atomically persist one backward-scan backfill batch and update the channel cursor."""
         g_id = str(guild_id)
         ch_id = str(channel_id)
         now_iso = datetime.now(VN_TZ).isoformat()
@@ -276,7 +282,10 @@ class ActivityDB:
                 """
                 UPDATE channel_backfill_state
                 SET channel_name = ?,
-                    last_message_id = CASE WHEN ? > last_message_id THEN ? ELSE last_message_id END,
+                    cursor_before_id = CASE
+                        WHEN ? > 0 AND (cursor_before_id = 0 OR ? < cursor_before_id) THEN ?
+                        ELSE cursor_before_id
+                    END,
                     messages_scanned = messages_scanned + ?,
                     completed = CASE WHEN ? = 1 THEN 1 ELSE completed END,
                     updated_at = ?
@@ -284,8 +293,9 @@ class ActivityDB:
                 """,
                 (
                     channel_name,
-                    int(last_message_id),
-                    int(last_message_id),
+                    int(cursor_before_id),
+                    int(cursor_before_id),
+                    int(cursor_before_id),
                     int(scanned_delta),
                     1 if completed else 0,
                     now_iso,

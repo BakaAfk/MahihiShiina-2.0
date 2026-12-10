@@ -1,27 +1,38 @@
-"""Background listener + resumable historical backfill across ALL server channels.
+"""Background listener + Discord-safe, resumable historical backfill across ALL server channels.
 
-Tracks aggregate metrics across every readable channel (public & private, text channels,
-voice text chats, stage text chats, forum threads, public & private archived threads):
-- Ignores bots and DMs.
-- Never stores message content (only numeric counts, dates, hours, and voice durations).
+Designed to safely backfill large servers (~1M+ messages) without triggering rate limits,
+Cloudflare bans, command lag, or memory spikes:
+- Explicit 100-message pages with conservative per-page pacing (~0.75 req/s, < 1.5% of global limit).
+- Walks backward (newest -> oldest) so recent 14-day stats appear within minutes while older history
+  continues filling safely in the background.
+- Disjoint Discord Snowflake boundary guarantees zero double-counting with live messages.
+- Adaptive exponential backoff on HTTP 429 / 5xx and immediate skip on 401/403/404 (never repeats invalid requests).
+- Pause / resume / rescan controls via `/sync_history` (`/backfill`).
 """
 
 from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import random
 import time
 from typing import Any
 
 import disnake
 from disnake.ext import commands, tasks
 
+import config
 from utils.activity_db import VN_TZ, get_activity_db
 from utils.ui import Theme, info_embed, make_embed, send_error, success_embed
 
+PAGE_SIZE = 100
+FLUSH_EVERY_PAGES = 5
+CHANNEL_COOLDOWN_SECONDS = 2.0
+MAX_CONSECUTIVE_ERRORS = 5
+
 
 class ActivityTracker(commands.Cog):
-    """Tracks live activity and backfills full historical message stats across all channels."""
+    """Tracks live activity and safely backfills full historical message stats across all channels."""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -31,6 +42,7 @@ class ActivityTracker(commands.Cog):
         self.live_boundaries: dict[int, int] = {}
         self.backfill_tasks: dict[int, asyncio.Task] = {}
         self.backfill_running: dict[int, bool] = {}
+        self.backfill_paused: dict[int, bool] = {}
         self.flush_voice_sessions.start()
 
     def cog_unload(self):
@@ -39,6 +51,10 @@ class ActivityTracker(commands.Cog):
             if not task.done():
                 task.cancel()
         self._flush_all_sync()
+
+    def _page_delay(self) -> float:
+        base = float(getattr(config, "BACKFILL_PAGE_DELAY", 1.25))
+        return max(0.5, base) + random.uniform(0.0, 0.25)
 
     def _flush_all_sync(self) -> None:
         now = time.time()
@@ -60,6 +76,7 @@ class ActivityTracker(commands.Cog):
         existing = self.backfill_tasks.get(guild.id)
         if existing is not None and not existing.done():
             return False
+        self.backfill_paused[guild.id] = False
         self.backfill_tasks[guild.id] = asyncio.create_task(self._backfill_guild_history(guild))
         return True
 
@@ -82,7 +99,7 @@ class ActivityTracker(commands.Cog):
                 seen.add(ch.id)
                 targets.append(ch)
 
-        # 1) All Text Channels (both public & private) + active & archived (public & private) threads
+        # 1) All Text Channels (public & private) + active & archived threads
         for ch in guild.text_channels:
             if not self._can_read_history(guild, ch):
                 continue
@@ -97,6 +114,7 @@ class ActivityTracker(commands.Cog):
                     async for th in ch.archived_threads(limit=None, private=is_private):
                         if self._can_read_history(guild, th):
                             _add(th)
+                    await asyncio.sleep(0.4)
                 except (disnake.Forbidden, disnake.HTTPException):
                     pass
 
@@ -111,6 +129,7 @@ class ActivityTracker(commands.Cog):
                 async for th in forum.archived_threads(limit=None):
                     if self._can_read_history(guild, th):
                         _add(th)
+                await asyncio.sleep(0.4)
             except (disnake.Forbidden, disnake.HTTPException):
                 pass
 
@@ -137,8 +156,8 @@ class ActivityTracker(commands.Cog):
         if state["completed"]:
             return 0
 
-        last_id = int(state["last_message_id"])
         cutoff_id = int(state["cutoff_message_id"]) or boundary_snowflake
+        cursor_before_id = int(state["cursor_before_id"]) or (cutoff_id + 1)
 
         parent_obj = channel.parent if isinstance(channel, disnake.Thread) else channel
         record_channel_id = parent_obj.id if parent_obj else channel.id
@@ -149,14 +168,12 @@ class ActivityTracker(commands.Cog):
         hourly_counts: dict[int, int] = {}
         channel_msg_delta = 0
         batch_scanned = 0
+        pages_since_flush = 0
         total_scanned_channel = 0
-        newest_id = last_id
-
-        after_obj = disnake.Object(id=last_id) if last_id > 0 else None
-        before_obj = disnake.Object(id=cutoff_id + 1)
+        consecutive_errors = 0
 
         async def _flush(mark_completed: bool = False):
-            nonlocal member_counts, daily_counts, hourly_counts, channel_msg_delta, batch_scanned
+            nonlocal member_counts, daily_counts, hourly_counts, channel_msg_delta, batch_scanned, pages_since_flush
             if batch_scanned == 0 and not mark_completed:
                 return
             await asyncio.to_thread(
@@ -170,7 +187,7 @@ class ActivityTracker(commands.Cog):
                 daily_counts=daily_counts,
                 hourly_counts=hourly_counts,
                 channel_msg_delta=channel_msg_delta,
-                last_message_id=newest_id,
+                cursor_before_id=cursor_before_id,
                 scanned_delta=batch_scanned,
                 completed=mark_completed,
             )
@@ -179,53 +196,102 @@ class ActivityTracker(commands.Cog):
             hourly_counts = {}
             channel_msg_delta = 0
             batch_scanned = 0
+            pages_since_flush = 0
 
         try:
-            async for message in channel.history(
-                limit=None,
-                after=after_obj,
-                before=before_obj,
-                oldest_first=True,
-            ):
-                newest_id = max(newest_id, message.id)
-                batch_scanned += 1
-                total_scanned_channel += 1
-
-                if not message.author.bot:
-                    uid = str(message.author.id)
-                    dt_vn = message.created_at.astimezone(VN_TZ)
-                    day = dt_vn.strftime("%Y-%m-%d")
-                    hour = dt_vn.hour
-                    ts = int(dt_vn.timestamp())
-
-                    m_entry = member_counts.get(uid)
-                    if m_entry is None:
-                        member_counts[uid] = {
-                            "count": 1,
-                            "first_day": day,
-                            "last_day": day,
-                            "last_ts": ts,
-                        }
-                    else:
-                        m_entry["count"] += 1
-                        if day < m_entry["first_day"]:
-                            m_entry["first_day"] = day
-                        if day > m_entry["last_day"]:
-                            m_entry["last_day"] = day
-                        if ts > m_entry["last_ts"]:
-                            m_entry["last_ts"] = ts
-
-                    daily_counts[(uid, day)] = daily_counts.get((uid, day), 0) + 1
-                    hourly_counts[hour] = hourly_counts.get(hour, 0) + 1
-                    channel_msg_delta += 1
-
-                if batch_scanned >= 500:
+            while True:
+                if self.backfill_paused.get(guild.id):
                     await _flush(mark_completed=False)
-                    await asyncio.sleep(0.25)
+                    return total_scanned_channel
 
-            await _flush(mark_completed=True)
-        except (disnake.Forbidden, disnake.NotFound):
-            await _flush(mark_completed=True)
+                try:
+                    page = await channel.history(
+                        limit=PAGE_SIZE,
+                        before=disnake.Object(id=cursor_before_id),
+                        oldest_first=False,
+                    ).flatten()
+                    consecutive_errors = 0
+                except (disnake.Forbidden, disnake.NotFound):
+                    # Never retry 403/404 to stay well clear of Discord's invalid-request limit.
+                    await _flush(mark_completed=True)
+                    return total_scanned_channel
+                except disnake.HTTPException as exc:
+                    if exc.status in (401, 403, 404):
+                        await _flush(mark_completed=True)
+                        return total_scanned_channel
+
+                    consecutive_errors += 1
+                    await _flush(mark_completed=False)
+                    if consecutive_errors >= MAX_CONSECUTIVE_ERRORS:
+                        print(
+                            f"[ActivityBackfill] Tạm dừng quét kênh #{channel.name} sau {consecutive_errors} "
+                            f"lỗi HTTP liên tiếp (HTTP {exc.status})."
+                        )
+                        return total_scanned_channel
+
+                    retry_after = getattr(exc, "retry_after", None)
+                    backoff = (float(retry_after) + 5.0) if retry_after else min(60.0, 10.0 * (2 ** (consecutive_errors - 1)))
+                    print(f"[ActivityBackfill] HTTP {exc.status} tại #{channel.name}, chờ {backoff:.1f}s rồi thử lại...")
+                    await asyncio.sleep(backoff)
+                    continue
+
+                if not page:
+                    await _flush(mark_completed=True)
+                    break
+
+                oldest_in_page = cursor_before_id
+                for message in page:
+                    if message.id < oldest_in_page:
+                        oldest_in_page = message.id
+                    batch_scanned += 1
+                    total_scanned_channel += 1
+
+                    if not message.author.bot:
+                        uid = str(message.author.id)
+                        dt_vn = message.created_at.astimezone(VN_TZ)
+                        day = dt_vn.strftime("%Y-%m-%d")
+                        hour = dt_vn.hour
+                        ts = int(dt_vn.timestamp())
+
+                        m_entry = member_counts.get(uid)
+                        if m_entry is None:
+                            member_counts[uid] = {
+                                "count": 1,
+                                "first_day": day,
+                                "last_day": day,
+                                "last_ts": ts,
+                            }
+                        else:
+                            m_entry["count"] += 1
+                            if day < m_entry["first_day"]:
+                                m_entry["first_day"] = day
+                            if day > m_entry["last_day"]:
+                                m_entry["last_day"] = day
+                            if ts > m_entry["last_ts"]:
+                                m_entry["last_ts"] = ts
+
+                        daily_counts[(uid, day)] = daily_counts.get((uid, day), 0) + 1
+                        hourly_counts[hour] = hourly_counts.get(hour, 0) + 1
+                        channel_msg_delta += 1
+
+                # Advance backward cursor safely
+                if oldest_in_page >= cursor_before_id:
+                    await _flush(mark_completed=True)
+                    break
+                cursor_before_id = oldest_in_page
+                pages_since_flush += 1
+
+                reached_start = len(page) < PAGE_SIZE
+                if reached_start:
+                    await _flush(mark_completed=True)
+                    break
+
+                if pages_since_flush >= FLUSH_EVERY_PAGES:
+                    await _flush(mark_completed=False)
+
+                # Safe pacing between every single 100-message HTTP page
+                await asyncio.sleep(self._page_delay())
+
         except asyncio.CancelledError:
             await _flush(mark_completed=False)
             raise
@@ -242,14 +308,17 @@ class ActivityTracker(commands.Cog):
             channels = await self._collect_scannable_channels(guild)
             total_new = 0
             for ch in channels:
+                if self.backfill_paused.get(guild.id):
+                    break
                 scanned = await self._backfill_single_channel(guild, ch, boundary)
                 total_new += scanned
                 if scanned > 0:
-                    await asyncio.sleep(0.2)
+                    await asyncio.sleep(CHANNEL_COOLDOWN_SECONDS)
             if total_new > 0:
+                status_note = "đã tạm dừng" if self.backfill_paused.get(guild.id) else "hoàn tất"
                 print(
-                    f"[ActivityBackfill] Hoàn tất đồng bộ lịch sử toàn bộ kênh cho {guild.name}: "
-                    f"+{total_new:,} tin nhắn từ {len(channels)} kênh/thread."
+                    f"[ActivityBackfill] Đợt đồng bộ lịch sử cho {guild.name} {status_note}: "
+                    f"+{total_new:,} tin nhắn."
                 )
         except asyncio.CancelledError:
             return
@@ -263,7 +332,6 @@ class ActivityTracker(commands.Cog):
         now = time.time()
         for guild in self.bot.guilds:
             await asyncio.to_thread(self._ensure_boundary, guild.id)
-            # Seed active voice sessions across ALL voice/stage channels (except AFK channel)
             afk_id = guild.afk_channel.id if guild.afk_channel else None
             for vc in list(guild.voice_channels) + list(getattr(guild, "stage_channels", [])):
                 if afk_id and vc.id == afk_id:
@@ -272,7 +340,8 @@ class ActivityTracker(commands.Cog):
                     if not member.bot:
                         self.voice_sessions.setdefault((guild.id, member.id), now)
 
-            self._start_backfill_for_guild(guild)
+            if not self.backfill_paused.get(guild.id, False):
+                self._start_backfill_for_guild(guild)
 
     @commands.Cog.listener()
     async def on_message(self, message: disnake.Message):
@@ -345,7 +414,21 @@ class ActivityTracker(commands.Cog):
         if not inter.guild:
             return
 
+        if action == "pause":
+            self.backfill_paused[inter.guild.id] = True
+            await inter.response.send_message(
+                embed=info_embed(
+                    "Đã yêu cầu tạm dừng đồng bộ",
+                    "Tiến trình quét lịch sử sẽ lưu checkpoint trang hiện tại và dừng lại an toàn. "
+                    "Dùng `/sync_history start` để tiếp tục từ đúng điểm đã dừng.",
+                    requester=inter.author,
+                ),
+                ephemeral=True,
+            )
+            return
+
         if action == "rescan":
+            self.backfill_paused[inter.guild.id] = False
             existing = self.backfill_tasks.pop(inter.guild.id, None)
             if existing is not None and not existing.done():
                 existing.cancel()
@@ -360,7 +443,7 @@ class ActivityTracker(commands.Cog):
             await inter.response.send_message(
                 embed=success_embed(
                     "Đã đặt lại và quét lại toàn bộ lịch sử",
-                    "Bot đang đồng bộ lại số liệu tin nhắn từ đầu trên toàn bộ kênh (cả public và private) và giữ nguyên thời gian Voice.",
+                    "Bot đang đồng bộ chậm và an toàn từ mới đến cũ trên toàn bộ kênh (giữ nguyên thời gian Voice).",
                     requester=inter.author,
                 ),
                 ephemeral=True,
@@ -368,11 +451,12 @@ class ActivityTracker(commands.Cog):
             return
 
         if action == "start":
+            self.backfill_paused[inter.guild.id] = False
             started = self._start_backfill_for_guild(inter.guild)
             if started:
                 embed = success_embed(
-                    "Đã khởi chạy đồng bộ lịch sử",
-                    "Bot đang quét ngầm toàn bộ các kênh/thread chưa hoàn tất (cả public và private) từ lúc lập server tới hiện tại.",
+                    "Đã tiếp tục đồng bộ lịch sử",
+                    "Bot đang quét ngầm an toàn (~100 tin nhắn / 1.3 giây) từ mới đến cũ trên các kênh chưa hoàn tất.",
                     requester=inter.author,
                 )
             else:
@@ -386,17 +470,24 @@ class ActivityTracker(commands.Cog):
 
         summary = await asyncio.to_thread(self.db.get_backfill_summary, inter.guild.id)
         running = bool(self.backfill_running.get(inter.guild.id, False))
-        status_text = (
-            "Đang quét ngầm..."
-            if running
-            else ("Hoàn tất toàn bộ kênh đã quét" if summary["completed_all"] else "Chưa hoàn tất")
-        )
+        paused = bool(self.backfill_paused.get(inter.guild.id, False))
+        delay = float(getattr(config, "BACKFILL_PAGE_DELAY", 1.25))
+
+        if paused:
+            status_text = "Đang tạm dừng (có thể tiếp tục bằng /sync_history start)"
+        elif running:
+            status_text = f"Đang quét an toàn (~100 tin / {delay:.2f}s)"
+        elif summary["completed_all"]:
+            status_text = "Hoàn tất toàn bộ kênh đã quét"
+        else:
+            status_text = "Chưa hoàn tất"
+
         embed = make_embed(
             title="Trạng thái đồng bộ lịch sử tin nhắn",
             color=Theme.INFO,
             requester=inter.author,
         )
-        embed.add_field(name="Trạng thái", value=status_text, inline=True)
+        embed.add_field(name="Trạng thái", value=status_text, inline=False)
         embed.add_field(
             name="Kênh / Thread đã hoàn tất",
             value=f"`{summary['completed_channels']} / {summary['tracked_channels']}`",
@@ -412,7 +503,7 @@ class ActivityTracker(commands.Cog):
 
     @commands.slash_command(
         name="sync_history",
-        description="Xem tiến độ hoặc đồng bộ lịch sử tin nhắn toàn bộ kênh vào DB (Admin)",
+        description="Quản lý tiến trình đồng bộ lịch sử tin nhắn an toàn vào DB (Admin)",
     )
     @commands.has_permissions(administrator=True)
     async def sync_history(
@@ -420,15 +511,15 @@ class ActivityTracker(commands.Cog):
         inter: disnake.ApplicationCommandInteraction,
         action: str = commands.Param(
             default="status",
-            choices=["status", "start", "rescan"],
-            description="status: xem tiến độ | start: quét kênh mới | rescan: quét lại sạch từ đầu",
+            choices=["status", "start", "pause", "rescan"],
+            description="status: xem tiến độ | start: chạy tiếp | pause: tạm dừng | rescan: quét lại từ đầu",
         ),
     ):
         await self._run_sync_history(inter, action)
 
     @commands.slash_command(
         name="backfill",
-        description="Alias của /sync_history — Đồng bộ lịch sử tin nhắn toàn bộ kênh (Admin)",
+        description="Alias của /sync_history — Quản lý đồng bộ lịch sử tin nhắn an toàn (Admin)",
     )
     @commands.has_permissions(administrator=True)
     async def backfill(
@@ -436,8 +527,8 @@ class ActivityTracker(commands.Cog):
         inter: disnake.ApplicationCommandInteraction,
         action: str = commands.Param(
             default="status",
-            choices=["status", "start", "rescan"],
-            description="status: xem tiến độ | start: quét kênh mới | rescan: quét lại sạch từ đầu",
+            choices=["status", "start", "pause", "rescan"],
+            description="status: xem tiến độ | start: chạy tiếp | pause: tạm dừng | rescan: quét lại từ đầu",
         ),
     ):
         await self._run_sync_history(inter, action)
