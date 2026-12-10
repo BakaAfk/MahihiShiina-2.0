@@ -1,10 +1,9 @@
-"""Background listener + resumable historical backfill for public-safe server activity.
+"""Background listener + resumable historical backfill across ALL server channels.
 
-Strict privacy rules:
+Tracks aggregate metrics across every readable channel (public & private, text channels,
+voice text chats, stage text chats, forum threads, public & private archived threads):
 - Ignores bots and DMs.
-- Ignores sensitive channels (VENT_CHANNEL_ID, LOG_CHANNEL_ID, DM_DUMP_CHANNEL_ID) and all their threads.
-- Only records channel names in public_channel_stats if @everyone can view the channel.
-- Never stores message content.
+- Never stores message content (only numeric counts, dates, hours, and voice durations).
 """
 
 from __future__ import annotations
@@ -17,45 +16,12 @@ from typing import Any
 import disnake
 from disnake.ext import commands, tasks
 
-import config
 from utils.activity_db import VN_TZ, get_activity_db
 from utils.ui import Theme, info_embed, make_embed, send_error, success_embed
 
 
-def _excluded_channel_ids() -> set[int]:
-    return {
-        config.VENT_CHANNEL_ID,
-        config.LOG_CHANNEL_ID,
-        config.DM_DUMP_CHANNEL_ID,
-    }
-
-
-def is_excluded_channel(channel: disnake.abc.GuildChannel | disnake.Thread) -> bool:
-    excluded = _excluded_channel_ids()
-    if channel.id in excluded:
-        return True
-    if isinstance(channel, disnake.Thread) and channel.parent_id in excluded:
-        return True
-    return False
-
-
-def is_public_channel(channel: disnake.abc.GuildChannel | disnake.Thread) -> bool:
-    if is_excluded_channel(channel):
-        return False
-    parent = channel.parent if isinstance(channel, disnake.Thread) else channel
-    if parent is None or not hasattr(parent, "guild"):
-        return False
-    if parent.id in _excluded_channel_ids():
-        return False
-    try:
-        perms = parent.permissions_for(parent.guild.default_role)
-        return bool(perms.view_channel)
-    except Exception:
-        return False
-
-
 class ActivityTracker(commands.Cog):
-    """Tracks live activity and backfills full historical message stats since server creation."""
+    """Tracks live activity and backfills full historical message stats across all channels."""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -97,43 +63,68 @@ class ActivityTracker(commands.Cog):
         self.backfill_tasks[guild.id] = asyncio.create_task(self._backfill_guild_history(guild))
         return True
 
-    async def _collect_scannable_channels(self, guild: disnake.Guild) -> list[disnake.TextChannel | disnake.Thread]:
+    def _can_read_history(self, guild: disnake.Guild, channel) -> bool:
         me = guild.me
-        targets: list[disnake.TextChannel | disnake.Thread] = []
+        if me is None:
+            return True
+        try:
+            perms = channel.permissions_for(me)
+            return bool(perms.view_channel and perms.read_message_history)
+        except Exception:
+            return False
+
+    async def _collect_scannable_channels(self, guild: disnake.Guild) -> list[Any]:
+        targets: list[Any] = []
         seen: set[int] = set()
 
-        for ch in guild.text_channels:
-            if is_excluded_channel(ch):
-                continue
-            if me is not None:
-                perms = ch.permissions_for(me)
-                if not (perms.view_channel and perms.read_message_history):
-                    continue
+        def _add(ch) -> None:
             if ch.id not in seen:
                 seen.add(ch.id)
                 targets.append(ch)
 
-            # Active threads in this channel
-            for th in getattr(ch, "threads", []):
-                if th.id not in seen and not is_excluded_channel(th):
-                    seen.add(th.id)
-                    targets.append(th)
+        # 1) All Text Channels (both public & private) + active & archived (public & private) threads
+        for ch in guild.text_channels:
+            if not self._can_read_history(guild, ch):
+                continue
+            _add(ch)
 
-            # Public archived threads (safe, ignores private threads)
+            for th in getattr(ch, "threads", []):
+                if self._can_read_history(guild, th):
+                    _add(th)
+
+            for is_private in (False, True):
+                try:
+                    async for th in ch.archived_threads(limit=None, private=is_private):
+                        if self._can_read_history(guild, th):
+                            _add(th)
+                except (disnake.Forbidden, disnake.HTTPException):
+                    pass
+
+        # 2) Forum Channels (active & archived threads)
+        for forum in getattr(guild, "forum_channels", []):
+            if not self._can_read_history(guild, forum):
+                continue
+            for th in getattr(forum, "threads", []):
+                if self._can_read_history(guild, th):
+                    _add(th)
             try:
-                async for th in ch.archived_threads(limit=None, private=False):
-                    if th.id not in seen and not is_excluded_channel(th):
-                        seen.add(th.id)
-                        targets.append(th)
+                async for th in forum.archived_threads(limit=None):
+                    if self._can_read_history(guild, th):
+                        _add(th)
             except (disnake.Forbidden, disnake.HTTPException):
                 pass
+
+        # 3) Voice & Stage Channels (text-in-voice messages)
+        for vc in list(guild.voice_channels) + list(getattr(guild, "stage_channels", [])):
+            if hasattr(vc, "history") and self._can_read_history(guild, vc):
+                _add(vc)
 
         return targets
 
     async def _backfill_single_channel(
         self,
         guild: disnake.Guild,
-        channel: disnake.TextChannel | disnake.Thread,
+        channel: Any,
         boundary_snowflake: int,
     ) -> int:
         state = await asyncio.to_thread(
@@ -149,15 +140,14 @@ class ActivityTracker(commands.Cog):
         last_id = int(state["last_message_id"])
         cutoff_id = int(state["cutoff_message_id"]) or boundary_snowflake
 
-        public_ch = is_public_channel(channel)
         parent_obj = channel.parent if isinstance(channel, disnake.Thread) else channel
-        public_channel_id = parent_obj.id if (public_ch and parent_obj) else None
-        public_channel_name = getattr(parent_obj, "name", None) if (public_ch and parent_obj) else None
+        record_channel_id = parent_obj.id if parent_obj else channel.id
+        record_channel_name = getattr(parent_obj, "name", None) or channel.name
 
         member_counts: dict[str, dict[str, Any]] = {}
         daily_counts: dict[tuple[str, str], int] = {}
         hourly_counts: dict[int, int] = {}
-        public_msg_delta = 0
+        channel_msg_delta = 0
         batch_scanned = 0
         total_scanned_channel = 0
         newest_id = last_id
@@ -166,7 +156,7 @@ class ActivityTracker(commands.Cog):
         before_obj = disnake.Object(id=cutoff_id + 1)
 
         async def _flush(mark_completed: bool = False):
-            nonlocal member_counts, daily_counts, hourly_counts, public_msg_delta, batch_scanned
+            nonlocal member_counts, daily_counts, hourly_counts, channel_msg_delta, batch_scanned
             if batch_scanned == 0 and not mark_completed:
                 return
             await asyncio.to_thread(
@@ -174,13 +164,12 @@ class ActivityTracker(commands.Cog):
                 guild.id,
                 channel.id,
                 channel.name,
-                is_public_channel=public_ch,
-                public_channel_id=public_channel_id,
-                public_channel_name=public_channel_name,
+                record_channel_id=record_channel_id,
+                record_channel_name=record_channel_name,
                 member_counts=member_counts,
                 daily_counts=daily_counts,
                 hourly_counts=hourly_counts,
-                public_msg_delta=public_msg_delta,
+                channel_msg_delta=channel_msg_delta,
                 last_message_id=newest_id,
                 scanned_delta=batch_scanned,
                 completed=mark_completed,
@@ -188,7 +177,7 @@ class ActivityTracker(commands.Cog):
             member_counts = {}
             daily_counts = {}
             hourly_counts = {}
-            public_msg_delta = 0
+            channel_msg_delta = 0
             batch_scanned = 0
 
         try:
@@ -228,8 +217,7 @@ class ActivityTracker(commands.Cog):
 
                     daily_counts[(uid, day)] = daily_counts.get((uid, day), 0) + 1
                     hourly_counts[hour] = hourly_counts.get(hour, 0) + 1
-                    if public_ch:
-                        public_msg_delta += 1
+                    channel_msg_delta += 1
 
                 if batch_scanned >= 500:
                     await _flush(mark_completed=False)
@@ -237,7 +225,6 @@ class ActivityTracker(commands.Cog):
 
             await _flush(mark_completed=True)
         except (disnake.Forbidden, disnake.NotFound):
-            # Mark inaccessible channels completed so we don't spin on them forever.
             await _flush(mark_completed=True)
         except asyncio.CancelledError:
             await _flush(mark_completed=False)
@@ -261,7 +248,7 @@ class ActivityTracker(commands.Cog):
                     await asyncio.sleep(0.2)
             if total_new > 0:
                 print(
-                    f"[ActivityBackfill] Hoàn tất đồng bộ lịch sử cho {guild.name}: "
+                    f"[ActivityBackfill] Hoàn tất đồng bộ lịch sử toàn bộ kênh cho {guild.name}: "
                     f"+{total_new:,} tin nhắn từ {len(channels)} kênh/thread."
                 )
         except asyncio.CancelledError:
@@ -276,25 +263,20 @@ class ActivityTracker(commands.Cog):
         now = time.time()
         for guild in self.bot.guilds:
             await asyncio.to_thread(self._ensure_boundary, guild.id)
-            # Seed active voice sessions for users already in public voice
-            for vc in guild.voice_channels:
-                if guild.afk_channel and vc.id == guild.afk_channel.id:
-                    continue
-                if not is_public_channel(vc):
+            # Seed active voice sessions across ALL voice/stage channels (except AFK channel)
+            afk_id = guild.afk_channel.id if guild.afk_channel else None
+            for vc in list(guild.voice_channels) + list(getattr(guild, "stage_channels", [])):
+                if afk_id and vc.id == afk_id:
                     continue
                 for member in vc.members:
                     if not member.bot:
                         self.voice_sessions.setdefault((guild.id, member.id), now)
 
-            # Automatically resume/complete historical backfill in background
             self._start_backfill_for_guild(guild)
 
     @commands.Cog.listener()
     async def on_message(self, message: disnake.Message):
         if message.author.bot or message.guild is None:
-            return
-
-        if is_excluded_channel(message.channel):
             return
 
         boundary = self.live_boundaries.get(message.guild.id)
@@ -303,10 +285,9 @@ class ActivityTracker(commands.Cog):
         if message.id <= boundary:
             return
 
-        public_ch = is_public_channel(message.channel)
         channel_obj = message.channel.parent if isinstance(message.channel, disnake.Thread) else message.channel
-        channel_id = channel_obj.id if channel_obj else None
-        channel_name = getattr(channel_obj, "name", None) if public_ch else None
+        channel_id = channel_obj.id if channel_obj else message.channel.id
+        channel_name = getattr(channel_obj, "name", None) or getattr(message.channel, "name", None)
 
         await asyncio.to_thread(
             self.db.record_message,
@@ -314,7 +295,6 @@ class ActivityTracker(commands.Cog):
             message.author.id,
             channel_id=channel_id,
             channel_name=channel_name,
-            is_public_channel=public_ch,
             created_at=message.created_at,
         )
 
@@ -336,7 +316,7 @@ class ActivityTracker(commands.Cog):
                 return False
             if afk_id and channel.id == afk_id:
                 return False
-            return is_public_channel(channel)
+            return True
 
         was_eligible = _eligible(before.channel)
         is_eligible = _eligible(after.channel)
@@ -365,12 +345,34 @@ class ActivityTracker(commands.Cog):
         if not inter.guild:
             return
 
+        if action == "rescan":
+            existing = self.backfill_tasks.pop(inter.guild.id, None)
+            if existing is not None and not existing.done():
+                existing.cancel()
+                try:
+                    await existing
+                except asyncio.CancelledError:
+                    pass
+            new_boundary = disnake.utils.time_snowflake(datetime.now(timezone.utc))
+            self.live_boundaries[inter.guild.id] = new_boundary
+            await asyncio.to_thread(self.db.reset_message_history_for_rescan, inter.guild.id, new_boundary)
+            self._start_backfill_for_guild(inter.guild)
+            await inter.response.send_message(
+                embed=success_embed(
+                    "Đã đặt lại và quét lại toàn bộ lịch sử",
+                    "Bot đang đồng bộ lại số liệu tin nhắn từ đầu trên toàn bộ kênh (cả public và private) và giữ nguyên thời gian Voice.",
+                    requester=inter.author,
+                ),
+                ephemeral=True,
+            )
+            return
+
         if action == "start":
             started = self._start_backfill_for_guild(inter.guild)
             if started:
                 embed = success_embed(
                     "Đã khởi chạy đồng bộ lịch sử",
-                    "Bot đang quét ngầm các kênh chưa hoàn tất để bổ sung số liệu tin nhắn từ lúc lập server tới hiện tại.",
+                    "Bot đang quét ngầm toàn bộ các kênh/thread chưa hoàn tất (cả public và private) từ lúc lập server tới hiện tại.",
                     requester=inter.author,
                 )
             else:
@@ -410,7 +412,7 @@ class ActivityTracker(commands.Cog):
 
     @commands.slash_command(
         name="sync_history",
-        description="Xem tiến độ hoặc kích hoạt đồng bộ lịch sử tin nhắn toàn server vào DB (Admin)",
+        description="Xem tiến độ hoặc đồng bộ lịch sử tin nhắn toàn bộ kênh vào DB (Admin)",
     )
     @commands.has_permissions(administrator=True)
     async def sync_history(
@@ -418,15 +420,15 @@ class ActivityTracker(commands.Cog):
         inter: disnake.ApplicationCommandInteraction,
         action: str = commands.Param(
             default="status",
-            choices=["status", "start"],
-            description="status: xem tiến độ | start: chạy tiếp đồng bộ cho kênh mới",
+            choices=["status", "start", "rescan"],
+            description="status: xem tiến độ | start: quét kênh mới | rescan: quét lại sạch từ đầu",
         ),
     ):
         await self._run_sync_history(inter, action)
 
     @commands.slash_command(
         name="backfill",
-        description="Alias của /sync_history — Đồng bộ lịch sử tin nhắn toàn server (Admin)",
+        description="Alias của /sync_history — Đồng bộ lịch sử tin nhắn toàn bộ kênh (Admin)",
     )
     @commands.has_permissions(administrator=True)
     async def backfill(
@@ -434,8 +436,8 @@ class ActivityTracker(commands.Cog):
         inter: disnake.ApplicationCommandInteraction,
         action: str = commands.Param(
             default="status",
-            choices=["status", "start"],
-            description="status: xem tiến độ | start: chạy tiếp đồng bộ cho kênh mới",
+            choices=["status", "start", "rescan"],
+            description="status: xem tiến độ | start: quét kênh mới | rescan: quét lại sạch từ đầu",
         ),
     ):
         await self._run_sync_history(inter, action)

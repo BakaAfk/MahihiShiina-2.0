@@ -182,13 +182,12 @@ class ActivityDB:
         channel_id: int,
         channel_name: str,
         *,
-        is_public_channel: bool,
-        public_channel_id: int | None,
-        public_channel_name: str | None,
+        record_channel_id: int | None,
+        record_channel_name: str | None,
         member_counts: dict[str, dict[str, Any]],
         daily_counts: dict[tuple[str, str], int],
         hourly_counts: dict[int, int],
-        public_msg_delta: int,
+        channel_msg_delta: int,
         last_message_id: int,
         scanned_delta: int,
         completed: bool = False,
@@ -261,7 +260,7 @@ class ActivityDB:
                     [(g_id, hour, cnt) for hour, cnt in hourly_counts.items()],
                 )
 
-            if is_public_channel and public_msg_delta > 0 and public_channel_id is not None and public_channel_name:
+            if channel_msg_delta > 0 and record_channel_id is not None and record_channel_name:
                 conn.execute(
                     """
                     INSERT INTO public_channel_stats (guild_id, channel_id, channel_name, message_count)
@@ -270,7 +269,7 @@ class ActivityDB:
                         channel_name = excluded.channel_name,
                         message_count = message_count + excluded.message_count
                     """,
-                    (g_id, str(public_channel_id), public_channel_name, int(public_msg_delta)),
+                    (g_id, str(record_channel_id), record_channel_name, int(channel_msg_delta)),
                 )
 
             conn.execute(
@@ -293,6 +292,28 @@ class ActivityDB:
                     g_id,
                     ch_id,
                 ),
+            )
+
+    def reset_message_history_for_rescan(self, guild_id: int, new_boundary_snowflake: int) -> None:
+        """Reset message counters and backfill cursors (preserving voice time) for a full clean rescan."""
+        g_id = str(guild_id)
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE member_stats SET message_count = 0, first_message_date = NULL, last_message_date = NULL WHERE guild_id = ?",
+                (g_id,),
+            )
+            conn.execute(
+                "UPDATE member_daily SET message_count = 0 WHERE guild_id = ?",
+                (g_id,),
+            )
+            conn.execute("DELETE FROM member_daily WHERE guild_id = ? AND message_count = 0 AND voice_seconds = 0", (g_id,))
+            conn.execute("DELETE FROM guild_hourly WHERE guild_id = ?", (g_id,))
+            conn.execute("DELETE FROM public_channel_stats WHERE guild_id = ?", (g_id,))
+            conn.execute("DELETE FROM channel_backfill_state WHERE guild_id = ?", (g_id,))
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (f"live_boundary_snowflake:{guild_id}", str(new_boundary_snowflake)),
             )
 
     def get_backfill_summary(self, guild_id: int) -> dict[str, Any]:
@@ -332,7 +353,6 @@ class ActivityDB:
         *,
         channel_id: int | None = None,
         channel_name: str | None = None,
-        is_public_channel: bool = False,
         created_at: datetime | None = None,
     ) -> None:
         now = created_at.astimezone(VN_TZ) if created_at else datetime.now(VN_TZ)
@@ -374,7 +394,7 @@ class ActivityDB:
                 """,
                 (g_id, hour),
             )
-            if is_public_channel and channel_id is not None and channel_name:
+            if channel_id is not None and channel_name:
                 conn.execute(
                     """
                     INSERT INTO public_channel_stats (guild_id, channel_id, channel_name, message_count)

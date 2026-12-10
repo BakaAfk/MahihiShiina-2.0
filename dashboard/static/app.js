@@ -290,7 +290,7 @@
 
   function renderLiveVoice(rooms) {
     if (!rooms || !rooms.length) {
-      els.liveVoiceList.innerHTML = `<div class="empty-state">Hiện chưa có ai trong kênh voice công khai.</div>`;
+      els.liveVoiceList.innerHTML = `<div class="empty-state">Hiện chưa có ai trong kênh voice.</div>`;
       return;
     }
 
@@ -526,8 +526,8 @@
 
     els.metaChips.innerHTML = [
       `Thành lập ${esc(s.created_at)} (${fmtNumber(s.age_days)} ngày)`,
-      `${s.public_text_channels} kênh chat công khai`,
-      `${s.public_voice_channels} kênh voice công khai`,
+      `${s.text_channels ?? s.public_text_channels} kênh chat`,
+      `${s.voice_channels ?? s.public_voice_channels} kênh voice`,
       `${s.emoji_count} emojis`,
     ]
       .map((t) => `<span class="chip">${t}</span>`)
@@ -537,7 +537,8 @@
 
     // KPIs
     els.kpiHumans.textContent = fmtNumber(s.human_count);
-    els.kpiBots.textContent = `${s.bot_count} bot • ${s.public_text_channels + s.public_voice_channels} kênh public`;
+    const totalChannels = (s.text_channels ?? s.public_text_channels) + (s.voice_channels ?? s.public_voice_channels);
+    els.kpiBots.textContent = `${s.bot_count} bot • ${totalChannels} kênh`;
 
     els.kpiOnline.textContent = fmtNumber(s.online_now);
     els.kpiPresenceSub.textContent = `Online ${s.presence.online} • Idle ${s.presence.idle} • DND ${s.presence.dnd}`;
@@ -645,7 +646,7 @@
       (c) => `${fmtNumber(c.message_count)} tin`,
       (c) => c.message_count,
       null,
-      "Chưa có dữ liệu kênh công khai."
+      "Chưa có dữ liệu kênh."
     );
 
     renderBarList(

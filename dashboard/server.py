@@ -18,7 +18,6 @@ import disnake
 from disnake.ext import commands
 
 import config
-from events.activity_tracker import is_public_channel
 from utils.activity_db import get_activity_db
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -224,17 +223,15 @@ class DashboardServer:
             else:
                 presence["offline"] += 1
 
-        # Public live voice channels
+        # Live voice & stage channels (all channels, both public and private)
         voice_live: list[dict[str, Any]] = []
-        public_voice_member_ids: set[int] = set()
-        for vc in guild.voice_channels:
-            if not is_public_channel(vc):
-                continue
+        voice_member_ids: set[int] = set()
+        for vc in list(guild.voice_channels) + list(getattr(guild, "stage_channels", [])):
             vc_humans = [m for m in vc.members if not m.bot]
             if not vc_humans:
                 continue
             for m in vc_humans:
-                public_voice_member_ids.add(m.id)
+                voice_member_ids.add(m.id)
             voice_live.append(
                 {
                     "name": vc.name,
@@ -280,7 +277,7 @@ class DashboardServer:
                     "avatar": m.display_avatar.url,
                     "status": str(m.status).lower(),
                     "is_afk": str(m.id) in afk_ids,
-                    "in_voice": m.id in public_voice_member_ids,
+                    "in_voice": m.id in voice_member_ids,
                     "is_booster": m.premium_since is not None,
                     "top_role": top_role.name if top_role else "Member",
                     "role_color": self._role_hex(top_role),
@@ -315,8 +312,8 @@ class DashboardServer:
                 )
         role_dist = role_dist[:10]
 
-        public_text_count = sum(1 for ch in guild.text_channels if is_public_channel(ch))
-        public_voice_count = sum(1 for ch in guild.voice_channels if is_public_channel(ch))
+        text_channel_count = len(guild.text_channels) + len(getattr(guild, "forum_channels", []))
+        voice_channel_count = len(guild.voice_channels) + len(getattr(guild, "stage_channels", []))
         server_age_days = max(0, (now_dt - guild.created_at).days)
 
         # Leaderboards
@@ -362,11 +359,13 @@ class DashboardServer:
                 "online_now": presence["online"] + presence["idle"] + presence["dnd"],
                 "presence": presence,
                 "afk_count": sum(1 for m in members_data if m["is_afk"]),
-                "in_voice_now": len(public_voice_member_ids),
+                "in_voice_now": len(voice_member_ids),
                 "boost_tier": guild.premium_tier,
                 "boost_count": guild.premium_subscription_count,
-                "public_text_channels": public_text_count,
-                "public_voice_channels": public_voice_count,
+                "text_channels": text_channel_count,
+                "voice_channels": voice_channel_count,
+                "public_text_channels": text_channel_count,
+                "public_voice_channels": voice_channel_count,
                 "emoji_count": len(guild.emojis),
                 "avg_tenure_days": avg_tenure_days,
                 "total_messages": totals["total_messages"],
