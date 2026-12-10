@@ -5,6 +5,9 @@
     memberFilter: "all",
     memberSort: "messages",
     searchQuery: "",
+    showSyncChannels: false,
+    pollTimer: null,
+    pollMs: 30000,
   };
 
   const els = {
@@ -19,6 +22,16 @@
     lastUpdated: document.getElementById("lastUpdated"),
     refreshBtn: document.getElementById("refreshBtn"),
     noticeBanner: document.getElementById("noticeBanner"),
+    syncCard: document.getElementById("syncCard"),
+    syncTitle: document.getElementById("syncTitle"),
+    syncStatusPill: document.getElementById("syncStatusPill"),
+    syncPercentText: document.getElementById("syncPercentText"),
+    syncChannelsToggle: document.getElementById("syncChannelsToggle"),
+    syncBarFill: document.getElementById("syncBarFill"),
+    syncMetrics: document.getElementById("syncMetrics"),
+    syncChannelsWrap: document.getElementById("syncChannelsWrap"),
+    syncChannelsList: document.getElementById("syncChannelsList"),
+    autoRefreshLabel: document.getElementById("autoRefreshLabel"),
     tabMemberCount: document.getElementById("tabMemberCount"),
     kpiHumans: document.getElementById("kpiHumans"),
     kpiBots: document.getElementById("kpiBots"),
@@ -482,6 +495,114 @@
     els.memberModal.hidden = false;
   }
 
+  function renderSyncPanel(bf) {
+    if (!bf || (!bf.running && !bf.paused && !bf.tracked_channels)) {
+      els.syncCard.hidden = true;
+      return;
+    }
+
+    els.syncCard.hidden = false;
+    const tracked = Number(bf.tracked_channels || 0);
+    const completed = Number(bf.completed_channels || 0);
+    const pct = tracked > 0 ? Math.min(100, Number(bf.percent ?? ((completed / tracked) * 100))) : 0;
+
+    els.syncStatusPill.classList.remove("done", "paused");
+    els.syncBarFill.classList.remove("done");
+
+    if (bf.paused) {
+      els.syncStatusPill.textContent = "Đang tạm dừng";
+      els.syncStatusPill.classList.add("paused");
+    } else if (bf.running) {
+      els.syncStatusPill.textContent = "Đang quét";
+    } else if (bf.completed_all) {
+      els.syncStatusPill.textContent = "Đã hoàn tất";
+      els.syncStatusPill.classList.add("done");
+      els.syncBarFill.classList.add("done");
+    } else {
+      els.syncStatusPill.textContent = "Chưa hoàn tất";
+      els.syncStatusPill.classList.add("paused");
+    }
+
+    els.syncPercentText.textContent = `${pct.toFixed(1)}% (${completed}/${tracked} kênh/thread)`;
+    els.syncBarFill.style.width = `${pct}%`;
+
+    const curChannelText = bf.running
+      ? `#${bf.current_channel || "..."} (${fmtNumber(bf.current_channel_scanned)} tin)`
+      : bf.completed_all
+        ? "Tất cả kênh đã đồng bộ"
+        : bf.note || "Đang chờ tiếp tục";
+
+    const cursorText = bf.running
+      ? (bf.current_cursor_date ? `Đang tới ${bf.current_cursor_date}` : "Đang khởi tạo...")
+      : (bf.earliest_message_date ? `Từ ${bf.earliest_message_date}` : "Chưa có dữ liệu");
+
+    const speedText = bf.running
+      ? `~${Number(bf.msgs_per_sec || 0).toFixed(1)} tin/s • ${fmtUptime(bf.elapsed_seconds)}`
+      : (bf.paused ? "Đã tạm dừng" : "Chế độ theo dõi live");
+
+    els.syncMetrics.innerHTML = `
+      <div class="sync-metric-box">
+        <div class="sync-metric-label">Kênh đang xử lý</div>
+        <div class="sync-metric-val" title="${esc(curChannelText)}">${esc(curChannelText)}</div>
+      </div>
+      <div class="sync-metric-box">
+        <div class="sync-metric-label">Mốc thời gian</div>
+        <div class="sync-metric-val">${esc(cursorText)}</div>
+      </div>
+      <div class="sync-metric-box">
+        <div class="sync-metric-label">Tổng tin nhắn đã quét</div>
+        <div class="sync-metric-val">${fmtNumber(bf.scanned_messages)} tin</div>
+      </div>
+      <div class="sync-metric-box">
+        <div class="sync-metric-label">Tốc độ & Thời gian</div>
+        <div class="sync-metric-val">${esc(speedText)}</div>
+      </div>
+    `;
+
+    const channels = bf.channels || [];
+    els.syncChannelsToggle.textContent = state.showSyncChannels
+      ? `Ẩn danh sách (${channels.length})`
+      : `Chi tiết kênh (${channels.length})`;
+    els.syncChannelsWrap.hidden = !state.showSyncChannels;
+
+    if (state.showSyncChannels) {
+      if (!channels.length) {
+        els.syncChannelsList.innerHTML = `<div class="empty-state">Chưa có danh sách kênh.</div>`;
+      } else {
+        els.syncChannelsList.innerHTML = channels
+          .map((ch) => {
+            const isCurrent = bf.running && bf.current_channel_id && String(ch.channel_id) === String(bf.current_channel_id);
+            const countVal = isCurrent ? Math.max(ch.messages_scanned, Number(bf.current_channel_scanned || 0)) : ch.messages_scanned;
+            const badgeClass = ch.completed ? "done" : isCurrent ? "scanning" : "";
+            const badgeText = ch.completed ? "Xong" : isCurrent ? "Đang quét" : "Chờ";
+            return `
+              <div class="sync-ch-item ${isCurrent ? "active" : ""}">
+                <span class="sync-ch-name" title="#${esc(ch.name)}">#${esc(ch.name)}</span>
+                <span class="sync-ch-meta">
+                  <span>${fmtNumber(countVal)}</span>
+                  <span class="sync-ch-badge ${badgeClass}">${badgeText}</span>
+                </span>
+              </div>
+            `;
+          })
+          .join("");
+      }
+    }
+  }
+
+  function scheduleNextPoll(isRunning) {
+    const desiredMs = isRunning ? 5000 : 30000;
+    if (state.pollTimer && state.pollMs === desiredMs) return;
+    if (state.pollTimer) clearInterval(state.pollTimer);
+    state.pollMs = desiredMs;
+    state.pollTimer = setInterval(fetchStats, desiredMs);
+    if (els.autoRefreshLabel) {
+      els.autoRefreshLabel.textContent = isRunning
+        ? "Đang tự động cập nhật tiến trình mỗi 5 giây"
+        : "Tự động làm mới mỗi 30 giây";
+    }
+  }
+
   function renderAll(data) {
     state.data = data;
     const nowTime = new Date().toLocaleTimeString("vi-VN");
@@ -501,13 +622,9 @@
 
     const s = data.server;
     const bf = s.backfill || {};
-    if (bf.running) {
-      els.noticeBanner.hidden = false;
-      const curNote = bf.current_channel ? ` • đang quét #${bf.current_channel}` : "";
-      els.noticeBanner.textContent = `Đang đồng bộ lịch sử tin nhắn từ lúc lập server: đã hoàn tất ${bf.completed_channels || 0}/${bf.tracked_channels || 0} kênh/thread${curNote} (${fmtNumber(bf.scanned_messages)} tin nhắn đã quét)...`;
-    } else {
-      els.noticeBanner.hidden = true;
-    }
+    els.noticeBanner.hidden = true;
+    renderSyncPanel(bf);
+    scheduleNextPoll(Boolean(bf.running));
 
     document.title = `${s.name} — Server Dashboard`;
     els.serverName.textContent = s.name;
@@ -718,6 +835,12 @@
   });
 
   els.refreshBtn.addEventListener("click", fetchStats);
+  els.syncChannelsToggle.addEventListener("click", () => {
+    state.showSyncChannels = !state.showSyncChannels;
+    if (state.data && state.data.server) {
+      renderSyncPanel(state.data.server.backfill || {});
+    }
+  });
 
   // Modal Close
   els.modalCloseBtn.addEventListener("click", () => {
@@ -732,5 +855,5 @@
 
   // Boot & Auto-refresh
   fetchStats();
-  setInterval(fetchStats, 30000);
+  scheduleNextPoll(false);
 })();

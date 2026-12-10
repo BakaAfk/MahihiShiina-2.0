@@ -23,7 +23,7 @@ from disnake.ext import commands, tasks
 
 import config
 from utils.activity_db import VN_TZ, get_activity_db
-from utils.ui import Theme, info_embed, make_embed, send_error, success_embed
+from utils.ui import Theme, format_duration, info_embed, make_embed, progress_bar, send_error, success_embed
 
 PAGE_SIZE = 100
 FLUSH_EVERY_PAGES = 5
@@ -44,6 +44,12 @@ class ActivityTracker(commands.Cog):
         self.backfill_running: dict[int, bool] = {}
         self.backfill_paused: dict[int, bool] = {}
         self.backfill_current_channel: dict[int, str | None] = {}
+        self.backfill_current_channel_id: dict[int, str | None] = {}
+        self.backfill_current_channel_scanned: dict[int, int] = {}
+        self.backfill_current_cursor_date: dict[int, str | None] = {}
+        self.backfill_started_at: dict[int, float] = {}
+        self.backfill_session_scanned: dict[int, int] = {}
+        self.backfill_last_note: dict[int, str] = {}
         self.flush_voice_sessions.start()
 
     def cog_unload(self):
@@ -159,6 +165,10 @@ class ActivityTracker(commands.Cog):
 
         cutoff_id = int(state["cutoff_message_id"]) or boundary_snowflake
         cursor_before_id = int(state["cursor_before_id"]) or (cutoff_id + 1)
+        prior_channel_scanned = int(state["messages_scanned"])
+        self.backfill_current_channel_id[guild.id] = str(channel.id)
+        self.backfill_current_channel_scanned[guild.id] = prior_channel_scanned
+        self.backfill_current_cursor_date[guild.id] = self.db.snowflake_to_vn_date(cursor_before_id)
 
         parent_obj = channel.parent if isinstance(channel, disnake.Thread) else channel
         record_channel_id = parent_obj.id if parent_obj else channel.id
@@ -232,6 +242,7 @@ class ActivityTracker(commands.Cog):
 
                     retry_after = getattr(exc, "retry_after", None)
                     backoff = (float(retry_after) + 5.0) if retry_after else min(60.0, 10.0 * (2 ** (consecutive_errors - 1)))
+                    self.backfill_last_note[guild.id] = f"HTTP {exc.status} tại #{channel.name}, đang chờ {backoff:.0f}s"
                     print(f"[ActivityBackfill] HTTP {exc.status} tại #{channel.name}, chờ {backoff:.1f}s rồi thử lại...")
                     await asyncio.sleep(backoff)
                     continue
@@ -282,6 +293,15 @@ class ActivityTracker(commands.Cog):
                 cursor_before_id = oldest_in_page
                 pages_since_flush += 1
 
+                # Update live in-memory telemetry every page (100 msgs)
+                self.backfill_session_scanned[guild.id] = self.backfill_session_scanned.get(guild.id, 0) + len(page)
+                self.backfill_current_channel_scanned[guild.id] = prior_channel_scanned + total_scanned_channel
+                cursor_date = self.db.snowflake_to_vn_date(cursor_before_id)
+                self.backfill_current_cursor_date[guild.id] = cursor_date
+                self.backfill_last_note[guild.id] = (
+                    f"Đang quét #{channel.name} (đến mốc {cursor_date or '...'})"
+                )
+
                 reached_start = len(page) < PAGE_SIZE
                 if reached_start:
                     await _flush(mark_completed=True)
@@ -289,6 +309,13 @@ class ActivityTracker(commands.Cog):
 
                 if pages_since_flush >= FLUSH_EVERY_PAGES:
                     await _flush(mark_completed=False)
+                    elapsed = max(1.0, time.time() - self.backfill_started_at.get(guild.id, time.time()))
+                    rate = self.backfill_session_scanned.get(guild.id, 0) / elapsed
+                    print(
+                        f"[ActivityBackfill] #{channel.name}: "
+                        f"{self.backfill_current_channel_scanned[guild.id]:,} tin (mốc {cursor_date or '?'}) | "
+                        f"Phiên này: {self.backfill_session_scanned[guild.id]:,} tin (~{rate:.1f} tin/s)"
+                    )
 
                 # Safe pacing between every single 100-message HTTP page
                 await asyncio.sleep(self._page_delay())
@@ -304,7 +331,13 @@ class ActivityTracker(commands.Cog):
 
     async def _backfill_guild_history(self, guild: disnake.Guild) -> None:
         self.backfill_running[guild.id] = True
+        self.backfill_started_at[guild.id] = time.time()
+        self.backfill_session_scanned[guild.id] = 0
         self.backfill_current_channel[guild.id] = None
+        self.backfill_current_channel_id[guild.id] = None
+        self.backfill_current_channel_scanned[guild.id] = 0
+        self.backfill_current_cursor_date[guild.id] = None
+        self.backfill_last_note[guild.id] = "Đang thu thập danh sách kênh và thread..."
         try:
             boundary = await asyncio.to_thread(self._ensure_boundary, guild.id)
             channels = await self._collect_scannable_channels(guild)
@@ -315,29 +348,62 @@ class ActivityTracker(commands.Cog):
                 [(ch.id, ch.name) for ch in channels],
                 boundary,
             )
+            print(f"[ActivityBackfill] Bắt đầu đồng bộ lịch sử cho {guild.name}: tổng {len(channels)} kênh/thread.")
 
             total_new = 0
-            for ch in channels:
+            for idx, ch in enumerate(channels, start=1):
                 if self.backfill_paused.get(guild.id):
                     break
                 self.backfill_current_channel[guild.id] = ch.name
                 scanned = await self._backfill_single_channel(guild, ch, boundary)
                 total_new += scanned
                 if scanned > 0:
+                    print(
+                        f"[ActivityBackfill] [{idx}/{len(channels)}] Xong #{ch.name}: "
+                        f"+{scanned:,} tin nhắn (tổng phiên: {total_new:,})."
+                    )
                     await asyncio.sleep(CHANNEL_COOLDOWN_SECONDS)
             if total_new > 0:
                 status_note = "đã tạm dừng" if self.backfill_paused.get(guild.id) else "hoàn tất"
+                self.backfill_last_note[guild.id] = (
+                    "Đã tạm dừng theo yêu cầu" if self.backfill_paused.get(guild.id) else "Đã hoàn tất đồng bộ lịch sử"
+                )
                 print(
                     f"[ActivityBackfill] Đợt đồng bộ lịch sử cho {guild.name} {status_note}: "
                     f"+{total_new:,} tin nhắn trên {len(channels)} kênh/thread."
                 )
+            else:
+                self.backfill_last_note[guild.id] = "Đã hoàn tất đồng bộ lịch sử"
         except asyncio.CancelledError:
+            self.backfill_last_note[guild.id] = "Đã dừng tiến trình quét"
             return
         except Exception as exc:
+            self.backfill_last_note[guild.id] = f"Lỗi: {exc}"
             print(f"[ActivityBackfill] Lỗi tổng khi đồng bộ guild {guild.id}: {exc}")
         finally:
             self.backfill_running[guild.id] = False
             self.backfill_current_channel[guild.id] = None
+            self.backfill_current_channel_id[guild.id] = None
+
+    def get_live_backfill_telemetry(self, guild_id: int) -> dict[str, Any]:
+        running = bool(self.backfill_running.get(guild_id, False))
+        paused = bool(self.backfill_paused.get(guild_id, False))
+        started_at = self.backfill_started_at.get(guild_id)
+        elapsed = max(0, int(time.time() - started_at)) if (running and started_at) else 0
+        session_scanned = int(self.backfill_session_scanned.get(guild_id, 0))
+        rate = round(session_scanned / max(1, elapsed), 1) if (running and elapsed > 0) else 0.0
+        return {
+            "running": running,
+            "paused": paused,
+            "current_channel": self.backfill_current_channel.get(guild_id),
+            "current_channel_id": self.backfill_current_channel_id.get(guild_id),
+            "current_channel_scanned": int(self.backfill_current_channel_scanned.get(guild_id, 0)),
+            "current_cursor_date": self.backfill_current_cursor_date.get(guild_id),
+            "elapsed_seconds": elapsed,
+            "session_scanned": session_scanned,
+            "msgs_per_sec": rate,
+            "note": self.backfill_last_note.get(guild_id, ""),
+        }
 
     @commands.Cog.listener()
     async def on_ready(self):
@@ -481,38 +547,52 @@ class ActivityTracker(commands.Cog):
             return
 
         summary = await asyncio.to_thread(self.db.get_backfill_summary, inter.guild.id)
-        running = bool(self.backfill_running.get(inter.guild.id, False))
-        paused = bool(self.backfill_paused.get(inter.guild.id, False))
+        live = self.get_live_backfill_telemetry(inter.guild.id)
         delay = float(getattr(config, "BACKFILL_PAGE_DELAY", 1.25))
 
-        current_ch = self.backfill_current_channel.get(inter.guild.id)
-        if paused:
-            status_text = "Đang tạm dừng (có thể tiếp tục bằng /sync_history start)"
-        elif running:
-            ch_note = f" — Đang quét `#{current_ch}`" if current_ch else ""
+        if live["paused"]:
+            status_text = "Đang tạm dừng (dùng `/sync_history start` để tiếp tục)"
+        elif live["running"]:
+            ch_note = f" — Đang quét `#{live['current_channel']}`" if live["current_channel"] else ""
             status_text = f"Đang quét an toàn (~100 tin / {delay:.2f}s){ch_note}"
         elif summary["completed_all"]:
             status_text = "Hoàn tất toàn bộ kênh đã quét"
         else:
             status_text = "Chưa hoàn tất"
 
+        pct = summary.get("percent", 0.0)
         embed = make_embed(
-            title="Trạng thái đồng bộ lịch sử tin nhắn",
-            color=Theme.INFO,
+            title="Tiến trình đồng bộ lịch sử tin nhắn",
+            description=(
+                f"`{progress_bar(pct, 16)}` **{pct:.1f}%** "
+                f"(`{summary['completed_channels']} / {summary['tracked_channels']}` kênh/thread)"
+            ),
+            color=Theme.SUCCESS if summary["completed_all"] else Theme.INFO,
             requester=inter.author,
         )
         embed.add_field(name="Trạng thái", value=status_text, inline=False)
-        embed.add_field(
-            name="Kênh / Thread đã hoàn tất",
-            value=f"`{summary['completed_channels']} / {summary['tracked_channels']}`",
-            inline=True,
-        )
-        embed.add_field(name="Tin nhắn lịch sử đã quét", value=f"**{summary['scanned_messages']:,}**", inline=True)
+        embed.add_field(name="Tổng tin nhắn đã quét", value=f"**{summary['scanned_messages']:,}**", inline=True)
         embed.add_field(
             name="Mốc dữ liệu sớm nhất",
             value=summary["earliest_message_date"] or "Chưa có dữ liệu",
             inline=True,
         )
+        if live["running"]:
+            embed.add_field(
+                name="Kênh hiện tại",
+                value=(
+                    f"`#{live['current_channel'] or '...'}`\n"
+                    f"Đã quét: **{live['current_channel_scanned']:,}** tin\n"
+                    f"Mốc ngày: `{live['current_cursor_date'] or '...'}`"
+                ),
+                inline=True,
+            )
+            embed.add_field(
+                name="Tốc độ & Thời gian chạy",
+                value=f"`~{live['msgs_per_sec']:.1f}` tin/giây • Đã chạy `{format_duration(live['elapsed_seconds'])}`",
+                inline=False,
+            )
+
         await inter.response.send_message(embed=embed, ephemeral=True)
 
     @commands.slash_command(

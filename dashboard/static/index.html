@@ -52,8 +52,32 @@
       </nav>
     </header>
 
-    <!-- Loading / Backfill / Offline Notice -->
+    <!-- Loading / Offline Notice -->
     <div class="notice-banner" id="noticeBanner" hidden></div>
+
+    <!-- Backfill Scan Progress Panel -->
+    <section class="panel-card sync-card" id="syncCard" hidden>
+      <div class="sync-head">
+        <div class="sync-title-wrap">
+          <h2 id="syncTitle">Tiến trình đồng bộ lịch sử tin nhắn</h2>
+          <span class="sync-status-pill" id="syncStatusPill">Đang quét</span>
+        </div>
+        <div class="sync-head-right">
+          <span class="sync-percent" id="syncPercentText">0% (0/0 kênh)</span>
+          <button class="sync-toggle-btn" id="syncChannelsToggle" type="button">Chi tiết kênh</button>
+        </div>
+      </div>
+
+      <div class="sync-bar-track">
+        <div class="sync-bar-fill" id="syncBarFill" style="width: 0%"></div>
+      </div>
+
+      <div class="sync-metrics" id="syncMetrics"></div>
+
+      <div class="sync-channels-wrap" id="syncChannelsWrap" hidden>
+        <div class="sync-channels-list" id="syncChannelsList"></div>
+      </div>
+    </section>
 
     <!-- TAB 1: OVERVIEW -->
     <main class="tab-panel active" id="tab-overview" role="tabpanel">

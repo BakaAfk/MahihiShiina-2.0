@@ -348,6 +348,17 @@ class ActivityDB:
                 (f"live_boundary_snowflake:{guild_id}", str(new_boundary_snowflake)),
             )
 
+    @staticmethod
+    def snowflake_to_vn_date(snowflake: int | None) -> str | None:
+        if not snowflake or snowflake <= 0:
+            return None
+        try:
+            ts_ms = (int(snowflake) >> 22) + 1420070400000
+            dt = datetime.fromtimestamp(ts_ms / 1000.0, tz=timezone.utc).astimezone(VN_TZ)
+            return dt.strftime("%Y-%m-%d")
+        except Exception:
+            return None
+
     def get_backfill_summary(self, guild_id: int) -> dict[str, Any]:
         g_id = str(guild_id)
         with self._lock, self._connect() as conn:
@@ -366,16 +377,41 @@ class ActivityDB:
                 "SELECT MIN(day) AS min_day FROM member_daily WHERE guild_id = ? AND message_count > 0",
                 (g_id,),
             ).fetchone()
+            ch_rows = conn.execute(
+                """
+                SELECT channel_id, channel_name, cursor_before_id, messages_scanned, completed
+                FROM channel_backfill_state
+                WHERE guild_id = ?
+                ORDER BY completed ASC, messages_scanned DESC, channel_name ASC
+                """,
+                (g_id,),
+            ).fetchall()
 
         tracked = int(row["tracked_channels"]) if row else 0
         completed = int(row["completed_channels"]) if row else 0
         scanned = int(row["scanned_messages"]) if row else 0
+        percent = round((completed / tracked) * 100.0, 1) if tracked > 0 else 0.0
+
+        channels = [
+            {
+                "channel_id": r["channel_id"],
+                "name": r["channel_name"] or r["channel_id"],
+                "messages_scanned": int(r["messages_scanned"]),
+                "completed": bool(r["completed"]),
+                "cursor_date": self.snowflake_to_vn_date(r["cursor_before_id"]),
+            }
+            for r in ch_rows
+        ]
+
         return {
             "tracked_channels": tracked,
             "completed_channels": completed,
+            "pending_channels": max(0, tracked - completed),
+            "percent": percent,
             "scanned_messages": scanned,
             "completed_all": tracked > 0 and completed >= tracked,
             "earliest_message_date": earliest["min_day"] if earliest else None,
+            "channels": channels,
         }
 
     def record_message(

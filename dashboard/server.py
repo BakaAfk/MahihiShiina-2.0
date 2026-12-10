@@ -338,15 +338,19 @@ class DashboardServer:
 
         live_extra_total_voice = sum(live_voice_map.values())
         backfill_info = dict(totals.get("backfill") or {})
-        backfill_running = False
-        backfill_current = None
-        if tracker_cog is not None:
-            if hasattr(tracker_cog, "backfill_running"):
-                backfill_running = bool(tracker_cog.backfill_running.get(guild.id, False))
-            if hasattr(tracker_cog, "backfill_current_channel"):
-                backfill_current = tracker_cog.backfill_current_channel.get(guild.id)
-        backfill_info["running"] = backfill_running
-        backfill_info["current_channel"] = backfill_current
+        if tracker_cog is not None and hasattr(tracker_cog, "get_live_backfill_telemetry"):
+            backfill_info.update(tracker_cog.get_live_backfill_telemetry(guild.id))
+        else:
+            backfill_info.setdefault("running", False)
+            backfill_info.setdefault("paused", False)
+            backfill_info.setdefault("current_channel", None)
+            backfill_info.setdefault("current_channel_id", None)
+            backfill_info.setdefault("current_channel_scanned", 0)
+            backfill_info.setdefault("current_cursor_date", None)
+            backfill_info.setdefault("elapsed_seconds", 0)
+            backfill_info.setdefault("session_scanned", 0)
+            backfill_info.setdefault("msgs_per_sec", 0.0)
+            backfill_info.setdefault("note", "")
 
         payload = {
             "ready": True,

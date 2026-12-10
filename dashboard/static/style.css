@@ -294,6 +294,213 @@ body {
   font-weight: 500;
 }
 
+/* Backfill Sync Progress Card */
+.sync-card {
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-color: #bfd6ea;
+}
+
+.sync-card[hidden] {
+  display: none;
+}
+
+.sync-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.sync-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sync-title-wrap h2 {
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.sync-status-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background-color: var(--primary-soft);
+  color: var(--primary-deep);
+  border: 1px solid #b8d1e7;
+}
+
+.sync-status-pill.done {
+  background-color: var(--green-soft);
+  color: var(--green-deep);
+  border-color: #badac6;
+}
+
+.sync-status-pill.paused {
+  background-color: var(--amber-soft);
+  color: var(--amber-deep);
+  border-color: #e4cca5;
+}
+
+.sync-head-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.sync-percent {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--primary-deep);
+}
+
+.sync-toggle-btn {
+  background-color: var(--surface-alt);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.sync-toggle-btn:hover {
+  background-color: var(--surface-hover);
+  color: var(--text);
+}
+
+.sync-bar-track {
+  height: 10px;
+  border-radius: 999px;
+  background-color: var(--surface-alt);
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.sync-bar-fill {
+  height: 100%;
+  background-color: var(--primary);
+  border-radius: 999px;
+  transition: width 0.35s ease;
+}
+
+.sync-bar-fill.done {
+  background-color: var(--green);
+}
+
+.sync-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.sync-metric-box {
+  background-color: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 12px;
+}
+
+.sync-metric-label {
+  font-size: 0.72rem;
+  color: var(--text-dim);
+  font-weight: 600;
+}
+
+.sync-metric-val {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sync-channels-wrap {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.sync-channels-wrap[hidden] {
+  display: none;
+}
+
+.sync-channels-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.sync-ch-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background-color: var(--surface-alt);
+  border: 1px solid var(--border);
+  font-size: 0.78rem;
+}
+
+.sync-ch-item.active {
+  background-color: var(--primary-soft);
+  border-color: var(--primary);
+}
+
+.sync-ch-name {
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sync-ch-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: 0.73rem;
+}
+
+.sync-ch-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.sync-ch-badge.done {
+  background-color: var(--green-soft);
+  border-color: #badac6;
+  color: var(--green-deep);
+}
+
+.sync-ch-badge.scanning {
+  background-color: var(--primary);
+  border-color: var(--primary-hover);
+  color: #ffffff;
+}
+
 /* KPI Grid */
 .kpi-grid {
   display: grid;
@@ -997,6 +1204,8 @@ body {
 @media (max-width: 820px) {
   .grid-2-col { grid-template-columns: 1fr; }
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sync-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sync-channels-list { grid-template-columns: 1fr; }
   .hero-content { align-items: flex-start; }
   .bot-status-box { text-align: left; }
 }
