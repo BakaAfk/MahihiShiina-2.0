@@ -5,3 +5,4 @@ pynacl
 aiohttp
 python-dotenv
 dave.py
+imageio-ffmpeg

@@ -1,11 +1,30 @@
 import asyncio
 import os
+from pathlib import Path
+import shutil
 import tempfile
 
 import disnake
 from disnake import FFmpegPCMAudio
 from disnake.ext import commands
 from gtts import gTTS
+
+
+def _resolve_ffmpeg_executable() -> str:
+    """Resolve ffmpeg binary: system PATH -> local ./ffmpeg -> imageio-ffmpeg bundled binary."""
+    system_ffmpeg = shutil.which("ffmpeg")
+    if system_ffmpeg:
+        return system_ffmpeg
+
+    local_ffmpeg = Path(__file__).resolve().parents[2] / "ffmpeg"
+    if local_ffmpeg.exists():
+        return str(local_ffmpeg)
+
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return "ffmpeg"
 
 
 class TTSs(commands.Cog):
@@ -66,7 +85,10 @@ class TTSs(commands.Cog):
                             print(f"[TTS] Lỗi phát audio: {error}")
                         loop.call_soon_threadsafe(finished.set)
 
-                    voice_client.play(FFmpegPCMAudio(file_path), after=_after_play)
+                    voice_client.play(
+                        FFmpegPCMAudio(file_path, executable=_resolve_ffmpeg_executable()),
+                        after=_after_play,
+                    )
                     await finished.wait()
                 except Exception as exc:
                     print(f"[TTS] Lỗi trong hàng đợi phát voice: {exc}")

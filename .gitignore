@@ -37,6 +37,7 @@ loop.txt
 loop_queue.txt
 cogs/**/chuitruong.txt
 cogs/**/mutes.json
+events/wispbyte_reminder.json
 untitled:*.prompt.md
 
 # IDEs / editors
