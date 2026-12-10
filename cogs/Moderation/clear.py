@@ -1,9 +1,12 @@
-import disnake
-from disnake.ext import commands
-import aiohttp
 import io
 
+import aiohttp
+import disnake
+from disnake.ext import commands
+
 import config
+from utils.ui import send_error, success_embed
+
 
 class Clear(commands.Cog):
     """Clear messages command"""
@@ -11,13 +14,11 @@ class Clear(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @commands.slash_command(description="Xóa tin nhắn")
-    @commands.has_permissions(manage_messages=True)
-    async def clear(
+    async def _run_clear(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        amount: int = commands.Param(ge=1, le=1000, description="Số lượng tin nhắn muốn xóa"),
-        member: disnake.Member = None,
+        amount: int,
+        member: disnake.Member | None,
     ):
         await inter.response.defer(ephemeral=True)
 
@@ -31,18 +32,26 @@ class Clear(commands.Cog):
 
         _check.count = 0
 
-        # If member is specified, only delete messages from that member, otherwise delete all messages up to the specified amount
         if member:
             deleted_messages = await inter.channel.purge(limit=1000, check=_check)
         else:
             deleted_messages = await inter.channel.purge(limit=amount)
 
-        try:
-            await inter.edit_original_message(content=f"Đã xóa {len(deleted_messages)} tin nhắn.")
-        except disnake.NotFound:
-            await inter.followup.send(f"Đã xóa {len(deleted_messages)} tin nhắn.", ephemeral=True)
+        summary = success_embed(
+            "Đã dọn dẹp tin nhắn",
+            f"Đã xóa thành công **{len(deleted_messages)}** tin nhắn trong {inter.channel.mention}.",
+            requester=inter.author,
+        )
+        if member:
+            summary.add_field(name="Bộ lọc thành viên", value=member.mention, inline=True)
+        summary.add_field(name="Số lượng yêu cầu", value=f"`{amount}`", inline=True)
 
-        # If the command is used in the vent channel, send the deleted messages ONLY to the bot owner via DM
+        try:
+            await inter.edit_original_message(embed=summary)
+        except disnake.NotFound:
+            await inter.followup.send(embed=summary, ephemeral=True)
+
+        # STRICT RULE: Vent channel logs ONLY go to OWNER_ID via DM; never output publicly.
         if inter.channel.id == config.VENT_CHANNEL_ID:
             try:
                 user = self.bot.get_user(config.OWNER_ID) or await self.bot.fetch_user(config.OWNER_ID)
@@ -52,7 +61,7 @@ class Clear(commands.Cog):
 
             if user:
                 async with aiohttp.ClientSession() as session:
-                    for msg in reversed(deleted_messages):  # Reverse to maintain original order
+                    for msg in reversed(deleted_messages):
                         try:
                             parts = [msg.content] if msg.content else []
                             if msg.flags.voice:
@@ -81,19 +90,34 @@ class Clear(commands.Cog):
                         except (disnake.Forbidden, disnake.HTTPException) as exc:
                             print(f"[VENT CLEAR] Không thể gửi tin nhắn đến owner: {exc}")
 
+    @commands.slash_command(name="clear", description="Xóa nhanh tin nhắn trong kênh hiện tại")
+    @commands.has_permissions(manage_messages=True)
+    async def clear(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        amount: int = commands.Param(ge=1, le=1000, description="Số lượng tin nhắn muốn xóa"),
+        member: disnake.Member = commands.Param(default=None, description="Chỉ xóa tin nhắn của thành viên này (tùy chọn)"),
+    ):
+        await self._run_clear(inter, amount, member)
+
+    @commands.slash_command(name="purge", description="Alias của /clear — Xóa nhanh tin nhắn trong kênh hiện tại")
+    @commands.has_permissions(manage_messages=True)
+    async def purge(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        amount: int = commands.Param(ge=1, le=1000, description="Số lượng tin nhắn muốn xóa"),
+        member: disnake.Member = commands.Param(default=None, description="Chỉ xóa tin nhắn của thành viên này (tùy chọn)"),
+    ):
+        await self._run_clear(inter, amount, member)
+
     @clear.error
+    @purge.error
     async def clear_error(self, inter: disnake.ApplicationCommandInteraction, error):
         if isinstance(error, commands.MissingPermissions):
-            if inter.response.is_done():
-                await inter.followup.send("Bạn không đủ quyền hạn để sử dụng lệnh này", ephemeral=True)
-            else:
-                await inter.response.send_message("Bạn không đủ quyền hạn để sử dụng lệnh này", ephemeral=True)
+            await send_error(inter, "Bạn cần quyền `Manage Messages` để sử dụng lệnh này.", title="Thiếu quyền hạn")
         else:
-            if inter.response.is_done():
-                await inter.followup.send("Đã có lỗi xảy ra", ephemeral=True)
-            else:
-                await inter.response.send_message("Đã có lỗi xảy ra", ephemeral=True)
+            await send_error(inter, f"Không thể xóa tin nhắn: `{error}`")
+
 
 def setup(bot: commands.Bot):
     bot.add_cog(Clear(bot))
-    

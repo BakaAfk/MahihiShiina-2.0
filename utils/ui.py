@@ -1,0 +1,276 @@
+"""Shared Discord UI toolkit for consistent, emoji-free command embeds and interactive views."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Sequence
+
+import disnake
+
+
+class Theme:
+    """Unified soft color palette for bot embeds."""
+
+    PRIMARY = 0x7BA7CC      # Pastel Blue
+    SUCCESS = 0x6BA884      # Sage Green
+    WARNING = 0xD8A85E      # Warm Sand Amber
+    ERROR = 0xCE7878        # Dusty Coral Red
+    INFO = 0x8CB4D8         # Soft Sky Blue
+    MODERATION = 0xC96E6E   # Muted Crimson
+    GOLD = 0xD4AF6A         # Soft Gold
+    VOICE = 0x9B93C9        # Soft Periwinkle
+    GAME = 0xC484A0         # Muted Rose
+    NEUTRAL = 0x8A94A0      # Warm Slate
+
+
+# Canonical mapping of primary slash command -> common slash aliases.
+COMMAND_ALIASES: dict[str, list[str]] = {
+    "help": ["cmds"],
+    "ping": ["latency"],
+    "load": ["status"],
+    "serverinfo": ["si", "sinfo"],
+    "userinfo": ["ui", "whois"],
+    "dashboard": ["dash", "stats"],
+    "random": ["roll"],
+    "hex2text": ["hex"],
+    "setnick": ["nick"],
+    "clear": ["purge"],
+    "banlist": ["bans"],
+    "comm": ["dm"],
+    "removeafk": ["unafk"],
+    "voicejoin": ["join"],
+    "voiceleave": ["leave", "dc"],
+    "tts": ["say"],
+    "top": ["lb"],
+    "record": ["rec"],
+    "forceend": ["endtok"],
+    "modmail": ["mm"],
+    "sync_history": ["backfill"],
+}
+
+ALIAS_TO_PRIMARY: dict[str, str] = {
+    alias: primary
+    for primary, aliases in COMMAND_ALIASES.items()
+    for alias in aliases
+}
+
+
+STATUS_MAP: dict[str, str] = {
+    "online": "Trực tuyến (Online)",
+    "idle": "Chờ (Idle)",
+    "dnd": "Không làm phiền (DND)",
+    "offline": "Ngoại tuyến (Offline)",
+    "invisible": "Ngoại tuyến (Offline)",
+}
+
+
+def status_badge(status: disnake.Status | str) -> str:
+    key = str(status).lower()
+    return STATUS_MAP.get(key, key.capitalize())
+
+
+def rank_label(rank: int) -> str:
+    return f"`#{rank}`"
+
+
+def progress_bar(percent: float, length: int = 12) -> str:
+    clamped = max(0.0, min(100.0, float(percent)))
+    filled = round((clamped / 100.0) * length)
+    return "█" * filled + "░" * (length - filled)
+
+
+def format_duration(seconds: float | int) -> str:
+    total = max(0, int(seconds))
+    days, rem = divmod(total, 86400)
+    hours, rem = divmod(rem, 3600)
+    minutes, secs = divmod(rem, 60)
+
+    parts: list[str] = []
+    if days:
+        parts.append(f"{days} ngày")
+    if hours:
+        parts.append(f"{hours} giờ")
+    if minutes:
+        parts.append(f"{minutes} phút")
+    if secs or not parts:
+        parts.append(f"{secs} giây")
+    return " ".join(parts[:2])
+
+
+def format_voice_minutes(total_seconds: int) -> str:
+    total_seconds = max(0, int(total_seconds))
+    hours, rem = divmod(total_seconds, 3600)
+    minutes = rem // 60
+    if hours > 0:
+        return f"{hours}h {minutes}m"
+    if minutes > 0:
+        return f"{minutes} phút"
+    return f"{total_seconds} giây"
+
+
+def truncate(text: str, limit: int = 1024) -> str:
+    if len(text) <= limit:
+        return text
+    return text[: max(0, limit - 3)] + "..."
+
+
+def make_embed(
+    *,
+    title: str | None = None,
+    description: str | None = None,
+    color: int | disnake.Color = Theme.PRIMARY,
+    author: disnake.abc.User | None = None,
+    author_name: str | None = None,
+    author_icon: str | None = None,
+    thumbnail: str | None = None,
+    image: str | None = None,
+    footer: str | None = None,
+    footer_icon: str | None = None,
+    requester: disnake.abc.User | None = None,
+    timestamp: datetime | None = None,
+    use_now: bool = True,
+) -> disnake.Embed:
+    ts = timestamp if timestamp is not None else (datetime.now(timezone.utc) if use_now else disnake.Embed.Empty)
+    embed = disnake.Embed(
+        title=title,
+        description=description,
+        color=color,
+        timestamp=ts if ts is not disnake.Embed.Empty else None,
+    )
+
+    if author is not None:
+        embed.set_author(name=author.display_name, icon_url=author.display_avatar.url)
+    elif author_name:
+        if author_icon:
+            embed.set_author(name=author_name, icon_url=author_icon)
+        else:
+            embed.set_author(name=author_name)
+
+    if thumbnail:
+        embed.set_thumbnail(url=thumbnail)
+    if image:
+        embed.set_image(url=image)
+
+    if footer:
+        embed.set_footer(text=footer, icon_url=footer_icon)
+    elif requester is not None:
+        embed.set_footer(
+            text=f"Yêu cầu bởi {requester.display_name}",
+            icon_url=requester.display_avatar.url,
+        )
+
+    return embed
+
+
+def success_embed(title: str, description: str | None = None, **kwargs) -> disnake.Embed:
+    return make_embed(title=title, description=description, color=Theme.SUCCESS, **kwargs)
+
+
+def error_embed(title: str, description: str | None = None, **kwargs) -> disnake.Embed:
+    return make_embed(title=title, description=description, color=Theme.ERROR, **kwargs)
+
+
+def warning_embed(title: str, description: str | None = None, **kwargs) -> disnake.Embed:
+    return make_embed(title=title, description=description, color=Theme.WARNING, **kwargs)
+
+
+def info_embed(title: str, description: str | None = None, **kwargs) -> disnake.Embed:
+    return make_embed(title=title, description=description, color=Theme.INFO, **kwargs)
+
+
+async def send_embed(
+    inter: disnake.ApplicationCommandInteraction,
+    embed: disnake.Embed,
+    *,
+    ephemeral: bool = False,
+    view: disnake.ui.View | None = None,
+    components: Sequence[disnake.ui.ActionRow] | None = None,
+) -> None:
+    kwargs: dict = {"embed": embed}
+    if view is not None:
+        kwargs["view"] = view
+    if components is not None:
+        kwargs["components"] = components
+
+    if inter.response.is_done():
+        await inter.followup.send(**kwargs, ephemeral=ephemeral)
+    else:
+        await inter.response.send_message(**kwargs, ephemeral=ephemeral)
+
+
+async def send_error(
+    inter: disnake.ApplicationCommandInteraction,
+    message: str,
+    *,
+    title: str = "Không thể thực hiện",
+    ephemeral: bool = True,
+) -> None:
+    await send_embed(inter, error_embed(title, message, use_now=False), ephemeral=ephemeral)
+
+
+def chunk_items(items: Sequence, page_size: int) -> list[list]:
+    if not items:
+        return [[]]
+    return [list(items[i : i + page_size]) for i in range(0, len(items), page_size)]
+
+
+class EmbedPaginatorView(disnake.ui.View):
+    """Reusable button paginator for multi-page embeds (no emojis)."""
+
+    def __init__(
+        self,
+        embeds: list[disnake.Embed],
+        *,
+        author_id: int | None = None,
+        timeout: float = 120.0,
+    ):
+        super().__init__(timeout=timeout)
+        self.embeds = embeds
+        self.author_id = author_id
+        self.index = 0
+        self._sync_buttons()
+
+    def _sync_buttons(self) -> None:
+        total = len(self.embeds)
+        self.first_btn.disabled = self.index <= 0
+        self.prev_btn.disabled = self.index <= 0
+        self.next_btn.disabled = self.index >= total - 1
+        self.last_btn.disabled = self.index >= total - 1
+        self.page_btn.label = f"Trang {self.index + 1}/{total}"
+
+    async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
+        if self.author_id is not None and interaction.author.id != self.author_id:
+            await interaction.response.send_message(
+                embed=warning_embed("Không phải của bạn", "Hãy tự chạy lệnh để điều khiển menu này.", use_now=False),
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    @disnake.ui.button(label="<<", style=disnake.ButtonStyle.secondary)
+    async def first_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+        self.index = 0
+        self._sync_buttons()
+        await interaction.response.edit_message(embed=self.embeds[self.index], view=self)
+
+    @disnake.ui.button(label="<", style=disnake.ButtonStyle.primary)
+    async def prev_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+        self.index = max(0, self.index - 1)
+        self._sync_buttons()
+        await interaction.response.edit_message(embed=self.embeds[self.index], view=self)
+
+    @disnake.ui.button(label="Trang 1/1", style=disnake.ButtonStyle.secondary, disabled=True)
+    async def page_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+        pass
+
+    @disnake.ui.button(label=">", style=disnake.ButtonStyle.primary)
+    async def next_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+        self.index = min(len(self.embeds) - 1, self.index + 1)
+        self._sync_buttons()
+        await interaction.response.edit_message(embed=self.embeds[self.index], view=self)
+
+    @disnake.ui.button(label=">>", style=disnake.ButtonStyle.secondary)
+    async def last_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+        self.index = len(self.embeds) - 1
+        self._sync_buttons()
+        await interaction.response.edit_message(embed=self.embeds[self.index], view=self)

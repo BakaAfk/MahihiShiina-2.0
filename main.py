@@ -2,6 +2,7 @@ import disnake
 from disnake.ext import commands
 import importlib.util
 import os
+import time
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -16,6 +17,7 @@ client = commands.Bot(
     intents=disnake.Intents.all(), 
     command_sync_flags=sync_flags
 )
+client.start_time = time.time()
 load_dotenv()
 
 # Load cogs and events

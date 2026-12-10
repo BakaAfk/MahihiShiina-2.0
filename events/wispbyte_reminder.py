@@ -6,6 +6,7 @@ import disnake
 from disnake.ext import commands, tasks
 
 import config
+from utils.ui import Theme, make_embed, send_error, success_embed
 
 REMIND_AFTER_SECONDS = 12 * 24 * 3600  # 12 ngày (trước mốc 14 ngày của Wispbyte)
 INACTIVITY_LIMIT_SECONDS = 14 * 24 * 3600
@@ -64,7 +65,7 @@ class WispbyteReminder(commands.Cog):
                     url=WISPBYTE_PANEL_URL,
                 ),
                 disnake.ui.Button(
-                    label="Đã đăng nhập ✓",
+                    label="Đã đăng nhập",
                     style=disnake.ButtonStyle.success,
                     custom_id=CHECKIN_BUTTON_ID,
                 ),
@@ -76,15 +77,15 @@ class WispbyteReminder(commands.Cog):
         deadline = int(last_checkin + INACTIVITY_LIMIT_SECONDS)
         elapsed_days = (now - last_checkin) / 86400
 
-        embed = disnake.Embed(
+        embed = make_embed(
             title="Nhắc lịch đăng nhập Wispbyte",
             description=(
                 f"Đã **{elapsed_days:.1f} ngày** kể từ lần đăng nhập Wispbyte gần nhất.\n"
-                f"Mốc tự dừng server (14 ngày): <t:{deadline}:F> (<t:{deadline}:R>).\n\n"
-                "Hãy mở panel Wispbyte đăng nhập, sau đó bấm nút **Đã đăng nhập ✓** bên dưới để đặt lại bộ đếm 12 ngày."
+                "Hãy mở panel Wispbyte đăng nhập, sau đó bấm nút **Đã đăng nhập** bên dưới để đặt lại bộ đếm 12 ngày."
             ),
-            color=disnake.Color.orange(),
+            color=Theme.WARNING,
         )
+        embed.add_field(name="Mốc tự dừng (14 ngày)", value=f"<t:{deadline}:F>\n(<t:{deadline}:R>)", inline=False)
         return embed
 
     async def _send_owner_reminder(self, now: float) -> bool:
@@ -126,7 +127,7 @@ class WispbyteReminder(commands.Cog):
         if inter.component.custom_id != CHECKIN_BUTTON_ID:
             return
         if inter.author.id != config.OWNER_ID:
-            await inter.response.send_message("Chỉ Owner mới có thể xác nhận.", ephemeral=True)
+            await send_error(inter, "Chỉ Owner mới có thể xác nhận check-in.", title="Không có quyền")
             return
 
         now = time.time()
@@ -135,14 +136,16 @@ class WispbyteReminder(commands.Cog):
         self._save_state()
 
         next_remind = int(now + REMIND_AFTER_SECONDS)
-        embed = disnake.Embed(
-            title="Đã ghi nhận check-in Wispbyte ✓",
-            description=f"Đã reset bộ đếm! Lần nhắc tiếp theo: <t:{next_remind}:F> (<t:{next_remind}:R>).",
-            color=disnake.Color.green(),
+        embed = success_embed(
+            "Đã ghi nhận check-in Wispbyte",
+            f"Đã đặt lại bộ đếm thành công.\nLần nhắc kế tiếp: <t:{next_remind}:F> (<t:{next_remind}:R>).",
         )
         await inter.response.edit_message(embed=embed, components=[])
 
-    @commands.slash_command(name="wispbyte_checkin", description="Xem trạng thái hoặc reset bộ đếm nhắc đăng nhập Wispbyte (Owner)")
+    @commands.slash_command(
+        name="wispbyte_checkin",
+        description="Xem trạng thái hoặc reset bộ đếm nhắc đăng nhập Wispbyte (Owner)",
+    )
     async def wispbyte_checkin(
         self,
         inter: disnake.ApplicationCommandInteraction,
@@ -153,7 +156,7 @@ class WispbyteReminder(commands.Cog):
         ),
     ):
         if inter.author.id != config.OWNER_ID:
-            await inter.response.send_message("Chỉ Owner mới có thể sử dụng lệnh này.", ephemeral=True)
+            await send_error(inter, "Chỉ Owner mới có thể sử dụng lệnh này.", title="Không có quyền")
             return
 
         now = time.time()
@@ -163,7 +166,11 @@ class WispbyteReminder(commands.Cog):
             self._save_state()
             next_remind = int(now + REMIND_AFTER_SECONDS)
             await inter.response.send_message(
-                f"Đã reset bộ đếm Wispbyte! Sẽ nhắc lại vào <t:{next_remind}:F> (<t:{next_remind}:R>).",
+                embed=success_embed(
+                    "Đã reset bộ đếm Wispbyte",
+                    f"Sẽ nhắc lại vào <t:{next_remind}:F> (<t:{next_remind}:R>).",
+                    requester=inter.author,
+                ),
                 ephemeral=True,
             )
             return
@@ -171,19 +178,30 @@ class WispbyteReminder(commands.Cog):
         if action == "test_dm":
             await inter.response.defer(ephemeral=True)
             ok = await self._send_owner_reminder(now)
-            msg = "Đã gửi thử DM nhắc lịch Wispbyte!" if ok else "Không thể gửi DM (kiểm tra cài đặt DM của bạn)."
-            await inter.edit_original_message(content=msg)
+            embed = (
+                success_embed("Đã gửi DM thử nghiệm", "Hãy kiểm tra hộp thư DM từ bot.", requester=inter.author)
+                if ok
+                else make_embed(
+                    title="Không thể gửi DM",
+                    description="Kiểm tra cài đặt nhận tin nhắn trực tiếp từ thành viên server.",
+                    color=Theme.ERROR,
+                )
+            )
+            await inter.edit_original_message(embed=embed)
             return
 
         last_checkin = float(self.state["last_checkin"] or now)
         next_remind = int(last_checkin + REMIND_AFTER_SECONDS)
         deadline = int(last_checkin + INACTIVITY_LIMIT_SECONDS)
-        await inter.response.send_message(
-            f"Lần check-in gần nhất: <t:{int(last_checkin)}:F>\n"
-            f"Lần nhắc kế tiếp (12 ngày): <t:{next_remind}:F> (<t:{next_remind}:R>)\n"
-            f"Mốc 14 ngày của Wispbyte: <t:{deadline}:F> (<t:{deadline}:R>)",
-            ephemeral=True,
+        embed = make_embed(
+            title="Trạng thái Wispbyte Check-in",
+            color=Theme.INFO,
+            requester=inter.author,
         )
+        embed.add_field(name="Check-in gần nhất", value=f"<t:{int(last_checkin)}:F>", inline=False)
+        embed.add_field(name="Nhắc kế tiếp (12 ngày)", value=f"<t:{next_remind}:F>\n(<t:{next_remind}:R>)", inline=True)
+        embed.add_field(name="Hạn 14 ngày Wispbyte", value=f"<t:{deadline}:F>\n(<t:{deadline}:R>)", inline=True)
+        await inter.response.send_message(embed=embed, ephemeral=True)
 
 
 def setup(bot: commands.Bot):

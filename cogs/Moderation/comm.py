@@ -1,6 +1,8 @@
 import disnake
 from disnake.ext import commands
 
+from utils.ui import send_error, success_embed, truncate
+
 
 class Communication(commands.Cog):
     """Send direct messages to users through the bot"""
@@ -8,29 +10,62 @@ class Communication(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-
-    @commands.slash_command(description="Chat với gái")
-    @commands.has_permissions(administrator=True)
-    async def comm(self, inter: disnake.ApplicationCommandInteraction, user: disnake.User, *, message: str, attachment: disnake.Attachment = None):
-        await inter.response.defer()
+    async def _run_comm(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        user: disnake.User,
+        message: str,
+        attachment: disnake.Attachment | None,
+    ):
+        await inter.response.defer(ephemeral=True)
         await user.send(message)
         if attachment:
             await user.send(file=await attachment.to_file())
-        if attachment:
-            await inter.edit_original_message(content=f"Đã gửi tin nhắn cho {user.mention} với file đính kèm: {attachment.url}")
-        else:
-            await inter.edit_original_message(content=f"Đã gửi tin nhắn cho {user.mention}")
-    @comm.error
-    async def comm_error(self, inter: disnake.ApplicationCommandInteraction, error):
-        message = (
-            "Bạn không đủ quyền hạn để sử dụng lệnh này"
-            if isinstance(error, commands.MissingPermissions)
-            else f"Đã có lỗi xảy ra: {error}"
+
+        embed = success_embed(
+            "Đã gửi tin nhắn DM",
+            f"Tin nhắn đã được chuyển tới {user.mention}.",
+            thumbnail=user.display_avatar.url,
+            requester=inter.author,
         )
-        if inter.response.is_done():
-            await inter.followup.send(message, ephemeral=True)
+        embed.add_field(name="Nội dung", value=truncate(message, 900), inline=False)
+        if attachment:
+            embed.add_field(name="Tệp đính kèm", value=f"[{attachment.filename}]({attachment.url})", inline=False)
+
+        await inter.edit_original_message(embed=embed)
+
+    @commands.slash_command(name="comm", description="Gửi tin nhắn riêng (DM) tới người dùng qua bot")
+    @commands.has_permissions(administrator=True)
+    async def comm(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        user: disnake.User = commands.Param(description="Người nhận DM"),
+        *,
+        message: str = commands.Param(description="Nội dung tin nhắn"),
+        attachment: disnake.Attachment = commands.Param(default=None, description="Tệp đính kèm (tùy chọn)"),
+    ):
+        await self._run_comm(inter, user, message, attachment)
+
+    @commands.slash_command(name="dm", description="Alias của /comm — Gửi tin nhắn riêng (DM) tới người dùng")
+    @commands.has_permissions(administrator=True)
+    async def dm(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        user: disnake.User = commands.Param(description="Người nhận DM"),
+        *,
+        message: str = commands.Param(description="Nội dung tin nhắn"),
+        attachment: disnake.Attachment = commands.Param(default=None, description="Tệp đính kèm (tùy chọn)"),
+    ):
+        await self._run_comm(inter, user, message, attachment)
+
+    @comm.error
+    @dm.error
+    async def comm_error(self, inter: disnake.ApplicationCommandInteraction, error):
+        if isinstance(error, commands.MissingPermissions):
+            await send_error(inter, "Bạn cần quyền `Administrator` để sử dụng lệnh này.", title="Thiếu quyền hạn")
         else:
-            await inter.response.send_message(message, ephemeral=True)
+            await send_error(inter, f"Không thể gửi DM: `{error}`")
+
 
 def setup(bot: commands.Bot):
     bot.add_cog(Communication(bot))

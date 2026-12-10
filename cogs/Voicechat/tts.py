@@ -9,6 +9,8 @@ from disnake import FFmpegPCMAudio
 from disnake.ext import commands
 from gtts import gTTS
 
+from utils.ui import Theme, make_embed, send_error, truncate
+
 
 def _resolve_ffmpeg_executable() -> str:
     """Resolve ffmpeg binary: system PATH -> local ./ffmpeg -> imageio-ffmpeg bundled binary."""
@@ -22,6 +24,7 @@ def _resolve_ffmpeg_executable() -> str:
 
     try:
         import imageio_ffmpeg
+
         return imageio_ffmpeg.get_ffmpeg_exe()
     except Exception:
         return "ffmpeg"
@@ -109,21 +112,21 @@ class TTSs(commands.Cog):
                         pass
                 queue.task_done()
 
-    @commands.slash_command(description="Chuyển văn bản thành giọng nói")
-    async def tts(
+    async def _run_tts(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        text: str = commands.Param(description="Nội dung để phát TTS"),
-        channel: disnake.VoiceChannel = commands.Param(default=None, description="Kênh voice để bot tham gia (tùy chọn)"),
-        language: str = commands.Param(default="vi", description="Ngôn ngữ (optional, mặc định là tiếng Việt)"),
+        text: str,
+        channel: disnake.VoiceChannel | None,
+        language: str,
     ):
         if not channel:
             if inter.author.voice and inter.author.voice.channel:
                 channel = inter.author.voice.channel
             else:
-                await inter.response.send_message(
-                    "Bạn cần ở trong một kênh voice hoặc chỉ định kênh để bot tham gia.",
-                    ephemeral=True,
+                await send_error(
+                    inter,
+                    "Bạn cần ở trong một kênh voice hoặc chọn cụ thể kênh muốn phát TTS.",
+                    title="Chưa xác định kênh Voice",
                 )
                 return
 
@@ -131,8 +134,14 @@ class TTSs(commands.Cog):
 
         try:
             file_path = await asyncio.to_thread(self._generate_tts_file, text, language)
-        except Exception as e:
-            await inter.edit_original_message(content=f"Không thể tạo file TTS (kiểm tra lại mã ngôn ngữ `{language}`): {e}")
+        except Exception as exc:
+            await inter.edit_original_message(
+                embed=make_embed(
+                    title="Không thể tạo âm thanh TTS",
+                    description=f"Vui lòng kiểm tra lại mã ngôn ngữ `{language}`.\nChi tiết: `{exc}`",
+                    color=Theme.ERROR,
+                )
+            )
             return
 
         queue = self._get_queue(inter.guild.id)
@@ -140,14 +149,49 @@ class TTSs(commands.Cog):
         self._ensure_worker(inter.guild)
 
         position = queue.qsize()
-        if position > 1:
-            await inter.edit_original_message(
-                content=f"Đã thêm vào hàng đợi TTS (#{position}) trong kênh **{channel.name}**: {text}"
-            )
-        else:
-            await inter.edit_original_message(
-                content=f"Đang phát trong kênh voice: **{channel.name}**, nội dung: {text}"
-            )
+        is_queued = position > 1
+        embed = make_embed(
+            title="Đã thêm vào hàng đợi TTS" if is_queued else "Đang phát TTS",
+            description=f"> {truncate(text, 800)}",
+            color=Theme.VOICE,
+            requester=inter.author,
+        )
+        embed.add_field(name="Kênh Voice", value=channel.mention, inline=True)
+        embed.add_field(name="Ngôn ngữ", value=f"`{language}`", inline=True)
+        embed.add_field(
+            name="Trạng thái",
+            value=f"Hàng đợi `#{position}`" if is_queued else "Đang phát ngay",
+            inline=True,
+        )
+        await inter.edit_original_message(embed=embed)
+
+    @commands.slash_command(name="tts", description="Chuyển văn bản thành giọng nói trong kênh Voice")
+    async def tts(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        text: str = commands.Param(description="Nội dung để phát TTS"),
+        channel: disnake.VoiceChannel = commands.Param(
+            default=None, description="Kênh voice để bot tham gia (tùy chọn)"
+        ),
+        language: str = commands.Param(
+            default="vi", description="Mã ngôn ngữ (mặc định: vi — tiếng Việt)"
+        ),
+    ):
+        await self._run_tts(inter, text, channel, language)
+
+    @commands.slash_command(name="say", description="Alias của /tts — Đọc văn bản trong kênh Voice")
+    async def say(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        text: str = commands.Param(description="Nội dung để phát TTS"),
+        channel: disnake.VoiceChannel = commands.Param(
+            default=None, description="Kênh voice để bot tham gia (tùy chọn)"
+        ),
+        language: str = commands.Param(
+            default="vi", description="Mã ngôn ngữ (mặc định: vi — tiếng Việt)"
+        ),
+    ):
+        await self._run_tts(inter, text, channel, language)
 
 
 def setup(bot: commands.Bot):

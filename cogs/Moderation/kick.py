@@ -2,6 +2,7 @@ import disnake
 from disnake.ext import commands
 
 import config
+from utils.ui import Theme, make_embed, send_error, truncate
 
 
 class KickCommands(commands.Cog):
@@ -10,38 +11,53 @@ class KickCommands(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @commands.slash_command(description="Kick mấy con gà")
+    @commands.slash_command(description="Đuổi (kick) thành viên khỏi server")
     @commands.has_permissions(kick_members=True)
-    async def kick(self, inter: disnake.ApplicationCommandInteraction, user: disnake.Member, *, reason: str):
+    async def kick(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        user: disnake.Member = commands.Param(description="Thành viên cần kick"),
+        *,
+        reason: str = commands.Param(description="Lý do kick"),
+    ):
+        dm_sent = True
         try:
-            await user.send(f"Bạn đã bị sút khỏi {inter.guild.name} với lý do: {reason}")
+            dm_embed = make_embed(
+                title=f"Bạn đã bị kick khỏi {inter.guild.name}",
+                description=f"**Lý do:** {reason}",
+                color=Theme.WARNING,
+                thumbnail=inter.guild.icon.url if inter.guild.icon else None,
+            )
+            await user.send(embed=dm_embed)
         except (disnake.Forbidden, disnake.HTTPException):
-            pass
+            dm_sent = False
 
         await inter.guild.kick(user, reason=reason)
-        await inter.response.send_message(f"Đã sút {user.mention}. Siuuuuuu")
 
-        embed = disnake.Embed(title="Kick", description=f"{user.mention} đã bị sút", color=0xFF0000)
-        embed.add_field(name="Moderator", value=inter.author.mention)
-        embed.add_field(name="Reason", value=reason)
-        embed.set_author(name=str(user), icon_url=user.display_avatar.url)
+        embed = make_embed(
+            title="Đã Kick Thành Viên",
+            description=f"{user.mention} (`{user.id}`) đã bị đuổi khỏi server.",
+            color=Theme.MODERATION,
+            author=user,
+            thumbnail=user.display_avatar.url,
+            requester=inter.author,
+        )
+        embed.add_field(name="Moderator", value=inter.author.mention, inline=True)
+        embed.add_field(name="Thông báo DM", value="Đã gửi" if dm_sent else "Không gửi được", inline=True)
+        embed.add_field(name="Lý do", value=truncate(reason, 1000), inline=False)
+
+        await inter.response.send_message(embed=embed)
+
         log_channel = inter.guild.get_channel(config.LOG_CHANNEL_ID)
-        if log_channel:
+        if log_channel and (not inter.channel or log_channel.id != inter.channel.id):
             await log_channel.send(embed=embed)
-        if inter.channel and inter.channel.id != config.LOG_CHANNEL_ID:
-            await inter.channel.send(embed=embed)
 
     @kick.error
     async def kick_error(self, inter: disnake.ApplicationCommandInteraction, error):
-        message = (
-            "Bạn không đủ quyền hạn để sử dụng lệnh này"
-            if isinstance(error, commands.MissingPermissions)
-            else f"Đã có lỗi xảy ra: {error}"
-        )
-        if inter.response.is_done():
-            await inter.followup.send(message, ephemeral=True)
+        if isinstance(error, commands.MissingPermissions):
+            await send_error(inter, "Bạn cần quyền `Kick Members` để sử dụng lệnh này.", title="Thiếu quyền hạn")
         else:
-            await inter.response.send_message(message, ephemeral=True)
+            await send_error(inter, f"Không thể kick thành viên: `{error}`")
 
 
 def setup(bot: commands.Bot):

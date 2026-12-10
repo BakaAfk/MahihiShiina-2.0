@@ -2,6 +2,15 @@ import disnake
 from disnake.ext import commands
 
 import config
+from utils.ui import (
+    EmbedPaginatorView,
+    Theme,
+    chunk_items,
+    info_embed,
+    make_embed,
+    send_error,
+    truncate,
+)
 
 
 class BanCommands(commands.Cog):
@@ -10,90 +19,131 @@ class BanCommands(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    async def _send_error(self, inter: disnake.ApplicationCommandInteraction, message: str, *, ephemeral: bool = True):
-        if inter.response.is_done():
-            await inter.followup.send(message, ephemeral=ephemeral)
-        else:
-            await inter.response.send_message(message, ephemeral=ephemeral)
-
-    @commands.slash_command(description="Ban mấy con gà")
+    @commands.slash_command(description="Cấm (ban) thành viên khỏi server")
     @commands.has_permissions(ban_members=True)
-    async def ban(self, inter: disnake.ApplicationCommandInteraction, user: disnake.User, *, reason: str):
+    async def ban(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        user: disnake.User = commands.Param(description="Người dùng cần ban"),
+        *,
+        reason: str = commands.Param(description="Lý do ban"),
+    ):
+        dm_sent = True
         try:
-            await user.send(f"Bạn đã bị ban khỏi {inter.guild.name} với lý do: {reason}")
+            dm_embed = make_embed(
+                title=f"Bạn đã bị ban khỏi {inter.guild.name}",
+                description=f"**Lý do:** {reason}",
+                color=Theme.MODERATION,
+                thumbnail=inter.guild.icon.url if inter.guild.icon else None,
+            )
+            await user.send(embed=dm_embed)
         except (disnake.Forbidden, disnake.HTTPException):
-            pass
+            dm_sent = False
 
         await inter.guild.ban(user, reason=reason)
-        await inter.response.send_message(f"Đã ban {user.mention}")
 
-        embed = disnake.Embed(title="Ban", description=f"{user.mention} đã bị ban", color=0xFF0000)
-        embed.add_field(name="Moderator", value=inter.author.mention)
-        embed.add_field(name="Reason", value=reason)
-        embed.set_author(name=str(user), icon_url=user.display_avatar.url)
+        embed = make_embed(
+            title="Đã Ban Thành Viên",
+            description=f"{user.mention} (`{user.id}`) đã bị cấm khỏi server.",
+            color=Theme.MODERATION,
+            author=user,
+            thumbnail=user.display_avatar.url,
+            requester=inter.author,
+        )
+        embed.add_field(name="Moderator", value=inter.author.mention, inline=True)
+        embed.add_field(name="Thông báo DM", value="Đã gửi" if dm_sent else "Không gửi được", inline=True)
+        embed.add_field(name="Lý do", value=truncate(reason, 1000), inline=False)
+
+        await inter.response.send_message(embed=embed)
+
         log_channel = inter.guild.get_channel(config.LOG_CHANNEL_ID)
-        if log_channel:
+        if log_channel and (not inter.channel or log_channel.id != inter.channel.id):
             await log_channel.send(embed=embed)
-        if inter.channel and inter.channel.id != config.LOG_CHANNEL_ID:
-            await inter.channel.send(embed=embed)
 
     @ban.error
     async def ban_error(self, inter: disnake.ApplicationCommandInteraction, error):
         if isinstance(error, commands.MissingPermissions):
-            await self._send_error(inter, "Bạn không đủ quyền hạn để sử dụng lệnh này")
+            await send_error(inter, "Bạn cần quyền `Ban Members` để sử dụng lệnh này.", title="Thiếu quyền hạn")
         else:
-            await self._send_error(inter, f"Đã có lỗi xảy ra: {error}")
+            await send_error(inter, f"Không thể ban thành viên: `{error}`")
 
-    @commands.slash_command(description="Ân xá cho mấy con gà")
+    @commands.slash_command(description="Gỡ cấm (unban) cho người dùng")
     @commands.has_permissions(ban_members=True)
-    async def unban(self, inter: disnake.ApplicationCommandInteraction, user: disnake.User):
+    async def unban(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        user: disnake.User = commands.Param(description="Người dùng cần gỡ ban"),
+    ):
         await inter.guild.unban(user)
-        await inter.response.send_message(f"Đã unban {user.mention}", ephemeral=True)
 
-        embed = disnake.Embed(title="Unban", description=f"{user.mention} đã được unban", color=0x00FF00)
-        embed.add_field(name="Moderator", value=inter.author.mention)
-        embed.set_author(name=str(user), icon_url=user.display_avatar.url)
+        embed = make_embed(
+            title="Đã Gỡ Ban Thành Viên",
+            description=f"{user.mention} (`{user.id}`) đã được ân xá và có thể tham gia lại server.",
+            color=Theme.SUCCESS,
+            author=user,
+            thumbnail=user.display_avatar.url,
+            requester=inter.author,
+        )
+        embed.add_field(name="Moderator", value=inter.author.mention, inline=True)
+
+        await inter.response.send_message(embed=embed)
+
         log_channel = inter.guild.get_channel(config.LOG_CHANNEL_ID)
-        if log_channel:
+        if log_channel and (not inter.channel or log_channel.id != inter.channel.id):
             await log_channel.send(embed=embed)
-        if inter.channel and inter.channel.id != config.LOG_CHANNEL_ID:
-            await inter.channel.send(embed=embed)
 
     @unban.error
     async def unban_error(self, inter: disnake.ApplicationCommandInteraction, error):
         if isinstance(error, commands.MissingPermissions):
-            await self._send_error(inter, "Bạn không đủ quyền hạn để sử dụng lệnh này")
+            await send_error(inter, "Bạn cần quyền `Ban Members` để sử dụng lệnh này.", title="Thiếu quyền hạn")
         else:
-            await self._send_error(inter, f"Đã có lỗi xảy ra: {error}")
+            await send_error(inter, f"Không thể gỡ ban: `{error}`")
 
-    @commands.slash_command(description="Mấy con gà")
-    async def banlist(self, inter: disnake.ApplicationCommandInteraction):
+    async def _run_banlist(self, inter: disnake.ApplicationCommandInteraction):
         await inter.response.defer()
         bans = await inter.guild.bans().flatten()
 
-        embed = disnake.Embed(title=f"Danh sách member bị ban ({len(bans)})", color=0xFF0000)
-        embed.set_author(name=str(inter.author), icon_url=inter.author.display_avatar.url)
-
         if not bans:
-            embed.description = "Hiện không có member nào bị ban."
-        else:
-            lines: list[str] = []
-            current_len = 0
-            shown = 0
-            for ban_entry in bans:
-                user = ban_entry.user
-                reason = ban_entry.reason or "Không có lý do"
-                line = f"- **{user}** (`{user.id}`) — Lý do: {reason}"
-                if current_len + len(line) + 1 > 3900:
-                    remaining = len(bans) - shown
-                    lines.append(f"... và còn {remaining} người khác.")
-                    break
-                lines.append(line)
-                current_len += len(line) + 1
-                shown += 1
-            embed.description = "\n".join(lines)
+            await inter.edit_original_message(
+                embed=info_embed("Danh sách Ban trống", "Hiện không có thành viên nào bị ban trong server này.")
+            )
+            return
 
-        await inter.edit_original_message(embed=embed)
+        pages = chunk_items(bans, 10)
+        embeds: list[disnake.Embed] = []
+        total = len(bans)
+
+        for page_idx, entries in enumerate(pages, start=1):
+            lines: list[str] = []
+            start_num = (page_idx - 1) * 10 + 1
+            for offset, ban_entry in enumerate(entries):
+                user = ban_entry.user
+                reason = truncate(ban_entry.reason or "Không có lý do", 120)
+                lines.append(f"**{start_num + offset}.** **{user}** (`{user.id}`)\n> Lý do: {reason}")
+
+            embed = make_embed(
+                title=f"Danh sách Ban ({total} thành viên)",
+                description="\n".join(lines),
+                color=Theme.MODERATION,
+                requester=inter.author,
+                footer=f"Trang {page_idx}/{len(pages)} • Tổng {total} người bị ban",
+                footer_icon=inter.author.display_avatar.url,
+            )
+            embeds.append(embed)
+
+        if len(embeds) == 1:
+            await inter.edit_original_message(embed=embeds[0])
+        else:
+            view = EmbedPaginatorView(embeds, author_id=inter.author.id)
+            await inter.edit_original_message(embed=embeds[0], view=view)
+
+    @commands.slash_command(name="banlist", description="Xem danh sách thành viên đang bị ban")
+    async def banlist(self, inter: disnake.ApplicationCommandInteraction):
+        await self._run_banlist(inter)
+
+    @commands.slash_command(name="bans", description="Alias của /banlist — Xem danh sách thành viên đang bị ban")
+    async def bans(self, inter: disnake.ApplicationCommandInteraction):
+        await self._run_banlist(inter)
 
 
 def setup(bot: commands.Bot):
