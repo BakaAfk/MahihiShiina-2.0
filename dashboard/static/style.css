@@ -1099,18 +1099,32 @@ body {
 }
 
 /* Footer */
-.footer {
+.footer-wrap {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 14px 18px;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.footer {
+  padding: 16px 20px;
   background-color: var(--surface);
   border: 1px solid var(--border);
   border-radius: 14px;
   font-size: 0.8rem;
+  line-height: 1.6;
   color: var(--text-muted);
+}
+
+.footer-left strong {
+  color: var(--text);
+}
+
+.footer-right {
+  text-align: right;
+  padding-right: 4px;
+  font-size: 0.78rem;
+  color: var(--text-dim);
+  font-weight: 500;
 }
 
 /* Modal */
