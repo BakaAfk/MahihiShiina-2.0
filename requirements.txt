@@ -1,12 +1,7 @@
 psutil
-sympy
-asyncio
-pafy
-flask
-git+https://github.com/DisnakeDev/disnake.git          
+git+https://github.com/DisnakeDev/disnake.git
 gtts
 pynacl
 aiohttp
-yt_dlp
-dotenv
+python-dotenv
 dave.py

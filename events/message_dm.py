@@ -28,11 +28,15 @@ class MessageDM(commands.Cog):
         )
 
         if message.attachments:
-            content = message.content + "\n" + "\n".join([attachment.url for attachment in message.attachments])
+            attachments_text = "\n".join(attachment.url for attachment in message.attachments)
+            content = f"{message.content}\n{attachments_text}".strip()
         else:
-            content = message.content
+            content = message.content or "(Không có nội dung)"
 
-        embed.set_author(name=message.author, icon_url=message.author.avatar.url)
+        if len(content) > 1024:
+            content = content[:1020] + "..."
+
+        embed.set_author(name=str(message.author), icon_url=message.author.display_avatar.url)
         embed.add_field(name="Content", value=content, inline=False)
         embed.set_footer(text=f"User ID: {message.author.id}")
 

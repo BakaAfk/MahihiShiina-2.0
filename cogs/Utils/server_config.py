@@ -51,7 +51,7 @@ class ServerConfig(commands.Cog):
         )
         return embed
 
-    def _set_channel_setting(self, setting: str, channel: disnake.TextChannel):
+    def _set_channel_setting(self, setting: str, channel: disnake.abc.GuildChannel):
         if setting == "log_channel":
             config.set_setting("LOG_CHANNEL_ID", channel.id)
         elif setting == "dm_dump_channel":
@@ -95,7 +95,10 @@ class ServerConfig(commands.Cog):
         self,
         inter: disnake.ApplicationCommandInteraction,
         setting: str = commands.Param(choices=list(CHANNEL_SETTINGS.keys())),
-        channel: disnake.TextChannel = commands.Param(),
+        channel: disnake.abc.GuildChannel = commands.Param(
+            channel_types=[disnake.ChannelType.text, disnake.ChannelType.voice],
+            description="Chọn kênh text hoặc voice",
+        ),
     ):
         self._set_channel_setting(setting, channel)
         await inter.response.send_message(f"Đã set {setting} = {channel.mention}", ephemeral=True)

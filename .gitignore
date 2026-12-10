@@ -36,6 +36,7 @@ queue.txt
 loop.txt
 loop_queue.txt
 cogs/**/chuitruong.txt
+cogs/**/mutes.json
 untitled:*.prompt.md
 
 # IDEs / editors

@@ -18,10 +18,15 @@ class SetNickname(commands.Cog):
         
     @setnick.error
     async def setnick_error(self, inter: disnake.ApplicationCommandInteraction, error):
-        if isinstance(error, commands.MissingPermissions):
-            await inter.response.send_message("Bạn không đủ quyền hạn để sử dụng lệnh này")
+        message = (
+            "Bạn không đủ quyền hạn để sử dụng lệnh này"
+            if isinstance(error, commands.MissingPermissions)
+            else f"Đã có lỗi xảy ra: {error}"
+        )
+        if inter.response.is_done():
+            await inter.followup.send(message, ephemeral=True)
         else:
-            await inter.response.send_message("Đã có lỗi xảy ra")
+            await inter.response.send_message(message, ephemeral=True)
        
         
 

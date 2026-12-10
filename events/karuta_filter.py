@@ -12,7 +12,6 @@ class KarutaFilter(commands.Cog):
     """Filter messages from Karuta for specific words and update record for server and users"""
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        self.counter_path = Path(config.TRUONG_COUNTER_FILE)
         self.karuta_id = 646937666251915264
         self.server_record_path = Path(config.SERVER_RECORD_FILE)
         self.user_record_path = Path(config.USER_RECORD_FILE)
@@ -30,6 +29,7 @@ class KarutaFilter(commands.Cog):
         return data if isinstance(data, type(default)) else default
 
     def _save_json(self, path: Path, data) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", encoding="utf-8") as file:
             json.dump(data, file, indent=4, ensure_ascii=False)
 
@@ -148,20 +148,69 @@ class KarutaFilter(commands.Cog):
         return "unknown"
 
 
+    def _parse_kci_fields(self, embed_texts: list[str]) -> tuple[str | None, int | None, float | None]:
+        cardcode = None
+        grabber = None
+        record_value = None
+
+        # Prefer keyword-based extraction so format/line shifts in Karuta embeds don't break parsing.
+        for line in embed_texts[1:]:
+            lower = line.lower()
+            if cardcode is None:
+                code_match = re.search(r"`+([a-z0-9]{4,10})`+", line, re.IGNORECASE)
+                if code_match:
+                    cardcode = code_match.group(1)
+
+            if grabber is None and "grabbed by" in lower:
+                grabber_match = re.search(r"<@!?(\d+)>|(\d{15,22})", line)
+                if grabber_match:
+                    grabber = int(grabber_match.group(1) or grabber_match.group(2))
+
+            if record_value is None and ("grab time" in lower or "taken in" in lower or "seconds" in lower):
+                record_value = self._parse_time(line)
+
+        # Fallback to original positional indices for full backward compatibility.
+        if cardcode is None and len(embed_texts) > 1:
+            first_token = embed_texts[1].split(" ")[0].strip("`* ")
+            cardcode = first_token or None
+
+        if grabber is None and len(embed_texts) > 7:
+            grabber_match = re.search(r"\d+", embed_texts[7])
+            if grabber_match:
+                grabber = int(grabber_match.group())
+
+        if record_value is None and len(embed_texts) > 11:
+            record_value = self._parse_time(embed_texts[11])
+
+        return cardcode, grabber, record_value
+
+    def _parse_burn_value(self, embed_texts: list[str]) -> int | None:
+        # Try keyword/bold match first, then fall back to original index 3.
+        for line in embed_texts[1:]:
+            lower = line.lower()
+            if any(token in lower for token in ("ticket", "bit", "gold", "burn", "you will receive", "received")):
+                bold_match = re.search(r"\*\*(\d+)\*\*", line)
+                if bold_match:
+                    try:
+                        return int(bold_match.group(1))
+                    except ValueError:
+                        pass
+
+        if len(embed_texts) > 3:
+            tokens = embed_texts[3].split(" ")
+            if len(tokens) > 1:
+                cleaned = tokens[1].strip("*` ")
+                try:
+                    return int(cleaned)
+                except ValueError:
+                    pass
+        return None
+
     async def kci_record(self, message: disnake.Message, embed_texts: list[str]):
-        try:
-            cardcode = embed_texts[1].split(" ")[0][3:-3]
-            grabber_text = embed_texts[7]
-            time_text = embed_texts[11]
-        except IndexError:
+        cardcode, grabber, record_value = self._parse_kci_fields(embed_texts)
+        if grabber is None or record_value is None:
             return
 
-        grabber_match = re.search(r"\d+", grabber_text)
-        record_value = self._parse_time(time_text)
-        if grabber_match is None or record_value is None:
-            return
-
-        grabber = int(grabber_match.group())
         message_link = message.jump_url
         server_records = self._load_json(self.server_record_path, [])
         user_records = self._load_json(self.user_record_path, [])
@@ -186,9 +235,9 @@ class KarutaFilter(commands.Cog):
         if server_updated or user_updated:
             await message.channel.send(
                 "Đã ghi nhận:\n"
-                f"Card code: {cardcode}\n"
-                f"Grabber: {grabber}\n"
-                f"Time: {record_value}\n"
+                f"Card code: `{cardcode or 'unknown'}`\n"
+                f"Grabber: <@{grabber}>\n"
+                f"Time: `{record_value}s`"
             )
             if server_updated:
                 await message.channel.send("Cập nhật kỷ lục server thành công!")
@@ -196,17 +245,21 @@ class KarutaFilter(commands.Cog):
                 await message.channel.send("Cập nhật kỷ lục người dùng thành công!")
 
     async def burn_record(self, message: disnake.Message, embed_texts: list[str]):
-        try:
-            burn_value = int(embed_texts[3].split(" ")[1][2:-2])
-            burn_message = message.reference.resolved if message.reference else None
-
-            if burn_value is None or not isinstance(burn_message, disnake.Message):
-                return
-
-            userid = burn_message.author.id
-        except (AttributeError, IndexError):
+        burn_value = self._parse_burn_value(embed_texts)
+        if burn_value is None:
             return
 
+        burn_message = message.reference.resolved if message.reference else None
+        if not isinstance(burn_message, disnake.Message) and message.reference and message.reference.message_id:
+            try:
+                burn_message = await message.channel.fetch_message(message.reference.message_id)
+            except (disnake.NotFound, disnake.Forbidden, disnake.HTTPException):
+                burn_message = None
+
+        if not isinstance(burn_message, disnake.Message):
+            return
+
+        userid = burn_message.author.id
         message_link = message.jump_url
         server_records = self._load_json(self.server_record_path, [])
         user_records = self._load_json(self.user_record_path, [])
@@ -227,8 +280,8 @@ class KarutaFilter(commands.Cog):
         if server_updated or user_updated:
             await message.channel.send(
                 "Đã ghi nhận burn record:\n"
-                f"User: {userid}\n"
-                f"Burn value: {burn_value}"
+                f"User: <@{userid}>\n"
+                f"Burn value: `{burn_value}`"
             )
             if server_updated:
                 await message.channel.send("Cập nhật kỷ lục burn server thành công!")
@@ -239,21 +292,22 @@ class KarutaFilter(commands.Cog):
     async def on_message(self, message: disnake.Message):
         if message.author.id != self.karuta_id:
             return
-        if message.embeds is None or len(message.embeds) == 0:
+        if not message.embeds:
             return
-        embed_texts = []
-        # add title + content to embed_texts
+
+        embed_texts: list[str] = []
         for embed in message.embeds:
             if embed.title:
                 embed_texts.append(embed.title)
             if embed.description:
-                descriptions = embed.description.split("\n")
-                embed_texts.extend(descriptions)
+                embed_texts.extend(embed.description.split("\n"))
+
+        if not embed_texts:
+            return
 
         if embed_texts[0] == "Burn Card":
             await self.burn_record(message, embed_texts)
-            
-        if embed_texts[0] == "Card Details":
+        elif embed_texts[0] == "Card Details":
             await self.kci_record(message, embed_texts)
             
         

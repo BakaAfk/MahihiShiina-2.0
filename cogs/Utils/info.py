@@ -21,9 +21,9 @@ class OutsideUserInfo(commands.Cog):
             acc_created = user.created_at.timestamp()
             info = {"Id": user.id}
             embed = disnake.Embed(title=f"Thông tin của {user}", color=inter.user.color, timestamp=inter.created_at)
-            embed.set_footer(text=f"Requested bởi {inter.author} | ID: {inter.author.id}", icon_url=inter.author.avatar.url)
-            embed.set_author(name=user, icon_url=user.avatar.url)
-            embed.set_thumbnail(url=user.avatar.url)
+            embed.set_footer(text=f"Requested bởi {inter.author} | ID: {inter.author.id}", icon_url=inter.author.display_avatar.url)
+            embed.set_author(name=str(user), icon_url=user.display_avatar.url)
+            embed.set_thumbnail(url=user.display_avatar.url)
             embed.add_field(name="User ID", value=info["Id"], inline=False)
             embed.add_field(name="Ngày tạo tài khoản", value=f"<t:{int(acc_created)}:F>", inline=False)
             await inter.response.send_message(embed=embed)

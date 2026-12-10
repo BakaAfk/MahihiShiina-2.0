@@ -27,6 +27,9 @@ class MemberUpdate(commands.Cog):
 
     @commands.Cog.listener()
     async def on_member_update(self, before: disnake.Member, after: disnake.Member):
+        if after.id == config.IGNORE_LOG_USER_ID:
+            return
+
         channel = self.bot.get_channel(config.LOG_CHANNEL_ID)
         if not channel:
             return
@@ -88,3 +91,7 @@ class MemberUpdate(commands.Cog):
 
         for embed in embeds:
             await channel.send(embed=embed)
+
+
+def setup(bot: commands.Bot):
+    bot.add_cog(MemberUpdate(bot))

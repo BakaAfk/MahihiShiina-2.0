@@ -1,6 +1,6 @@
-import aiohttp
 import io
 
+import aiohttp
 import disnake
 from disnake.ext import commands
 
@@ -13,30 +13,56 @@ class DeleteChecker(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
+    def _describe_message_content(self, message: disnake.Message) -> str:
+        parts: list[str] = []
+        if message.content:
+            parts.append(message.content)
+        if message.flags.voice:
+            parts.append("(Tin nhắn thoại / Voice message)")
+        if message.stickers:
+            parts.append("(Stickers: " + ", ".join(s.name for s in message.stickers) + ")")
+        if message.embeds and not message.content:
+            parts.append(f"({len(message.embeds)} embed)")
+        return "\n".join(parts) or "(Không có nội dung)"
+
     @commands.Cog.listener()
     async def on_message_delete(self, message: disnake.Message):
         if message.author.bot:
             return
 
+        # STRICT RULE: Vent channel logs ONLY go to OWNER_ID via DM; never output to vent or any public channel.
         if message.channel.id == config.VENT_CHANNEL_ID:
-            user = self.bot.get_user(config.OWNER_ID)
-            if not user:
-                return
-            content = message.content or "(Không có nội dung)"
-            await user.send(
-                f"[VENT DELETE] {message.author.mention} trong {message.channel.mention}: {content}"
-            )
+            try:
+                user = self.bot.get_user(config.OWNER_ID) or await self.bot.fetch_user(config.OWNER_ID)
+                if not user:
+                    return
 
-            if message.attachments:
-                async with aiohttp.ClientSession() as session:
-                    for attachment in message.attachments:
-                        async with session.get(attachment.url) as resp:
-                            if resp.status == 200:
-                                data = await resp.read()
-                                file = disnake.File(io.BytesIO(data), filename=attachment.filename)
-                                await user.send(file=file)
-                            else:
-                                await user.send(f"Không thể tải file đính kèm: {attachment.filename}")
+                content = self._describe_message_content(message)
+                await user.send(
+                    f"[VENT DELETE] {message.author.mention} trong {message.channel.mention}:\n{content}"
+                )
+
+                if message.attachments:
+                    async with aiohttp.ClientSession() as session:
+                        for attachment in message.attachments:
+                            try:
+                                async with session.get(attachment.url) as resp:
+                                    if resp.status == 200:
+                                        data = await resp.read()
+                                        file = disnake.File(io.BytesIO(data), filename=attachment.filename)
+                                        await user.send(file=file)
+                                    else:
+                                        await user.send(
+                                            f"[VENT DELETE] Không thể tải file đính kèm (HTTP {resp.status}): "
+                                            f"{attachment.filename} ({attachment.content_type or 'unknown'})"
+                                        )
+                            except Exception as exc:
+                                print(f"[VENT DELETE] Lỗi gửi attachment {attachment.filename}: {exc}")
+            except Exception as exc:
+                print(f"[VENT DELETE] Lỗi gửi DM cho owner: {exc}")
+            return
+
+        if message.author.id == config.IGNORE_LOG_USER_ID:
             return
 
         channel = self.bot.get_channel(config.LOG_CHANNEL_ID)
@@ -51,10 +77,12 @@ class DeleteChecker(commands.Cog):
             color=disnake.Color.red(),
         )
 
+        content_parts = [self._describe_message_content(message)]
         if message.attachments:
-            content = f"{message.content} \n{message.attachments[0].url}"
-        else:
-            content = message.content or "(Không có nội dung)"
+            content_parts.extend(attachment.url for attachment in message.attachments)
+        content = "\n".join(content_parts)
+        if len(content) > 1024:
+            content = content[:1020] + "..."
 
         embed.add_field(name="Tin nhắn bị xóa", value=content, inline=False)
         embed.add_field(name="Người gửi", value=message.author.mention, inline=False)

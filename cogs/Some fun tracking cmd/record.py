@@ -32,23 +32,39 @@ class Records(commands.Cog):
 
 		return data if isinstance(data, type(default)) else default
 
+	def _format_value(self, category: str, value) -> str:
+		if category in ("fastest_grab", "slowest_grab"):
+			return f"Time: `{value}s`"
+		if category == "burn_highest":
+			return f"Burn: `{value}`"
+		return f"Value: `{value}`"
+
+	def _format_record_line(self, record: dict, *, include_user: bool) -> str:
+		category = record.get('category', 'unknown')
+		userid = record.get('userid', 'unknown')
+		value = record.get('value', 'unknown')
+		cardcode = record.get('cardcode')
+		message_link = record.get('message_link')
+
+		parts = [f"- `{self._pretty_category(category)}`"]
+		if include_user:
+			parts.append(f"User: <@{userid}>")
+		parts.append(self._format_value(category, value))
+		if cardcode:
+			parts.append(f"Card: `{cardcode}`")
+		if message_link:
+			parts.append(f"[Jump]({message_link})")
+		return " | ".join(parts)
+
 	def _format_server_records(self, records: list[dict]) -> str:
 		if not records:
 			return "Không có dữ liệu record server."
 
-		lines = []
-		for record in records:
-			if not isinstance(record, dict):
-				continue
-
-			category = record.get('category', 'unknown')
-			userid = record.get('userid', 'unknown')
-			value = record.get('value', 'unknown')
-			cardcode = record.get('cardcode') or 'unknown'
-			message_link = record.get('message_link', 'unknown')
-			lines.append(
-				f"- `{self._pretty_category(category)}` | User: <@{userid}> | Time: `{value}` | Card: `{cardcode}` | Link: {message_link}"
-			)
+		lines = [
+			self._format_record_line(record, include_user=True)
+			for record in records
+			if isinstance(record, dict)
+		]
 
 		return "\n".join(lines) if lines else "Không có dữ liệu record server hợp lệ."
 
@@ -70,12 +86,7 @@ class Records(commands.Cog):
 			for record in user_records:
 				if not isinstance(record, dict):
 					continue
-
-				category = record.get('category', 'unknown')
-				value = record.get('value', 'unknown')
-				cardcode = record.get('cardcode') or 'unknown'
-				message_link = record.get('message_link', 'unknown')
-				lines.append(f"- `{self._pretty_category(category)}` | Time: `{value}` | Card: `{cardcode}` | Link: {message_link}")
+				lines.append(self._format_record_line(record, include_user=False))
 
 		return "\n".join(lines) if lines else "Không có dữ liệu record user hợp lệ."
 
@@ -106,13 +117,13 @@ class Records(commands.Cog):
 					content = f"Không có record cho user <@{selected_user.id}>."
 				else:
 					content = self._format_user_records([user_entry])
-				title = f"Karuta User Record - <@{selected_user.id}>"
+				title = f"Karuta User Record - {selected_user.display_name}"
 
 			embed = disnake.Embed(title=title, description=content, color=0x00FF00)
 			await inter.response.send_message(embed=embed)
 
 		except Exception as e:
-			await inter.response.send_message(f"Đã xảy ra lỗi khi đọc record: {e}")
+			await inter.response.send_message(f"Đã xảy ra lỗi khi đọc record: {e}", ephemeral=True)
 
 
 def setup(bot: commands.Bot):

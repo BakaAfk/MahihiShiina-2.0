@@ -10,11 +10,21 @@ class MemberCounter(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @tasks.loop(minutes=1)
+    async def _rename_if_changed(self, channel_id: int, new_name: str) -> None:
+        channel = self.bot.get_channel(channel_id)
+        if channel is None or channel.name == new_name:
+            return
+        try:
+            await channel.edit(name=new_name)
+        except (disnake.Forbidden, disnake.HTTPException) as exc:
+            print(f"[MemberCounter] Không thể đổi tên kênh {channel_id}: {exc}")
+
+    @tasks.loop(minutes=10)
     async def count_members(self):
         guild = self.bot.get_guild(config.GUILD_ID)
         if not guild:
             return
+
         online_count = 0
         offline_count = 0
         idle_count = 0
@@ -34,20 +44,21 @@ class MemberCounter(commands.Cog):
             elif member.status == disnake.Status.dnd:
                 dnd_count += 1
 
-        onl_channel = self.bot.get_channel(config.MEMBER_COUNTER_CHANNEL_IDS["online"])
-        offl_channel = self.bot.get_channel(config.MEMBER_COUNTER_CHANNEL_IDS["offline"])
-        idle_channel = self.bot.get_channel(config.MEMBER_COUNTER_CHANNEL_IDS["idle"])
-        dnd_channel = self.bot.get_channel(config.MEMBER_COUNTER_CHANNEL_IDS["dnd"])
+        ids = config.MEMBER_COUNTER_CHANNEL_IDS
+        await self._rename_if_changed(ids["online"], f"🟢・Online: {online_count} / {total_count}")
+        await self._rename_if_changed(ids["offline"], f"⚫・Offline: {offline_count} / {total_count}")
+        await self._rename_if_changed(ids["idle"], f"🌙・Idle: {idle_count} / {total_count}")
+        await self._rename_if_changed(ids["dnd"], f"🔴・DND: {dnd_count} / {total_count}")
 
-        await onl_channel.edit(name=f"🟢・Online: {online_count} / {total_count}")
-        await offl_channel.edit(name=f"⚫・Offline: {offline_count} / {total_count}")
-        await idle_channel.edit(name=f"🌙・Idle: {idle_count} / {total_count}")
-        await dnd_channel.edit(name=f"🔴・DND: {dnd_count} / {total_count}")
+    @count_members.before_loop
+    async def before_count_members(self):
+        await self.bot.wait_until_ready()
 
     def cog_unload(self):
         self.count_members.cancel()
-    
+
+
 def setup(bot: commands.Bot):
     cog = MemberCounter(bot)
     bot.add_cog(cog)
-    # cog.count_members.start()
+    cog.count_members.start()
