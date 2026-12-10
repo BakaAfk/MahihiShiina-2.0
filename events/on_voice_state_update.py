@@ -1,26 +1,97 @@
+import asyncio
+
 import disnake
-from disnake.ext import commands
+from disnake.ext import commands, tasks
 
 
 class VoiceBotOut(commands.Cog):
-    """Out TTS bot khi channel không còn ai"""
+    """Tự động rời kênh voice khi bot chỉ còn một mình (không còn thành viên nào ngoài bot)."""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self._pending_checks: dict[int, asyncio.Task] = {}
+        self.voice_empty_watchdog.start()
 
-    async def _disconnect_if_channel_empty(self, guild: disnake.Guild, channel: disnake.VoiceChannel | None):
-        if channel is None:
+    def cog_unload(self):
+        self.voice_empty_watchdog.cancel()
+        for task in self._pending_checks.values():
+            if not task.done():
+                task.cancel()
+        self._pending_checks.clear()
+
+    def _get_bot_voice_channel(self, guild: disnake.Guild) -> disnake.VoiceChannel | disnake.StageChannel | None:
+        vc = guild.voice_client
+        if vc is not None and vc.channel is not None:
+            return guild.get_channel(vc.channel.id) or vc.channel
+
+        me = guild.me
+        if me is not None and me.voice is not None and me.voice.channel is not None:
+            return guild.get_channel(me.voice.channel.id) or me.voice.channel
+        return None
+
+    def _has_human_members(self, channel: disnake.VoiceChannel | disnake.StageChannel) -> bool:
+        return any(not m.bot for m in channel.members)
+
+    async def _force_leave(self, guild: disnake.Guild) -> None:
+        # Clear any queued TTS items for this guild so the TTS worker does not immediately reconnect.
+        tts_cog = self.bot.get_cog("TTSs")
+        if tts_cog is not None and hasattr(tts_cog, "queues"):
+            queue = tts_cog.queues.get(guild.id)
+            if queue is not None:
+                while not queue.empty():
+                    try:
+                        _, leftover_path = queue.get_nowait()
+                        queue.task_done()
+                        import os
+
+                        if leftover_path and os.path.exists(leftover_path):
+                            os.remove(leftover_path)
+                    except Exception:
+                        break
+
+        vc = guild.voice_client
+        if vc is not None:
+            try:
+                if vc.is_playing() or vc.is_paused():
+                    vc.stop()
+            except Exception:
+                pass
+            try:
+                await vc.disconnect(force=True)
+            except Exception as exc:
+                print(f"[VoiceBotOut] Lỗi disconnect voice client tại guild {guild.id}: {exc}")
+
+        # Fallback: if gateway voice state still shows bot in a channel (e.g. after reconnect/DAVE desync).
+        if guild.me and guild.me.voice and guild.me.voice.channel is not None:
+            try:
+                await guild.change_voice_state(channel=None)
+            except Exception as exc:
+                print(f"[VoiceBotOut] Lỗi change_voice_state(None) tại guild {guild.id}: {exc}")
+
+    async def _check_and_leave(self, guild: disnake.Guild, *, delay: float = 0.0) -> None:
+        try:
+            if delay > 0:
+                await asyncio.sleep(delay)
+
+            channel = self._get_bot_voice_channel(guild)
+            if channel is None:
+                return
+
+            if self._has_human_members(channel):
+                return
+
+            await self._force_leave(guild)
+        except asyncio.CancelledError:
             return
+        finally:
+            if self._pending_checks.get(guild.id) is asyncio.current_task():
+                self._pending_checks.pop(guild.id, None)
 
-        voice_client = guild.voice_client
-        if not voice_client or voice_client.channel != channel:
-            return
-
-        non_bot_members = [member for member in channel.members if not member.bot]
-        if non_bot_members:
-            return
-
-        await voice_client.disconnect()
+    def _schedule_check(self, guild: disnake.Guild, *, delay: float = 2.0) -> None:
+        existing = self._pending_checks.pop(guild.id, None)
+        if existing is not None and not existing.done():
+            existing.cancel()
+        self._pending_checks[guild.id] = asyncio.create_task(self._check_and_leave(guild, delay=delay))
 
     @commands.Cog.listener()
     async def on_voice_state_update(
@@ -32,16 +103,39 @@ class VoiceBotOut(commands.Cog):
         if before.channel == after.channel:
             return
 
-        if member.id == self.bot.user.id:
+        guild = member.guild
+        if guild is None:
             return
 
-        if before.channel and not after.channel:
-            await self._disconnect_if_channel_empty(member.guild, before.channel)
+        bot_channel = self._get_bot_voice_channel(guild)
+        if bot_channel is None:
             return
 
-        if before.channel and after.channel and before.channel != after.channel:
-            await self._disconnect_if_channel_empty(member.guild, before.channel)
+        # Case 1: Bot itself was moved or joined a channel that has no human members.
+        if self.bot.user and member.id == self.bot.user.id:
+            if after.channel is not None and not self._has_human_members(after.channel):
+                self._schedule_check(guild, delay=10.0)
             return
-    
+
+        # Case 2: Another member left or moved out of the bot's current voice channel.
+        if before.channel is not None and before.channel.id == bot_channel.id:
+            fresh_channel = guild.get_channel(bot_channel.id) or before.channel
+            if not self._has_human_members(fresh_channel):
+                self._schedule_check(guild, delay=2.0)
+
+    @tasks.loop(seconds=30)
+    async def voice_empty_watchdog(self):
+        """Safety net: periodically verify the bot isn't stuck alone in any voice channel."""
+        for guild in list(self.bot.guilds):
+            channel = self._get_bot_voice_channel(guild)
+            if channel is not None and not self._has_human_members(channel):
+                if guild.id not in self._pending_checks:
+                    await self._force_leave(guild)
+
+    @voice_empty_watchdog.before_loop
+    async def before_watchdog(self):
+        await self.bot.wait_until_ready()
+
+
 def setup(bot: commands.Bot):
     bot.add_cog(VoiceBotOut(bot))

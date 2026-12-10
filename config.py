@@ -30,6 +30,7 @@ DEFAULT_SETTINGS = {
 	"SERVER_RECORD_FILE": str(Path(__file__).resolve().parent / "KarutaRecord" / "server.json"),
 	"USER_RECORD_FILE": str(Path(__file__).resolve().parent / "KarutaRecord" / "user.json"),
 	"ACTIVITY_DB_FILE": str(Path(__file__).resolve().parent / "data" / "dashboard_stats.db"),
+	"MODMAIL_DB_FILE": str(Path(__file__).resolve().parent / "data" / "modmail.db"),
 	"DASHBOARD_ENABLED": True,
 	"DASHBOARD_HOST": "0.0.0.0",
 	"DASHBOARD_PORT": 14640,
