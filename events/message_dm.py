@@ -26,7 +26,6 @@ from utils.ui import (
     send_error,
     success_embed,
     truncate,
-    warning_embed,
 )
 
 
@@ -39,20 +38,27 @@ def is_modmail_staff(member: disnake.Member | disnake.User) -> bool:
     return bool(perms.administrator or perms.manage_messages or perms.manage_threads)
 
 
-def build_ticket_controls(ticket_id: int, anonymous: bool = False) -> list[disnake.ui.ActionRow]:
+def build_ticket_controls(
+    ticket_id: int,
+    anonymous: bool = False,
+    *,
+    closed: bool = False,
+) -> list[disnake.ui.ActionRow]:
     anon_label = "Chế độ ẩn danh: BẬT" if anonymous else "Chế độ ẩn danh: TẮT"
     anon_style = disnake.ButtonStyle.primary if anonymous else disnake.ButtonStyle.secondary
     return [
         disnake.ui.ActionRow(
             disnake.ui.Button(
-                label="Đóng Ticket",
+                label="Đã đóng" if closed else "Đóng Ticket",
                 style=disnake.ButtonStyle.danger,
                 custom_id=f"modmail:close:{ticket_id}",
+                disabled=closed,
             ),
             disnake.ui.Button(
                 label=anon_label,
                 style=anon_style,
                 custom_id=f"modmail:anon:{ticket_id}",
+                disabled=closed,
             ),
             disnake.ui.Button(
                 label="Xuất Transcript",
@@ -69,9 +75,22 @@ class ModmailEngine(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.db = get_modmail_db()
+        self._user_locks: dict[int, asyncio.Lock] = {}
 
-    def _get_dump_channel(self) -> disnake.TextChannel | None:
+    def _get_user_lock(self, user_id: int) -> asyncio.Lock:
+        lock = self._user_locks.get(user_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._user_locks[user_id] = lock
+        return lock
+
+    async def _get_dump_channel(self) -> disnake.TextChannel | None:
         ch = self.bot.get_channel(config.DM_DUMP_CHANNEL_ID)
+        if ch is None:
+            try:
+                ch = await self.bot.fetch_channel(config.DM_DUMP_CHANNEL_ID)
+            except (disnake.NotFound, disnake.Forbidden, disnake.HTTPException):
+                return None
         return ch if isinstance(ch, disnake.TextChannel) else None
 
     async def _resolve_thread(self, guild: disnake.Guild, thread_id: int) -> disnake.Thread | None:
@@ -92,79 +111,80 @@ class ModmailEngine(commands.Cog):
         reason: str | None = None,
     ) -> tuple[dict, disnake.Thread, bool]:
         """Return (ticket_dict, thread, created_new) for the user."""
-        dump_channel = self._get_dump_channel()
-        if dump_channel is None:
-            raise RuntimeError("Không tìm thấy kênh DM_DUMP_CHANNEL_ID. Hãy kiểm tra lại bằng `/config`.")
+        async with self._get_user_lock(user.id):
+            dump_channel = await self._get_dump_channel()
+            if dump_channel is None:
+                raise RuntimeError("Không tìm thấy kênh DM_DUMP_CHANNEL_ID. Hãy kiểm tra lại bằng `/config`.")
 
-        guild = dump_channel.guild
-        existing = await asyncio.to_thread(self.db.get_open_ticket_by_user, user.id)
-        if existing is not None:
-            thread = await self._resolve_thread(guild, int(existing["thread_id"]))
-            if thread is not None:
-                if thread.archived:
-                    try:
-                        await thread.edit(archived=False, locked=False)
-                    except disnake.HTTPException:
-                        pass
-                return existing, thread, False
-            # Thread was deleted manually; mark old ticket closed before creating new one.
-            await asyncio.to_thread(self.db.close_ticket, int(existing["id"]), "System", "Thread đã bị xóa thủ công")
+            guild = dump_channel.guild
+            existing = await asyncio.to_thread(self.db.get_open_ticket_by_user, user.id)
+            if existing is not None:
+                thread = await self._resolve_thread(guild, int(existing["thread_id"]))
+                if thread is not None:
+                    if thread.archived or thread.locked:
+                        try:
+                            await thread.edit(archived=False, locked=False)
+                        except disnake.HTTPException:
+                            pass
+                    return existing, thread, False
+                # Thread was deleted manually; mark old ticket closed before creating new one.
+                await asyncio.to_thread(self.db.close_ticket, int(existing["id"]), "System", "Thread đã bị xóa thủ công")
 
-        member = guild.get_member(user.id)
-        now = datetime.now(timezone.utc)
-        acc_age = max(0, (now - user.created_at).days)
+            member = guild.get_member(user.id)
+            now = datetime.now(timezone.utc)
+            acc_age = max(0, (now - user.created_at).days)
 
-        starter_embed = make_embed(
-            title=f"Modmail Ticket — {user.display_name}",
-            description=(
-                f"Người dùng: {user.mention} (`{user}` • `{user.id}`)\n"
-                f"Trạng thái: **Đang mở**"
-                + (f"\nMở bởi: {opened_by_staff.mention}" if opened_by_staff else "")
-                + (f"\nLý do: {truncate(reason, 300)}" if reason else "")
-            ),
-            color=Theme.PRIMARY,
-            thumbnail=user.display_avatar.url,
-        )
-        starter_msg = await dump_channel.send(embed=starter_embed)
+            starter_embed = make_embed(
+                title=f"Modmail Ticket — {user.display_name}",
+                description=(
+                    f"Người dùng: {user.mention} (`{user}` • `{user.id}`)\n"
+                    f"Trạng thái: **Đang mở**"
+                    + (f"\nMở bởi: {opened_by_staff.mention}" if opened_by_staff else "")
+                    + (f"\nLý do: {truncate(reason, 300)}" if reason else "")
+                ),
+                color=Theme.PRIMARY,
+                thumbnail=user.display_avatar.url,
+            )
+            starter_msg = await dump_channel.send(embed=starter_embed)
 
-        safe_slug = re.sub(r"[^a-zA-Z0-9_-]", "", user.name)[:24] or "user"
-        thread_name = f"modmail-{safe_slug}-{str(user.id)[-4:]}"
-        thread = await starter_msg.create_thread(name=thread_name, auto_archive_duration=1440)
+            safe_slug = re.sub(r"[^a-zA-Z0-9_-]", "", user.name)[:24] or "user"
+            thread_name = f"modmail-{safe_slug}-{str(user.id)[-4:]}"
+            thread = await starter_msg.create_thread(name=thread_name, auto_archive_duration=1440)
 
-        ticket = await asyncio.to_thread(self.db.create_ticket, guild.id, user.id, thread.id, starter_msg.id)
-        ticket_id = int(ticket["id"])
+            ticket = await asyncio.to_thread(self.db.create_ticket, guild.id, user.id, thread.id, starter_msg.id)
+            ticket_id = int(ticket["id"])
 
-        # Update starter embed with exact ticket number
-        starter_embed.title = f"Modmail Ticket #{ticket_id} — {user.display_name}"
-        try:
-            await starter_msg.edit(embed=starter_embed)
-        except disnake.HTTPException:
-            pass
+            # Update starter embed with exact ticket number
+            starter_embed.title = f"Modmail Ticket #{ticket_id} — {user.display_name}"
+            try:
+                await starter_msg.edit(embed=starter_embed)
+            except disnake.HTTPException:
+                pass
 
-        # Post detailed staff header + persistent control buttons inside the thread
-        header_embed = make_embed(
-            title=f"Hồ sơ Modmail #{ticket_id}",
-            description=(
-                f"Phiên hỗ trợ 2 chiều với {user.mention} (`{user.id}`).\n\n"
-                "**Hướng dẫn cho Staff:**\n"
-                "- Nhắn trực tiếp trong thread này để **gửi phản hồi qua DM** cho người dùng.\n"
-                "- Bắt đầu tin nhắn bằng **`!`** hoặc **`//`** để viết **ghi chú nội bộ** (không gửi cho user).\n"
-                "- Dùng `/modmail close` hoặc bấm nút **Đóng Ticket** để kết thúc và lưu transcript."
-            ),
-            color=Theme.PRIMARY,
-            thumbnail=user.display_avatar.url,
-        )
-        header_embed.add_field(name="Tuổi tài khoản", value=f"{acc_age:,} ngày", inline=True)
-        if member and member.joined_at:
-            days_in = max(0, (now - member.joined_at).days)
-            roles = [r.mention for r in reversed(member.roles) if not r.is_default()][:5]
-            header_embed.add_field(name="Trong server", value=f"{days_in:,} ngày", inline=True)
-            header_embed.add_field(name="Vai trò", value=" ".join(roles) if roles else "Không có", inline=False)
-        else:
-            header_embed.add_field(name="Trong server", value="Ngoài server", inline=True)
+            # Post detailed staff header + persistent control buttons inside the thread
+            header_embed = make_embed(
+                title=f"Hồ sơ Modmail #{ticket_id}",
+                description=(
+                    f"Phiên hỗ trợ 2 chiều với {user.mention} (`{user.id}`).\n\n"
+                    "**Hướng dẫn cho Staff:**\n"
+                    "- Nhắn trực tiếp trong thread này để **gửi phản hồi qua DM** cho người dùng.\n"
+                    "- Bắt đầu tin nhắn bằng **`!`** hoặc **`//`** để viết **ghi chú nội bộ** (không gửi cho user).\n"
+                    "- Dùng `/modmail close` hoặc bấm nút **Đóng Ticket** để kết thúc và lưu transcript."
+                ),
+                color=Theme.PRIMARY,
+                thumbnail=user.display_avatar.url,
+            )
+            header_embed.add_field(name="Tuổi tài khoản", value=f"{acc_age:,} ngày", inline=True)
+            if member and member.joined_at:
+                days_in = max(0, (now - member.joined_at).days)
+                roles = [r.mention for r in reversed(member.roles) if not r.is_default()][:5]
+                header_embed.add_field(name="Trong server", value=f"{days_in:,} ngày", inline=True)
+                header_embed.add_field(name="Vai trò", value=" ".join(roles) if roles else "Không có", inline=False)
+            else:
+                header_embed.add_field(name="Trong server", value="Ngoài server", inline=True)
 
-        await thread.send(embed=header_embed, components=build_ticket_controls(ticket_id, anonymous=False))
-        return ticket, thread, True
+            await thread.send(embed=header_embed, components=build_ticket_controls(ticket_id, anonymous=False))
+            return ticket, thread, True
 
     async def send_staff_reply(
         self,
@@ -185,12 +205,17 @@ class ModmailEngine(commands.Cog):
 
         use_anon = bool(ticket.get("anonymous")) if anonymous_override is None else anonymous_override
         guild_name = thread.guild.name if thread.guild else "Server"
-        sender_label = f"Ban quản trị — {guild_name}" if use_anon else f"{staff.display_name} (Ban quản trị)"
-        sender_icon = (
-            thread.guild.icon.url
-            if (use_anon and thread.guild and thread.guild.icon)
-            else staff.display_avatar.url
-        )
+        if use_anon:
+            sender_label = f"Ban quản trị — {guild_name}"
+            if thread.guild and thread.guild.icon:
+                sender_icon = thread.guild.icon.url
+            elif self.bot.user:
+                sender_icon = self.bot.user.display_avatar.url
+            else:
+                sender_icon = None
+        else:
+            sender_label = f"{staff.display_name} (Ban quản trị)"
+            sender_icon = staff.display_avatar.url
 
         dm_embed = make_embed(
             description=truncate(content, 4000) if content else "(Tệp đính kèm)",
@@ -233,12 +258,28 @@ class ModmailEngine(commands.Cog):
         thread: disnake.Thread,
         closer: disnake.Member | disnake.User,
         reason: str = "Đã giải quyết xong",
+        *,
+        archive_after: bool = True,
+        control_message: disnake.Message | None = None,
     ) -> None:
         ticket_id = int(ticket["id"])
         user_id = int(ticket["user_id"])
 
         await asyncio.to_thread(self.db.close_ticket, ticket_id, f"{closer.display_name} ({closer.id})", reason)
         transcript_text = await asyncio.to_thread(self.db.build_transcript, ticket_id)
+
+        # Disable close/anon buttons on the control header if provided (keep Transcript enabled)
+        if control_message is not None:
+            try:
+                await control_message.edit(
+                    components=build_ticket_controls(
+                        ticket_id,
+                        anonymous=bool(ticket.get("anonymous")),
+                        closed=True,
+                    )
+                )
+            except disnake.HTTPException:
+                pass
 
         # Notify user via DM
         try:
@@ -255,7 +296,7 @@ class ModmailEngine(commands.Cog):
             pass
 
         # Update starter message in DM_DUMP_CHANNEL_ID
-        dump_channel = self._get_dump_channel()
+        dump_channel = await self._get_dump_channel()
         if dump_channel and ticket.get("starter_message_id"):
             try:
                 starter_msg = await dump_channel.fetch_message(int(ticket["starter_message_id"]))
@@ -289,7 +330,7 @@ class ModmailEngine(commands.Cog):
             except (disnake.Forbidden, disnake.HTTPException):
                 pass
 
-        # Send closing notice in thread and archive + lock it
+        # Send closing notice in thread and optionally archive + lock it
         try:
             await thread.send(
                 embed=success_embed(
@@ -297,7 +338,8 @@ class ModmailEngine(commands.Cog):
                     f"Đóng bởi {closer.mention} • Lý do: {truncate(reason, 400)}\nTranscript đã được lưu trữ.",
                 )
             )
-            await thread.edit(archived=True, locked=True)
+            if archive_after:
+                await thread.edit(archived=True, locked=True)
         except (disnake.Forbidden, disnake.HTTPException):
             pass
 
@@ -330,6 +372,15 @@ class ModmailEngine(commands.Cog):
                 ticket, thread, created_new = await self.open_ticket_for_user(message.author)
             except Exception as exc:
                 print(f"[Modmail] Không thể mở ticket cho {message.author.id}: {exc}")
+                try:
+                    await message.author.send(
+                        embed=error_embed(
+                            "Không thể mở Modmail",
+                            "Hệ thống Modmail đang gặp sự cố cấu hình hoặc thiếu quyền tạo Thread. Vui lòng thử lại sau.",
+                        )
+                    )
+                except disnake.HTTPException:
+                    pass
                 return
 
             parts: list[str] = []
@@ -388,11 +439,18 @@ class ModmailEngine(commands.Cog):
 
         # 2) Staff reply inside an active Modmail Thread -> User DM
         if isinstance(message.channel, disnake.Thread) and message.channel.parent_id == config.DM_DUMP_CHANNEL_ID:
-            ticket = await asyncio.to_thread(self.db.get_ticket_by_thread, message.channel.id, True)
-            if ticket is None:
+            # Ignore Discord system messages (e.g. pin notice, thread rename, member added)
+            if message.type not in (disnake.MessageType.default, disnake.MessageType.reply):
                 return
 
             content = message.content.strip()
+            if not content and not message.attachments and not message.stickers:
+                return
+
+            ticket = await asyncio.to_thread(self.db.get_ticket_by_thread, message.channel.id, open_only=True)
+            if ticket is None:
+                return
+
             # Internal Staff Note (prefix `!` or `//`)
             if content.startswith("!") or content.startswith("//"):
                 note_body = content[2:].strip() if content.startswith("//") else content[1:].strip()
@@ -411,11 +469,15 @@ class ModmailEngine(commands.Cog):
             if not is_modmail_staff(message.author):
                 return
 
+            reply_text = content
+            if not reply_text and message.stickers:
+                reply_text = "[Stickers: " + ", ".join(s.name for s in message.stickers) + "]"
+
             ok, err = await self.send_staff_reply(
                 ticket,
                 message.channel,
                 message.author,
-                content,
+                reply_text,
                 files=list(message.attachments),
             )
             if not ok:
@@ -485,12 +547,23 @@ class ModmailEngine(commands.Cog):
             if not isinstance(inter.channel, disnake.Thread):
                 await send_error(inter, "Nút này chỉ dùng trong thread của ticket.")
                 return
-            await inter.response.defer(ephemeral=True)
-            await self.close_ticket_flow(ticket, inter.channel, inter.author, reason="Đóng từ nút điều khiển")
+            await inter.response.defer(with_message=True, ephemeral=True)
+            await self.close_ticket_flow(
+                ticket,
+                inter.channel,
+                inter.author,
+                reason="Đóng từ nút điều khiển",
+                archive_after=False,
+                control_message=inter.message,
+            )
             try:
                 await inter.edit_original_message(
                     embed=success_embed(f"Đã đóng Ticket #{ticket_id}", "Thread đã được khóa và lưu trữ.")
                 )
+            except disnake.HTTPException:
+                pass
+            try:
+                await inter.channel.edit(archived=True, locked=True)
             except disnake.HTTPException:
                 pass
 

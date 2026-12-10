@@ -109,7 +109,7 @@ class ModmailDB:
             ).fetchone()
             return dict(row) if row else None
 
-    def get_ticket_by_thread(self, thread_id: int, *, open_only: bool = True) -> dict[str, Any] | None:
+    def get_ticket_by_thread(self, thread_id: int, open_only: bool = True) -> dict[str, Any] | None:
         query = "SELECT * FROM tickets WHERE thread_id = ?"
         if open_only:
             query += " AND status = 'open'"
