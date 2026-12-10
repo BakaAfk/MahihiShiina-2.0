@@ -177,6 +177,29 @@
         </article>
       </section>
 
+      <!-- Content Types & Chronotype Distribution -->
+      <section class="grid-2-col">
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Phân bố loại nội dung toàn server</h2>
+              <p class="panel-sub">Thống kê số lượng từng loại nội dung (không lưu nội dung gốc)</p>
+            </div>
+          </div>
+          <div id="serverContentList" class="bar-list"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Nhịp sinh học thành viên</h2>
+              <p class="panel-sub">Phân nhóm thành viên theo khung giờ nhắn tin mạnh nhất (GMT+7)</p>
+            </div>
+          </div>
+          <div id="chronotypeDistList" class="bar-list"></div>
+        </article>
+      </section>
+
       <!-- Live Voice + Quick Spotlights -->
       <section class="grid-3-col">
         <article class="panel-card">
@@ -240,6 +263,8 @@
               <option value="days_asc">Mới vào server nhất</option>
               <option value="voice">Giờ Voice nhiều nhất</option>
               <option value="messages_7d">Hoạt động 7 ngày qua</option>
+              <option value="media">Media (Ảnh/Video) nhiều nhất</option>
+              <option value="night">Cú đêm (00h–04h) nhiều nhất</option>
               <option value="online">Đang Online trước</option>
             </select>
           </div>
@@ -258,6 +283,7 @@
                 <th>Vai trò chính</th>
                 <th>Thời gian vào server</th>
                 <th>Tin nhắn</th>
+                <th>Giờ hoạt động</th>
                 <th>Voice</th>
                 <th>Chuyên cần</th>
               </tr>
@@ -299,6 +325,38 @@
             </div>
           </div>
           <div id="lbVoice" class="rank-list"></div>
+        </article>
+      </section>
+
+      <section class="grid-3-col">
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>BXH Cú đêm (00h – 04h)</h2>
+              <p class="panel-sub">Nhắn tin nhiều nhất khung giờ khuya</p>
+            </div>
+          </div>
+          <div id="lbNightOwls" class="rank-list"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>BXH Chia sẻ Media</h2>
+              <p class="panel-sub">Tổng số hình ảnh & video đã gửi</p>
+            </div>
+          </div>
+          <div id="lbMedia" class="rank-list"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>BXH Tương tác (Reply)</h2>
+              <p class="panel-sub">Thành viên trả lời tin nhắn nhiều nhất</p>
+            </div>
+          </div>
+          <div id="lbReplies" class="rank-list"></div>
         </article>
       </section>
 

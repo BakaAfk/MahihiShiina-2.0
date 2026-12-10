@@ -30,6 +30,53 @@ FLUSH_EVERY_PAGES = 5
 CHANNEL_COOLDOWN_SECONDS = 2.0
 MAX_CONSECUTIVE_ERRORS = 5
 
+IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif")
+VIDEO_EXTS = (".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v")
+
+
+def classify_message_content(message: disnake.Message) -> dict[str, int]:
+    """Classify a Discord message into aggregate content-type counters without storing any content."""
+    images = 0
+    videos = 0
+    files = 0
+    is_voice = bool(getattr(getattr(message, "flags", None), "voice", False))
+    voice_msgs = 1 if is_voice else 0
+
+    for att in getattr(message, "attachments", []) or []:
+        if is_voice:
+            # Voice message audio blob is counted under voice_msgs, not generic files.
+            continue
+        ctype = (getattr(att, "content_type", None) or "").lower()
+        fname = (getattr(att, "filename", None) or "").lower()
+        if ctype.startswith("image/") or fname.endswith(IMAGE_EXTS):
+            images += 1
+        elif ctype.startswith("video/") or fname.endswith(VIDEO_EXTS):
+            videos += 1
+        else:
+            files += 1
+
+    stickers = len(getattr(message, "stickers", []) or [])
+    content = getattr(message, "content", None) or ""
+    has_link = ("http://" in content) or ("https://" in content)
+    links = 1 if has_link else 0
+    replies = 1 if getattr(message, "reference", None) is not None else 0
+    mentions = len(getattr(message, "mentions", []) or [])
+
+    has_non_text = bool(images or videos or files or stickers or voice_msgs or links)
+    text_only = 1 if (content.strip() and not has_non_text) else 0
+
+    return {
+        "text_only": text_only,
+        "images": images,
+        "videos": videos,
+        "files": files,
+        "stickers": stickers,
+        "links": links,
+        "replies": replies,
+        "mentions": mentions,
+        "voice_msgs": voice_msgs,
+    }
+
 
 class ActivityTracker(commands.Cog):
     """Tracks live activity and safely backfills full historical message stats across all channels."""
@@ -177,6 +224,9 @@ class ActivityTracker(commands.Cog):
         member_counts: dict[str, dict[str, Any]] = {}
         daily_counts: dict[tuple[str, str], int] = {}
         hourly_counts: dict[int, int] = {}
+        member_hourly_counts: dict[tuple[str, int, int], int] = {}
+        member_content_counts: dict[tuple[str, int], dict[str, int]] = {}
+        member_channel_counts: dict[tuple[str, int], int] = {}
         channel_msg_delta = 0
         batch_scanned = 0
         pages_since_flush = 0
@@ -184,7 +234,7 @@ class ActivityTracker(commands.Cog):
         consecutive_errors = 0
 
         async def _flush(mark_completed: bool = False):
-            nonlocal member_counts, daily_counts, hourly_counts, channel_msg_delta, batch_scanned, pages_since_flush
+            nonlocal member_counts, daily_counts, hourly_counts, member_hourly_counts, member_content_counts, member_channel_counts, channel_msg_delta, batch_scanned, pages_since_flush
             if batch_scanned == 0 and not mark_completed:
                 return
             await asyncio.to_thread(
@@ -197,6 +247,9 @@ class ActivityTracker(commands.Cog):
                 member_counts=member_counts,
                 daily_counts=daily_counts,
                 hourly_counts=hourly_counts,
+                member_hourly_counts=member_hourly_counts,
+                member_content_counts=member_content_counts,
+                member_channel_counts=member_channel_counts,
                 channel_msg_delta=channel_msg_delta,
                 cursor_before_id=cursor_before_id,
                 scanned_delta=batch_scanned,
@@ -205,6 +258,9 @@ class ActivityTracker(commands.Cog):
             member_counts = {}
             daily_counts = {}
             hourly_counts = {}
+            member_hourly_counts = {}
+            member_content_counts = {}
+            member_channel_counts = {}
             channel_msg_delta = 0
             batch_scanned = 0
             pages_since_flush = 0
@@ -262,6 +318,7 @@ class ActivityTracker(commands.Cog):
                         uid = str(message.author.id)
                         dt_vn = message.created_at.astimezone(VN_TZ)
                         day = dt_vn.strftime("%Y-%m-%d")
+                        year = dt_vn.year
                         hour = dt_vn.hour
                         ts = int(dt_vn.timestamp())
 
@@ -284,6 +341,18 @@ class ActivityTracker(commands.Cog):
 
                         daily_counts[(uid, day)] = daily_counts.get((uid, day), 0) + 1
                         hourly_counts[hour] = hourly_counts.get(hour, 0) + 1
+                        member_hourly_counts[(uid, year, hour)] = member_hourly_counts.get((uid, year, hour), 0) + 1
+                        member_channel_counts[(uid, year)] = member_channel_counts.get((uid, year), 0) + 1
+
+                        cf = classify_message_content(message)
+                        mc_entry = member_content_counts.get((uid, year))
+                        if mc_entry is None:
+                            member_content_counts[(uid, year)] = cf
+                        else:
+                            for k, v in cf.items():
+                                if v:
+                                    mc_entry[k] = mc_entry.get(k, 0) + v
+
                         channel_msg_delta += 1
 
                 # Advance backward cursor safely
@@ -435,6 +504,7 @@ class ActivityTracker(commands.Cog):
         channel_obj = message.channel.parent if isinstance(message.channel, disnake.Thread) else message.channel
         channel_id = channel_obj.id if channel_obj else message.channel.id
         channel_name = getattr(channel_obj, "name", None) or getattr(message.channel, "name", None)
+        content_flags = classify_message_content(message)
 
         await asyncio.to_thread(
             self.db.record_message,
@@ -442,6 +512,7 @@ class ActivityTracker(commands.Cog):
             message.author.id,
             channel_id=channel_id,
             channel_name=channel_name,
+            content_flags=content_flags,
             created_at=message.created_at,
         )
 

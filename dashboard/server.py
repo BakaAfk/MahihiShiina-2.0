@@ -187,13 +187,14 @@ class DashboardServer:
             return payload
 
         # Fetch aggregate DB metrics off the event loop
-        member_stats, daily_series, hourly_series, top_channels, totals = await asyncio.to_thread(
+        member_stats, daily_series, hourly_series, top_channels, totals, content_totals = await asyncio.to_thread(
             lambda: (
                 self.db.get_all_member_stats(guild.id),
                 self.db.get_guild_daily_series(guild.id, 14),
                 self.db.get_guild_hourly_series(guild.id),
                 self.db.get_public_channel_stats(guild.id, 8),
                 self.db.get_guild_totals(guild.id),
+                self.db.get_guild_content_totals(guild.id),
             )
         )
 
@@ -270,6 +271,19 @@ class DashboardServer:
             visible_roles = [r for r in reversed(m.roles) if not r.is_default()]
             top_role = visible_roles[0] if visible_roles else None
 
+            m_content = stat.get("content") or {
+                "text_only": 0,
+                "images": 0,
+                "videos": 0,
+                "files": 0,
+                "stickers": 0,
+                "links": 0,
+                "replies": 0,
+                "mentions": 0,
+                "voice_msgs": 0,
+            }
+            media_total = int(m_content.get("images", 0)) + int(m_content.get("videos", 0))
+
             members_data.append(
                 {
                     "name": m.display_name,
@@ -291,6 +305,13 @@ class DashboardServer:
                     "active_days": int(stat.get("active_days", 0)),
                     "first_message_date": stat.get("first_message_date"),
                     "last_active_date": stat.get("last_message_date"),
+                    "hourly": stat.get("hourly") or [0] * 24,
+                    "peak_hour": stat.get("peak_hour"),
+                    "chronotype": stat.get("chronotype") or "Chưa xác định",
+                    "night_messages": int(stat.get("night_messages", 0)),
+                    "favorite_channel": stat.get("favorite_channel"),
+                    "content": m_content,
+                    "media_total": media_total,
                 }
             )
 
@@ -332,6 +353,33 @@ class DashboardServer:
             key=lambda x: x["days_in_server"],
             reverse=True,
         )[:10]
+        top_night_owls = sorted(
+            [m for m in members_data if m["night_messages"] > 0],
+            key=lambda x: x["night_messages"],
+            reverse=True,
+        )[:10]
+        top_media = sorted(
+            [m for m in members_data if m["media_total"] > 0],
+            key=lambda x: x["media_total"],
+            reverse=True,
+        )[:10]
+        top_replies = sorted(
+            [m for m in members_data if m["content"].get("replies", 0) > 0],
+            key=lambda x: x["content"].get("replies", 0),
+            reverse=True,
+        )[:10]
+
+        # Chronotype distribution across active members
+        chronotype_buckets = {
+            "Cú đêm (00h-04h)": 0,
+            "Dậy sớm (05h-08h)": 0,
+            "Ban ngày (09h-17h)": 0,
+            "Buổi tối (18h-23h)": 0,
+        }
+        for m in members_data:
+            if m["chronotype"] in chronotype_buckets:
+                chronotype_buckets[m["chronotype"]] += 1
+        chronotype_dist = [{"label": k, "count": v} for k, v in chronotype_buckets.items()]
 
         karuta_records = await asyncio.to_thread(self._load_karuta_server_records, guild)
         truong_top = await asyncio.to_thread(self._load_truong_leaderboard, guild, 10)
@@ -388,11 +436,16 @@ class DashboardServer:
             "charts": {
                 "daily": daily_series,
                 "hourly": hourly_series,
+                "content": content_totals,
+                "chronotypes": chronotype_dist,
             },
             "leaderboards": {
                 "chatters": top_chatters,
                 "voice": top_voice,
                 "veterans": top_veterans,
+                "night_owls": top_night_owls,
+                "media": top_media,
+                "replies": top_replies,
                 "channels": top_channels,
                 "karuta": karuta_records,
                 "truong": truong_top,
@@ -421,11 +474,48 @@ class DashboardServer:
         data = await self.build_snapshot()
         return web.json_response(data, headers={"Cache-Control": "public, max-age=5"})
 
+    async def handle_recap(self, request: web.Request) -> web.Response:
+        guild = self._get_target_guild()
+        if guild is None:
+            return web.json_response({"ready": False, "error": "Guild not ready"}, status=503)
+
+        year_raw = request.query.get("year")
+        try:
+            year = int(year_raw) if year_raw else datetime.now(timezone.utc).year
+        except ValueError:
+            return web.json_response({"error": "Invalid year parameter"}, status=400)
+
+        recap = await asyncio.to_thread(self.db.get_yearly_recap, guild.id, year)
+        # Resolve member display names & avatars safely
+        enriched_members = []
+        for entry in recap.get("members", []):
+            uid = int(entry["user_id"])
+            m = guild.get_member(uid)
+            enriched_members.append(
+                {
+                    "name": m.display_name if m else f"Member #{str(uid)[-4:]}",
+                    "avatar": m.display_avatar.url if m else None,
+                    "messages": entry["messages"],
+                    "voice_seconds": entry["voice_seconds"],
+                    "active_days": entry["active_days"],
+                    "peak_hour": entry["peak_hour"],
+                    "chronotype": entry["chronotype"],
+                    "night_messages": entry["night_messages"],
+                    "hourly": entry["hourly"],
+                    "content": entry["content"],
+                    "favorite_channel": entry["favorite_channel"],
+                }
+            )
+        recap["members"] = enriched_members
+        recap["server_name"] = guild.name
+        return web.json_response(recap, headers={"Cache-Control": "public, max-age=30"})
+
     def create_app(self) -> web.Application:
         app = web.Application(middlewares=[security_headers_middleware])
         app.router.add_get("/", self.handle_index)
         app.router.add_get("/api/health", self.handle_health)
         app.router.add_get("/api/stats", self.handle_stats)
+        app.router.add_get("/api/recap", self.handle_recap)
         app.router.add_static("/static", STATIC_DIR, show_index=False)
         return app
 

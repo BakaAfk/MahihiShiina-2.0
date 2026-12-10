@@ -51,6 +51,8 @@
     dailyChartWrap: document.getElementById("dailyChartWrap"),
     hourlyChartWrap: document.getElementById("hourlyChartWrap"),
     peakHourBadge: document.getElementById("peakHourBadge"),
+    serverContentList: document.getElementById("serverContentList"),
+    chronotypeDistList: document.getElementById("chronotypeDistList"),
     liveVoiceList: document.getElementById("liveVoiceList"),
     quickChatters: document.getElementById("quickChatters"),
     quickVeterans: document.getElementById("quickVeterans"),
@@ -62,6 +64,9 @@
     lbChatters: document.getElementById("lbChatters"),
     lbVeterans: document.getElementById("lbVeterans"),
     lbVoice: document.getElementById("lbVoice"),
+    lbNightOwls: document.getElementById("lbNightOwls"),
+    lbMedia: document.getElementById("lbMedia"),
+    lbReplies: document.getElementById("lbReplies"),
     karutaRecordsGrid: document.getElementById("karutaRecordsGrid"),
     lbTruong: document.getElementById("lbTruong"),
     topChannelsList: document.getElementById("topChannelsList"),
@@ -380,6 +385,10 @@
           return b.voice_seconds - a.voice_seconds || b.messages - a.messages;
         case "messages_7d":
           return b.messages_7d - a.messages_7d || b.messages - a.messages;
+        case "media":
+          return (b.media_total || 0) - (a.media_total || 0) || b.messages - a.messages;
+        case "night":
+          return (b.night_messages || 0) - (a.night_messages || 0) || b.messages - a.messages;
         case "online":
           return (statusOrder[a.status] ?? 9) - (statusOrder[b.status] ?? 9) || b.messages - a.messages;
         case "messages":
@@ -391,7 +400,7 @@
     els.memberResultCount.textContent = `Hiển thị ${fmtNumber(list.length)} / ${fmtNumber(state.data.members.length)} thành viên`;
 
     if (!list.length) {
-      els.membersTableBody.innerHTML = `<tr><td colspan="6"><div class="empty-state">Không tìm thấy thành viên phù hợp bộ lọc.</div></td></tr>`;
+      els.membersTableBody.innerHTML = `<tr><td colspan="7"><div class="empty-state">Không tìm thấy thành viên phù hợp bộ lọc.</div></td></tr>`;
       return;
     }
 
@@ -402,6 +411,9 @@
           m.in_voice ? `<span class="mini-tag tag-vc">Voice</span>` : "",
           m.is_booster ? `<span class="mini-tag tag-boost">Boost</span>` : "",
         ].join("");
+
+        const peakStr = m.peak_hour !== null && m.peak_hour !== undefined ? `${String(m.peak_hour).padStart(2, "0")}h` : "--";
+        const chronoShort = (m.chronotype || "Chưa xác định").split(" (")[0];
 
         return `
           <tr data-member-idx="${idx}">
@@ -432,6 +444,10 @@
               <div class="cell-sub">7 ngày qua: +${fmtNumber(m.messages_7d)}</div>
             </td>
             <td>
+              <div class="cell-strong">${esc(peakStr)}</div>
+              <div class="cell-sub">${esc(chronoShort)}</div>
+            </td>
+            <td>
               <div class="cell-strong">${esc(fmtVoice(m.voice_seconds))}</div>
             </td>
             <td>
@@ -451,7 +467,65 @@
     });
   }
 
+  function buildMiniHourlySvg(hourly, peakHour) {
+    const arr = Array.isArray(hourly) && hourly.length === 24 ? hourly : new Array(24).fill(0);
+    const maxVal = Math.max(...arr, 1);
+    const w = 480;
+    const h = 108;
+    const padL = 8;
+    const padR = 8;
+    const padT = 8;
+    const padB = 22;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const slot = plotW / 24;
+    const barW = Math.max(8, slot - 4);
+
+    const bars = arr
+      .map((val, hour) => {
+        const bh = Math.max(val > 0 ? 4 : 2, (val / maxVal) * plotH);
+        const x = padL + hour * slot + (slot - barW) / 2;
+        const y = padT + plotH - bh;
+        const isPeak = peakHour === hour && val > 0;
+        const fill = isPeak ? "#4f80aa" : val > 0 ? "#8cb4d8" : "#e5dccd";
+        const showLabel = hour % 4 === 0 || hour === 23;
+        const lbl = `${String(hour).padStart(2, "0")}h`;
+        return `
+          <g>
+            <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="${fill}">
+              <title>${lbl}: ${fmtNumber(val)} tin nhắn</title>
+            </rect>
+            ${showLabel ? `<text x="${(x + barW / 2).toFixed(1)}" y="${h - 6}" text-anchor="middle" fill="#7c8a96" font-size="9.5">${lbl}</text>` : ""}
+          </g>
+        `;
+      })
+      .join("");
+
+    return `<svg class="mini-chart-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">${bars}</svg>`;
+  }
+
   function openMemberModal(m) {
+    const c = m.content || {};
+    const peakLabel = m.peak_hour !== null && m.peak_hour !== undefined ? `${String(m.peak_hour).padStart(2, "0")}h` : "--";
+    const contentCards = [
+      { label: "Tin chữ", val: c.text_only || 0 },
+      { label: "Hình ảnh", val: c.images || 0 },
+      { label: "Video", val: c.videos || 0 },
+      { label: "Sticker", val: c.stickers || 0 },
+      { label: "Liên kết", val: c.links || 0 },
+      { label: "Trả lời", val: c.replies || 0 },
+      { label: "Tệp khác", val: c.files || 0 },
+      { label: "Voice msg", val: c.voice_msgs || 0 },
+    ]
+      .map(
+        (item) => `
+        <div class="content-mini-item">
+          <div class="content-mini-label">${esc(item.label)}</div>
+          <div class="content-mini-val">${fmtNumber(item.val)}</div>
+        </div>`
+      )
+      .join("");
+
     els.memberModalBody.innerHTML = `
       <div class="modal-head">
         <img class="modal-avatar" src="${safeImg(m.avatar, m.name)}" alt="${esc(m.name)}" />
@@ -467,7 +541,11 @@
         </div>
       </div>
 
-      <div class="badge-soft" style="display:inline-block;">${esc(tenureBadge(m.days_in_server))}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <span class="badge-soft">${esc(tenureBadge(m.days_in_server))}</span>
+        <span class="badge-soft">${esc(m.chronotype || "Chưa xác định")}</span>
+        ${m.favorite_channel ? `<span class="badge-soft">Kênh ruột: #${esc(m.favorite_channel)}</span>` : ""}
+      </div>
 
       <div class="modal-stats-grid">
         <div class="modal-stat">
@@ -483,13 +561,29 @@
         <div class="modal-stat">
           <div class="modal-stat-label">Tổng tin nhắn đã gửi</div>
           <div class="modal-stat-val">${fmtNumber(m.messages)}</div>
-          <div class="cell-sub">7 ngày qua: +${fmtNumber(m.messages_7d)}</div>
+          <div class="cell-sub">7 ngày qua: +${fmtNumber(m.messages_7d)} • Khuya: ${fmtNumber(m.night_messages || 0)}</div>
         </div>
         <div class="modal-stat">
           <div class="modal-stat-label">Thời gian Voice</div>
           <div class="modal-stat-val">${esc(fmtVoice(m.voice_seconds))}</div>
           <div class="cell-sub">Ngày hoạt động: ${fmtNumber(m.active_days)} ngày</div>
         </div>
+      </div>
+
+      <div class="modal-section">
+        <div class="modal-section-title">
+          <span>Khung giờ hoạt động (00h – 23h)</span>
+          <span class="cell-sub">Cao điểm: ${esc(peakLabel)}</span>
+        </div>
+        ${buildMiniHourlySvg(m.hourly, m.peak_hour)}
+      </div>
+
+      <div class="modal-section">
+        <div class="modal-section-title">
+          <span>Loại nội dung đã gửi</span>
+          <span class="cell-sub">Tag/Mention: ${fmtNumber(c.mentions || 0)} lần</span>
+        </div>
+        <div class="content-mini-grid">${contentCards}</div>
       </div>
     `;
     els.memberModal.hidden = false;
@@ -704,6 +798,45 @@
     renderDailyChart(data.charts.daily, state.dailyMetric);
     renderHourlyChart(data.charts.hourly);
 
+    // Server Content Breakdown & Chronotype Distribution
+    const contentData = data.charts.content || {};
+    const contentItems = [
+      { label: "Tin nhắn chữ", count: contentData.text_only || 0, color: "#7aa7ce" },
+      { label: "Hình ảnh", count: contentData.images || 0, color: "#6ba884" },
+      { label: "Trả lời (Reply)", count: contentData.replies || 0, color: "#8cb4d8" },
+      { label: "Liên kết (Link)", count: contentData.links || 0, color: "#9b93c9" },
+      { label: "Sticker", count: contentData.stickers || 0, color: "#d8a85e" },
+      { label: "Video", count: contentData.videos || 0, color: "#5e8fb8" },
+      { label: "Tệp đính kèm khác", count: contentData.files || 0, color: "#9aa5b1" },
+      { label: "Tin nhắn thoại", count: contentData.voice_msgs || 0, color: "#c484a0" },
+    ].filter((x) => x.count > 0);
+    renderBarList(
+      els.serverContentList,
+      contentItems,
+      (x) => x.label,
+      (x) => fmtNumber(x.count),
+      (x) => x.count,
+      (x) => x.color,
+      "Chưa có dữ liệu phân loại nội dung."
+    );
+
+    const chronoItems = (data.charts.chronotypes || []).filter((x) => x.count > 0);
+    const chronoColors = {
+      "Cú đêm (00h-04h)": "#5e8fb8",
+      "Dậy sớm (05h-08h)": "#d8a85e",
+      "Ban ngày (09h-17h)": "#6ba884",
+      "Buổi tối (18h-23h)": "#7aa7ce",
+    };
+    renderBarList(
+      els.chronotypeDistList,
+      chronoItems,
+      (x) => x.label,
+      (x) => `${fmtNumber(x.count)} thành viên`,
+      (x) => x.count,
+      (x) => chronoColors[x.label] || "#7aa7ce",
+      "Chưa có dữ liệu khung giờ thành viên."
+    );
+
     // Overview lists
     renderLiveVoice(data.voice_live);
     renderRankList(
@@ -745,6 +878,30 @@
       (m) => fmtVoice(m.voice_seconds),
       (m) => `${m.top_role} • ${fmtNumber(m.messages)} tin nhắn`,
       "Chưa có dữ liệu thời gian voice."
+    );
+
+    renderRankList(
+      els.lbNightOwls,
+      data.leaderboards.night_owls || [],
+      (m) => `${fmtNumber(m.night_messages)} tin`,
+      (m) => `Cao điểm: ${m.peak_hour !== null && m.peak_hour !== undefined ? String(m.peak_hour).padStart(2, "0") + "h" : "--"} • ${m.top_role}`,
+      "Chưa có dữ liệu khung giờ khuya (00h–04h)."
+    );
+
+    renderRankList(
+      els.lbMedia,
+      data.leaderboards.media || [],
+      (m) => `${fmtNumber(m.media_total)} media`,
+      (m) => `Ảnh: ${fmtNumber((m.content || {}).images || 0)} • Video: ${fmtNumber((m.content || {}).videos || 0)}`,
+      "Chưa có dữ liệu hình ảnh / video."
+    );
+
+    renderRankList(
+      els.lbReplies,
+      data.leaderboards.replies || [],
+      (m) => `${fmtNumber((m.content || {}).replies || 0)} reply`,
+      (m) => `Mention: ${fmtNumber((m.content || {}).mentions || 0)} • Sticker: ${fmtNumber((m.content || {}).stickers || 0)}`,
+      "Chưa có dữ liệu lượt trả lời."
     );
 
     renderKaruta(data.leaderboards.karuta || []);

@@ -1145,13 +1145,62 @@ body {
 
 .modal-card {
   width: 100%;
-  max-width: 480px;
+  max-width: 580px;
+  max-height: 90vh;
+  overflow-y: auto;
   background-color: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: 18px;
   padding: 24px;
   position: relative;
   box-shadow: 0 20px 50px rgba(34, 48, 61, 0.22);
+}
+
+.modal-section {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.modal-section-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.mini-chart-svg {
+  width: 100%;
+  height: 112px;
+  display: block;
+}
+
+.content-mini-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.content-mini-item {
+  background-color: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.content-mini-label {
+  font-size: 0.7rem;
+  color: var(--text-dim);
+}
+
+.content-mini-val {
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: var(--text);
+  margin-top: 2px;
 }
 
 .modal-close {
@@ -1227,4 +1276,5 @@ body {
 @media (max-width: 520px) {
   .app-shell { padding: 14px 12px 32px; }
   .kpi-grid { grid-template-columns: 1fr; }
+  .content-mini-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

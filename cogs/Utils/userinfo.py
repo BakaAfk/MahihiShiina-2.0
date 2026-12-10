@@ -94,19 +94,27 @@ class UserInfo(commands.Cog):
         embed.add_field(name="Tham gia server", value=join_text, inline=True)
 
         if activity_stat:
+            peak_h = activity_stat.get("peak_hour")
+            peak_str = f"`{peak_h:02d}h` ({activity_stat.get('chronotype', '')})" if peak_h is not None else "Chưa rõ"
+            c_stats = activity_stat.get("content") or {}
+            media_total = c_stats.get("images", 0) + c_stats.get("videos", 0)
+            fav_ch = activity_stat.get("favorite_channel")
             embed.add_field(
                 name="Hoạt động Chat",
                 value=(
                     f"Tổng: **{activity_stat['message_count']:,}** tin\n"
-                    f"7 ngày qua: **{activity_stat['messages_7d']:,}** tin"
+                    f"7 ngày qua: **{activity_stat['messages_7d']:,}** tin\n"
+                    f"Media: **{media_total:,}** • Reply: **{c_stats.get('replies', 0):,}**"
                 ),
                 inline=True,
             )
             embed.add_field(
-                name="Voice & Chuyên cần",
+                name="Voice & Nhịp hoạt động",
                 value=(
                     f"Voice: **{format_voice_minutes(activity_stat['voice_seconds'])}**\n"
-                    f"Ngày hoạt động: **{activity_stat['active_days']} ngày**"
+                    f"Ngày hoạt động: **{activity_stat['active_days']} ngày**\n"
+                    f"Giờ cao điểm: {peak_str}"
+                    + (f"\nKênh ruột: `#{fav_ch}`" if fav_ch else "")
                 ),
                 inline=True,
             )

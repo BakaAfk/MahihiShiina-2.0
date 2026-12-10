@@ -1,10 +1,10 @@
-"""Lightweight, public-safe SQLite activity store for server analytics & dashboard.
+"""Lightweight, public-safe SQLite activity store for server analytics, dashboard, and year-end recap.
 
 Privacy guarantees:
-- Stores ONLY aggregate counters (message counts, voice seconds, dates, active hours).
-- NEVER stores message content, attachments, edits, deletes, DMs, or private/vent channel data.
+- Stores ONLY aggregate numeric counters (message counts, content-type counts, voice seconds, dates, active hours).
+- NEVER stores message text, URLs, attachments, edits, deletes, or DMs.
 
-Supports atomic, crash-resumable historical message backfilling from server creation
+Supports atomic, crash-resumable historical message backfilling across all channels
 using a disjoint Discord Snowflake boundary so live messages and historical messages
 are never double-counted.
 """
@@ -22,6 +22,35 @@ from typing import Any
 import config
 
 VN_TZ = timezone(timedelta(hours=7))
+
+CONTENT_FIELDS = (
+    "text_only",
+    "images",
+    "videos",
+    "files",
+    "stickers",
+    "links",
+    "replies",
+    "mentions",
+    "voice_msgs",
+)
+
+
+def classify_chronotype(hourly: list[int]) -> tuple[str, int | None]:
+    """Return (chronotype_label, peak_hour) from a 24-element hourly message array."""
+    total = sum(hourly)
+    if total <= 0:
+        return "Chưa xác định", None
+
+    peak_hour = max(range(24), key=lambda h: hourly[h])
+    buckets = {
+        "Cú đêm (00h-04h)": sum(hourly[0:5]),
+        "Dậy sớm (05h-08h)": sum(hourly[5:9]),
+        "Ban ngày (09h-17h)": sum(hourly[9:18]),
+        "Buổi tối (18h-23h)": sum(hourly[18:24]),
+    }
+    label = max(buckets.items(), key=lambda item: item[1])[0]
+    return label, peak_hour
 
 
 class ActivityDB:
@@ -87,6 +116,41 @@ class ActivityDB:
                     PRIMARY KEY (guild_id, channel_id)
                 );
 
+                CREATE TABLE IF NOT EXISTS member_hourly (
+                    guild_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    year INTEGER NOT NULL,
+                    hour INTEGER NOT NULL,
+                    message_count INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (guild_id, user_id, year, hour)
+                );
+
+                CREATE TABLE IF NOT EXISTS member_content_stats (
+                    guild_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    year INTEGER NOT NULL,
+                    text_only INTEGER NOT NULL DEFAULT 0,
+                    images INTEGER NOT NULL DEFAULT 0,
+                    videos INTEGER NOT NULL DEFAULT 0,
+                    files INTEGER NOT NULL DEFAULT 0,
+                    stickers INTEGER NOT NULL DEFAULT 0,
+                    links INTEGER NOT NULL DEFAULT 0,
+                    replies INTEGER NOT NULL DEFAULT 0,
+                    mentions INTEGER NOT NULL DEFAULT 0,
+                    voice_msgs INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (guild_id, user_id, year)
+                );
+
+                CREATE TABLE IF NOT EXISTS member_channel_yearly (
+                    guild_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    year INTEGER NOT NULL,
+                    channel_id TEXT NOT NULL,
+                    channel_name TEXT NOT NULL,
+                    message_count INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (guild_id, user_id, year, channel_id)
+                );
+
                 CREATE TABLE IF NOT EXISTS channel_backfill_state (
                     guild_id TEXT NOT NULL,
                     channel_id TEXT NOT NULL,
@@ -102,6 +166,12 @@ class ActivityDB:
 
                 CREATE INDEX IF NOT EXISTS idx_member_daily_guild_day
                     ON member_daily (guild_id, day);
+                CREATE INDEX IF NOT EXISTS idx_member_hourly_guild_year
+                    ON member_hourly (guild_id, year, hour);
+                CREATE INDEX IF NOT EXISTS idx_member_content_guild_year
+                    ON member_content_stats (guild_id, year);
+                CREATE INDEX IF NOT EXISTS idx_member_channel_yearly_guild
+                    ON member_channel_yearly (guild_id, year, user_id);
                 """
             )
             # Migrations for existing DBs
@@ -151,7 +221,7 @@ class ActivityDB:
     def get_channel_backfill_state(self, guild_id: int, channel_id: int) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
             row = conn.execute(
-                "SELECT last_message_id, cutoff_message_id, messages_scanned, completed "
+                "SELECT last_message_id, cursor_before_id, cutoff_message_id, messages_scanned, completed "
                 "FROM channel_backfill_state WHERE guild_id = ? AND channel_id = ?",
                 (str(guild_id), str(channel_id)),
             ).fetchone()
@@ -215,6 +285,9 @@ class ActivityDB:
         member_counts: dict[str, dict[str, Any]],
         daily_counts: dict[tuple[str, str], int],
         hourly_counts: dict[int, int],
+        member_hourly_counts: dict[tuple[str, int, int], int] | None = None,
+        member_content_counts: dict[tuple[str, int], dict[str, int]] | None = None,
+        member_channel_counts: dict[tuple[str, int], int] | None = None,
         channel_msg_delta: int,
         cursor_before_id: int,
         scanned_delta: int,
@@ -288,6 +361,66 @@ class ActivityDB:
                     [(g_id, hour, cnt) for hour, cnt in hourly_counts.items()],
                 )
 
+            if member_hourly_counts:
+                conn.executemany(
+                    """
+                    INSERT INTO member_hourly (guild_id, user_id, year, hour, message_count)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(guild_id, user_id, year, hour) DO UPDATE SET
+                        message_count = message_count + excluded.message_count
+                    """,
+                    [(g_id, u_id, year, hour, cnt) for (u_id, year, hour), cnt in member_hourly_counts.items()],
+                )
+
+            if member_content_counts:
+                conn.executemany(
+                    """
+                    INSERT INTO member_content_stats
+                        (guild_id, user_id, year, text_only, images, videos, files, stickers, links, replies, mentions, voice_msgs)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(guild_id, user_id, year) DO UPDATE SET
+                        text_only  = text_only  + excluded.text_only,
+                        images     = images     + excluded.images,
+                        videos     = videos     + excluded.videos,
+                        files      = files      + excluded.files,
+                        stickers   = stickers   + excluded.stickers,
+                        links      = links      + excluded.links,
+                        replies    = replies    + excluded.replies,
+                        mentions   = mentions   + excluded.mentions,
+                        voice_msgs = voice_msgs + excluded.voice_msgs
+                    """,
+                    [
+                        (
+                            g_id,
+                            u_id,
+                            year,
+                            c.get("text_only", 0),
+                            c.get("images", 0),
+                            c.get("videos", 0),
+                            c.get("files", 0),
+                            c.get("stickers", 0),
+                            c.get("links", 0),
+                            c.get("replies", 0),
+                            c.get("mentions", 0),
+                            c.get("voice_msgs", 0),
+                        )
+                        for (u_id, year), c in member_content_counts.items()
+                    ],
+                )
+
+            if member_channel_counts and record_channel_id is not None and record_channel_name:
+                rec_ch_id = str(record_channel_id)
+                conn.executemany(
+                    """
+                    INSERT INTO member_channel_yearly (guild_id, user_id, year, channel_id, channel_name, message_count)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(guild_id, user_id, year, channel_id) DO UPDATE SET
+                        channel_name = excluded.channel_name,
+                        message_count = message_count + excluded.message_count
+                    """,
+                    [(g_id, u_id, year, rec_ch_id, record_channel_name, cnt) for (u_id, year), cnt in member_channel_counts.items()],
+                )
+
             if channel_msg_delta > 0 and record_channel_id is not None and record_channel_name:
                 conn.execute(
                     """
@@ -334,13 +467,13 @@ class ActivityDB:
                 "UPDATE member_stats SET message_count = 0, first_message_date = NULL, last_message_date = NULL WHERE guild_id = ?",
                 (g_id,),
             )
-            conn.execute(
-                "UPDATE member_daily SET message_count = 0 WHERE guild_id = ?",
-                (g_id,),
-            )
+            conn.execute("UPDATE member_daily SET message_count = 0 WHERE guild_id = ?", (g_id,))
             conn.execute("DELETE FROM member_daily WHERE guild_id = ? AND message_count = 0 AND voice_seconds = 0", (g_id,))
             conn.execute("DELETE FROM guild_hourly WHERE guild_id = ?", (g_id,))
             conn.execute("DELETE FROM public_channel_stats WHERE guild_id = ?", (g_id,))
+            conn.execute("DELETE FROM member_hourly WHERE guild_id = ?", (g_id,))
+            conn.execute("DELETE FROM member_content_stats WHERE guild_id = ?", (g_id,))
+            conn.execute("DELETE FROM member_channel_yearly WHERE guild_id = ?", (g_id,))
             conn.execute("DELETE FROM channel_backfill_state WHERE guild_id = ?", (g_id,))
             conn.execute(
                 "INSERT INTO meta (key, value) VALUES (?, ?) "
@@ -421,14 +554,17 @@ class ActivityDB:
         *,
         channel_id: int | None = None,
         channel_name: str | None = None,
+        content_flags: dict[str, int] | None = None,
         created_at: datetime | None = None,
     ) -> None:
         now = created_at.astimezone(VN_TZ) if created_at else datetime.now(VN_TZ)
         day = now.strftime("%Y-%m-%d")
+        year = now.year
         hour = now.hour
         ts = int(now.timestamp())
         g_id = str(guild_id)
         u_id = str(user_id)
+        cf = content_flags or {}
 
         with self._lock, self._connect() as conn:
             conn.execute(
@@ -462,7 +598,49 @@ class ActivityDB:
                 """,
                 (g_id, hour),
             )
+            conn.execute(
+                """
+                INSERT INTO member_hourly (guild_id, user_id, year, hour, message_count)
+                VALUES (?, ?, ?, ?, 1)
+                ON CONFLICT(guild_id, user_id, year, hour) DO UPDATE SET
+                    message_count = message_count + 1
+                """,
+                (g_id, u_id, year, hour),
+            )
+            if cf:
+                conn.execute(
+                    """
+                    INSERT INTO member_content_stats
+                        (guild_id, user_id, year, text_only, images, videos, files, stickers, links, replies, mentions, voice_msgs)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(guild_id, user_id, year) DO UPDATE SET
+                        text_only  = text_only  + excluded.text_only,
+                        images     = images     + excluded.images,
+                        videos     = videos     + excluded.videos,
+                        files      = files      + excluded.files,
+                        stickers   = stickers   + excluded.stickers,
+                        links      = links      + excluded.links,
+                        replies    = replies    + excluded.replies,
+                        mentions   = mentions   + excluded.mentions,
+                        voice_msgs = voice_msgs + excluded.voice_msgs
+                    """,
+                    (
+                        g_id,
+                        u_id,
+                        year,
+                        cf.get("text_only", 0),
+                        cf.get("images", 0),
+                        cf.get("videos", 0),
+                        cf.get("files", 0),
+                        cf.get("stickers", 0),
+                        cf.get("links", 0),
+                        cf.get("replies", 0),
+                        cf.get("mentions", 0),
+                        cf.get("voice_msgs", 0),
+                    ),
+                )
             if channel_id is not None and channel_name:
+                ch_id = str(channel_id)
                 conn.execute(
                     """
                     INSERT INTO public_channel_stats (guild_id, channel_id, channel_name, message_count)
@@ -471,7 +649,17 @@ class ActivityDB:
                         channel_name = excluded.channel_name,
                         message_count = message_count + 1
                     """,
-                    (g_id, str(channel_id), channel_name),
+                    (g_id, ch_id, channel_name),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO member_channel_yearly (guild_id, user_id, year, channel_id, channel_name, message_count)
+                    VALUES (?, ?, ?, ?, ?, 1)
+                    ON CONFLICT(guild_id, user_id, year, channel_id) DO UPDATE SET
+                        channel_name = excluded.channel_name,
+                        message_count = message_count + 1
+                    """,
+                    (g_id, u_id, year, ch_id, channel_name),
                 )
 
     def record_voice_seconds(self, guild_id: int, user_id: int, seconds: int) -> None:
@@ -529,6 +717,50 @@ class ActivityDB:
                 (g_id, u_id),
             ).fetchone()
 
+            hour_rows = conn.execute(
+                "SELECT hour, COALESCE(SUM(message_count), 0) AS cnt "
+                "FROM member_hourly WHERE guild_id = ? AND user_id = ? GROUP BY hour",
+                (g_id, u_id),
+            ).fetchall()
+
+            content_row = conn.execute(
+                """
+                SELECT
+                    COALESCE(SUM(text_only), 0) AS text_only,
+                    COALESCE(SUM(images), 0) AS images,
+                    COALESCE(SUM(videos), 0) AS videos,
+                    COALESCE(SUM(files), 0) AS files,
+                    COALESCE(SUM(stickers), 0) AS stickers,
+                    COALESCE(SUM(links), 0) AS links,
+                    COALESCE(SUM(replies), 0) AS replies,
+                    COALESCE(SUM(mentions), 0) AS mentions,
+                    COALESCE(SUM(voice_msgs), 0) AS voice_msgs
+                FROM member_content_stats
+                WHERE guild_id = ? AND user_id = ?
+                """,
+                (g_id, u_id),
+            ).fetchone()
+
+            fav_ch = conn.execute(
+                """
+                SELECT channel_name, SUM(message_count) AS cnt
+                FROM member_channel_yearly
+                WHERE guild_id = ? AND user_id = ?
+                GROUP BY channel_id
+                ORDER BY cnt DESC
+                LIMIT 1
+                """,
+                (g_id, u_id),
+            ).fetchone()
+
+        hourly = [0] * 24
+        for hr in hour_rows:
+            h = int(hr["hour"])
+            if 0 <= h < 24:
+                hourly[h] = int(hr["cnt"])
+        chronotype, peak_hour = classify_chronotype(hourly)
+        content = {k: int(content_row[k]) if content_row else 0 for k in CONTENT_FIELDS}
+
         return {
             "message_count": int(row["message_count"]) if row else 0,
             "voice_seconds": int(row["voice_seconds"]) if row else 0,
@@ -537,6 +769,12 @@ class ActivityDB:
             "first_message_date": row["first_message_date"] if row else None,
             "last_message_date": row["last_message_date"] if row else None,
             "last_active_ts": row["last_active_ts"] if row else None,
+            "hourly": hourly,
+            "peak_hour": peak_hour,
+            "chronotype": chronotype,
+            "night_messages": sum(hourly[0:5]),
+            "content": content,
+            "favorite_channel": fav_ch["channel_name"] if fav_ch else None,
         }
 
     def get_all_member_stats(self, guild_id: int) -> dict[str, dict]:
@@ -563,12 +801,70 @@ class ActivityDB:
                 (g_id,),
             ).fetchall()
 
+            hour_rows = conn.execute(
+                "SELECT user_id, hour, COALESCE(SUM(message_count), 0) AS cnt "
+                "FROM member_hourly WHERE guild_id = ? GROUP BY user_id, hour",
+                (g_id,),
+            ).fetchall()
+
+            content_rows = conn.execute(
+                """
+                SELECT
+                    user_id,
+                    COALESCE(SUM(text_only), 0) AS text_only,
+                    COALESCE(SUM(images), 0) AS images,
+                    COALESCE(SUM(videos), 0) AS videos,
+                    COALESCE(SUM(files), 0) AS files,
+                    COALESCE(SUM(stickers), 0) AS stickers,
+                    COALESCE(SUM(links), 0) AS links,
+                    COALESCE(SUM(replies), 0) AS replies,
+                    COALESCE(SUM(mentions), 0) AS mentions,
+                    COALESCE(SUM(voice_msgs), 0) AS voice_msgs
+                FROM member_content_stats
+                WHERE guild_id = ?
+                GROUP BY user_id
+                """,
+                (g_id,),
+            ).fetchall()
+
+            fav_ch_rows = conn.execute(
+                """
+                SELECT user_id, channel_name, SUM(message_count) AS cnt
+                FROM member_channel_yearly
+                WHERE guild_id = ?
+                GROUP BY user_id, channel_id
+                ORDER BY user_id, cnt DESC
+                """,
+                (g_id,),
+            ).fetchall()
+
         recent_map = {r["user_id"]: int(r["msgs_7d"]) for r in recent_rows}
         active_map = {r["user_id"]: int(r["active_days"]) for r in active_rows}
 
+        hourly_map: dict[str, list[int]] = {}
+        for r in hour_rows:
+            uid = r["user_id"]
+            h = int(r["hour"])
+            if 0 <= h < 24:
+                arr = hourly_map.setdefault(uid, [0] * 24)
+                arr[h] = int(r["cnt"])
+
+        content_map: dict[str, dict[str, int]] = {}
+        for r in content_rows:
+            content_map[r["user_id"]] = {k: int(r[k]) for k in CONTENT_FIELDS}
+
+        fav_ch_map: dict[str, str] = {}
+        for r in fav_ch_rows:
+            uid = r["user_id"]
+            if uid not in fav_ch_map:
+                fav_ch_map[uid] = r["channel_name"]
+
+        empty_content = {k: 0 for k in CONTENT_FIELDS}
         result: dict[str, dict] = {}
         for row in rows:
             uid = row["user_id"]
+            hourly = hourly_map.get(uid, [0] * 24)
+            chronotype, peak_hour = classify_chronotype(hourly)
             result[uid] = {
                 "message_count": int(row["message_count"]),
                 "voice_seconds": int(row["voice_seconds"]),
@@ -577,8 +873,55 @@ class ActivityDB:
                 "first_message_date": row["first_message_date"],
                 "last_message_date": row["last_message_date"],
                 "last_active_ts": row["last_active_ts"],
+                "hourly": hourly,
+                "peak_hour": peak_hour,
+                "chronotype": chronotype,
+                "night_messages": sum(hourly[0:5]),
+                "content": content_map.get(uid, dict(empty_content)),
+                "favorite_channel": fav_ch_map.get(uid),
             }
         return result
+
+    def get_guild_content_totals(self, guild_id: int, year: int | None = None) -> dict[str, int]:
+        g_id = str(guild_id)
+        with self._lock, self._connect() as conn:
+            if year is not None:
+                row = conn.execute(
+                    """
+                    SELECT
+                        COALESCE(SUM(text_only), 0) AS text_only,
+                        COALESCE(SUM(images), 0) AS images,
+                        COALESCE(SUM(videos), 0) AS videos,
+                        COALESCE(SUM(files), 0) AS files,
+                        COALESCE(SUM(stickers), 0) AS stickers,
+                        COALESCE(SUM(links), 0) AS links,
+                        COALESCE(SUM(replies), 0) AS replies,
+                        COALESCE(SUM(mentions), 0) AS mentions,
+                        COALESCE(SUM(voice_msgs), 0) AS voice_msgs
+                    FROM member_content_stats
+                    WHERE guild_id = ? AND year = ?
+                    """,
+                    (g_id, int(year)),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    """
+                    SELECT
+                        COALESCE(SUM(text_only), 0) AS text_only,
+                        COALESCE(SUM(images), 0) AS images,
+                        COALESCE(SUM(videos), 0) AS videos,
+                        COALESCE(SUM(files), 0) AS files,
+                        COALESCE(SUM(stickers), 0) AS stickers,
+                        COALESCE(SUM(links), 0) AS links,
+                        COALESCE(SUM(replies), 0) AS replies,
+                        COALESCE(SUM(mentions), 0) AS mentions,
+                        COALESCE(SUM(voice_msgs), 0) AS voice_msgs
+                    FROM member_content_stats
+                    WHERE guild_id = ?
+                    """,
+                    (g_id,),
+                ).fetchone()
+        return {k: int(row[k]) if row else 0 for k in CONTENT_FIELDS}
 
     def get_guild_daily_series(self, guild_id: int, days: int = 14) -> list[dict]:
         g_id = str(guild_id)
@@ -616,29 +959,49 @@ class ActivityDB:
             )
         return series
 
-    def get_guild_hourly_series(self, guild_id: int) -> list[dict]:
+    def get_guild_hourly_series(self, guild_id: int, year: int | None = None) -> list[dict]:
         g_id = str(guild_id)
         with self._lock, self._connect() as conn:
-            rows = conn.execute(
-                "SELECT hour, message_count FROM guild_hourly WHERE guild_id = ?",
-                (g_id,),
-            ).fetchall()
+            if year is not None:
+                rows = conn.execute(
+                    "SELECT hour, COALESCE(SUM(message_count), 0) AS message_count "
+                    "FROM member_hourly WHERE guild_id = ? AND year = ? GROUP BY hour",
+                    (g_id, int(year)),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT hour, message_count FROM guild_hourly WHERE guild_id = ?",
+                    (g_id,),
+                ).fetchall()
         by_hour = {int(r["hour"]): int(r["message_count"]) for r in rows}
         return [{"hour": h, "label": f"{h:02d}h", "messages": by_hour.get(h, 0)} for h in range(24)]
 
-    def get_public_channel_stats(self, guild_id: int, limit: int = 10) -> list[dict]:
+    def get_public_channel_stats(self, guild_id: int, limit: int = 10, year: int | None = None) -> list[dict]:
         g_id = str(guild_id)
         with self._lock, self._connect() as conn:
-            rows = conn.execute(
-                """
-                SELECT channel_id, channel_name, message_count
-                FROM public_channel_stats
-                WHERE guild_id = ?
-                ORDER BY message_count DESC
-                LIMIT ?
-                """,
-                (g_id, limit),
-            ).fetchall()
+            if year is not None:
+                rows = conn.execute(
+                    """
+                    SELECT channel_id, MAX(channel_name) AS channel_name, SUM(message_count) AS message_count
+                    FROM member_channel_yearly
+                    WHERE guild_id = ? AND year = ?
+                    GROUP BY channel_id
+                    ORDER BY message_count DESC
+                    LIMIT ?
+                    """,
+                    (g_id, int(year), limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT channel_id, channel_name, message_count
+                    FROM public_channel_stats
+                    WHERE guild_id = ?
+                    ORDER BY message_count DESC
+                    LIMIT ?
+                    """,
+                    (g_id, limit),
+                ).fetchall()
         return [
             {
                 "channel_id": r["channel_id"],
@@ -647,6 +1010,140 @@ class ActivityDB:
             }
             for r in rows
         ]
+
+    def get_yearly_recap(self, guild_id: int, year: int) -> dict[str, Any]:
+        """Extract complete yearly recap dataset for a given year (e.g. 2026)."""
+        g_id = str(guild_id)
+        prefix = f"{int(year)}-%"
+
+        with self._lock, self._connect() as conn:
+            # Monthly totals
+            monthly_rows = conn.execute(
+                """
+                SELECT
+                    SUBSTR(day, 1, 7) AS month,
+                    COALESCE(SUM(message_count), 0) AS messages,
+                    COALESCE(SUM(voice_seconds), 0) AS voice_seconds,
+                    COUNT(DISTINCT CASE WHEN message_count > 0 OR voice_seconds > 0 THEN user_id END) AS active_members
+                FROM member_daily
+                WHERE guild_id = ? AND day LIKE ?
+                GROUP BY month
+                ORDER BY month ASC
+                """,
+                (g_id, prefix),
+            ).fetchall()
+
+            peak_day = conn.execute(
+                """
+                SELECT day, COALESCE(SUM(message_count), 0) AS messages,
+                       COUNT(DISTINCT CASE WHEN message_count > 0 THEN user_id END) AS active_members
+                FROM member_daily
+                WHERE guild_id = ? AND day LIKE ?
+                GROUP BY day
+                ORDER BY messages DESC
+                LIMIT 1
+                """,
+                (g_id, prefix),
+            ).fetchone()
+
+            member_rows = conn.execute(
+                """
+                SELECT
+                    user_id,
+                    COALESCE(SUM(message_count), 0) AS messages,
+                    COALESCE(SUM(voice_seconds), 0) AS voice_seconds,
+                    COUNT(DISTINCT CASE WHEN message_count > 0 OR voice_seconds > 0 THEN day END) AS active_days
+                FROM member_daily
+                WHERE guild_id = ? AND day LIKE ?
+                GROUP BY user_id
+                ORDER BY messages DESC
+                """,
+                (g_id, prefix),
+            ).fetchall()
+
+            hour_rows = conn.execute(
+                """
+                SELECT user_id, hour, message_count
+                FROM member_hourly
+                WHERE guild_id = ? AND year = ?
+                """,
+                (g_id, int(year)),
+            ).fetchall()
+
+            content_rows = conn.execute(
+                """
+                SELECT user_id, text_only, images, videos, files, stickers, links, replies, mentions, voice_msgs
+                FROM member_content_stats
+                WHERE guild_id = ? AND year = ?
+                """,
+                (g_id, int(year)),
+            ).fetchall()
+
+            fav_ch_rows = conn.execute(
+                """
+                SELECT user_id, channel_name, message_count
+                FROM member_channel_yearly
+                WHERE guild_id = ? AND year = ?
+                ORDER BY user_id, message_count DESC
+                """,
+                (g_id, int(year)),
+            ).fetchall()
+
+        user_hours: dict[str, list[int]] = {}
+        for r in hour_rows:
+            arr = user_hours.setdefault(r["user_id"], [0] * 24)
+            h = int(r["hour"])
+            if 0 <= h < 24:
+                arr[h] = int(r["message_count"])
+
+        user_content = {r["user_id"]: {k: int(r[k]) for k in CONTENT_FIELDS} for r in content_rows}
+        user_fav_ch: dict[str, str] = {}
+        for r in fav_ch_rows:
+            if r["user_id"] not in user_fav_ch:
+                user_fav_ch[r["user_id"]] = r["channel_name"]
+
+        members_recap = []
+        for r in member_rows:
+            uid = r["user_id"]
+            hourly = user_hours.get(uid, [0] * 24)
+            chrono, peak_h = classify_chronotype(hourly)
+            members_recap.append(
+                {
+                    "user_id": uid,
+                    "messages": int(r["messages"]),
+                    "voice_seconds": int(r["voice_seconds"]),
+                    "active_days": int(r["active_days"]),
+                    "peak_hour": peak_h,
+                    "chronotype": chrono,
+                    "night_messages": sum(hourly[0:5]),
+                    "hourly": hourly,
+                    "content": user_content.get(uid, {k: 0 for k in CONTENT_FIELDS}),
+                    "favorite_channel": user_fav_ch.get(uid),
+                }
+            )
+
+        monthly_map = {r["month"]: dict(r) for r in monthly_rows}
+        monthly = [
+            {
+                "month": f"{int(year)}-{m:02d}",
+                "messages": int(monthly_map.get(f"{int(year)}-{m:02d}", {}).get("messages", 0)),
+                "voice_seconds": int(monthly_map.get(f"{int(year)}-{m:02d}", {}).get("voice_seconds", 0)),
+                "active_members": int(monthly_map.get(f"{int(year)}-{m:02d}", {}).get("active_members", 0)),
+            }
+            for m in range(1, 13)
+        ]
+
+        return {
+            "year": int(year),
+            "total_messages": sum(m["messages"] for m in monthly),
+            "total_voice_seconds": sum(m["voice_seconds"] for m in monthly),
+            "peak_day": dict(peak_day) if peak_day else None,
+            "monthly": monthly,
+            "hourly": self.get_guild_hourly_series(guild_id, year=year),
+            "content": self.get_guild_content_totals(guild_id, year=year),
+            "top_channels": self.get_public_channel_stats(guild_id, limit=10, year=year),
+            "members": members_recap,
+        }
 
     def get_guild_totals(self, guild_id: int) -> dict:
         g_id = str(guild_id)
