@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Server Dashboard — Public Telemetry</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Hero Header -->
+    <header class="hero-card" id="heroCard">
+      <div class="hero-banner" id="heroBanner"></div>
+      <div class="hero-content">
+        <div class="server-identity">
+          <div class="server-avatar-wrap">
+            <img id="serverIcon" class="server-avatar" src="" alt="Server icon" />
+            <span class="live-dot" id="botLiveDot" title="Trạng thái Bot"></span>
+          </div>
+          <div class="server-meta">
+            <div class="title-row">
+              <h1 id="serverName">Đang tải server...</h1>
+              <span class="pill pill-public" title="Chỉ hiển thị số liệu tổng hợp công khai">Public Safe</span>
+              <span class="pill pill-boost" id="boostBadge" hidden>Boost Lv.0</span>
+            </div>
+            <p class="server-desc" id="serverDesc">Đang kết nối dữ liệu thời gian thực từ bot Discord...</p>
+            <div class="meta-chips" id="metaChips"></div>
+          </div>
+        </div>
+
+        <div class="hero-actions">
+          <div class="bot-status-box">
+            <span class="bot-status-label" id="botStatusText">Đang kết nối...</span>
+            <span class="bot-status-sub" id="lastUpdated">Cập nhật: --:--:--</span>
+          </div>
+          <button class="btn-refresh" id="refreshBtn" type="button" title="Làm mới dữ liệu">
+            <span>Làm mới</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <nav class="nav-tabs" role="tablist" aria-label="Điều hướng Dashboard">
+        <button class="tab-btn active" data-tab="overview" role="tab" aria-selected="true">Tổng quan</button>
+        <button class="tab-btn" data-tab="members" role="tab" aria-selected="false">
+          Thành viên <span class="tab-count" id="tabMemberCount">0</span>
+        </button>
+        <button class="tab-btn" data-tab="leaderboards" role="tab" aria-selected="false">Xếp hạng & Cộng đồng</button>
+      </nav>
+    </header>
+
+    <!-- Loading / Backfill / Offline Notice -->
+    <div class="notice-banner" id="noticeBanner" hidden></div>
+
+    <!-- TAB 1: OVERVIEW -->
+    <main class="tab-panel active" id="tab-overview" role="tabpanel">
+      <!-- KPI Grid -->
+      <section class="kpi-grid">
+        <article class="kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">Thành viên</span>
+            <span class="kpi-tag">MEM</span>
+          </div>
+          <div class="kpi-value" id="kpiHumans">--</div>
+          <div class="kpi-sub" id="kpiBots">-- bot • -- kênh public</div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">Đang trực tuyến</span>
+            <span class="kpi-tag tag-green">LIVE</span>
+          </div>
+          <div class="kpi-value" id="kpiOnline">--</div>
+          <div class="kpi-sub" id="kpiPresenceSub">Online -- • Idle -- • DND --</div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">Tổng tin nhắn</span>
+            <span class="kpi-tag">MSG</span>
+          </div>
+          <div class="kpi-value" id="kpiMessages">--</div>
+          <div class="kpi-sub" id="kpiMessagesToday">Hôm nay: -- tin nhắn</div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">Tổng thời gian Voice</span>
+            <span class="kpi-tag">VC</span>
+          </div>
+          <div class="kpi-value" id="kpiVoice">--</div>
+          <div class="kpi-sub" id="kpiVoiceNow">Đang trong voice: -- người</div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">Gắn bó trung bình</span>
+            <span class="kpi-tag">DAYS</span>
+          </div>
+          <div class="kpi-value" id="kpiAvgTenure">--</div>
+          <div class="kpi-sub" id="kpiServerAge">Tuổi server: -- ngày</div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">Hoạt động hôm nay</span>
+            <span class="kpi-tag">ACT</span>
+          </div>
+          <div class="kpi-value" id="kpiActiveToday">--</div>
+          <div class="kpi-sub" id="kpiAfkCount">Đang AFK: -- thành viên</div>
+        </article>
+      </section>
+
+      <!-- Presence Breakdown Bar -->
+      <section class="panel-card presence-panel">
+        <div class="panel-header">
+          <div>
+            <h2>Phân bố trạng thái trực tuyến</h2>
+            <p class="panel-sub">Cập nhật trực tiếp theo trạng thái Discord của thành viên (không tính bot)</p>
+          </div>
+          <div class="presence-legend" id="presenceLegend"></div>
+        </div>
+        <div class="presence-bar" id="presenceBar"></div>
+      </section>
+
+      <!-- Charts Row -->
+      <section class="grid-2-col">
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Hoạt động 14 ngày gần nhất</h2>
+              <p class="panel-sub" id="trackingSinceNote">Thống kê tổng hợp theo ngày (GMT+7)</p>
+            </div>
+            <div class="segmented-control">
+              <button class="seg-btn active" data-metric="messages" type="button">Tin nhắn</button>
+              <button class="seg-btn" data-metric="active_members" type="button">Người hoạt động</button>
+            </div>
+          </div>
+          <div class="chart-wrap" id="dailyChartWrap"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Khung giờ sôi nổi (00h – 23h)</h2>
+              <p class="panel-sub">Phân bố tổng tin nhắn theo giờ trong ngày (giờ Việt Nam)</p>
+            </div>
+            <span class="badge-soft" id="peakHourBadge">Giờ cao điểm: --</span>
+          </div>
+          <div class="chart-wrap" id="hourlyChartWrap"></div>
+        </article>
+      </section>
+
+      <!-- Live Voice + Quick Spotlights -->
+      <section class="grid-3-col">
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Voice công khai đang hoạt động</h2>
+              <p class="panel-sub">Chỉ hiển thị kênh voice public</p>
+            </div>
+          </div>
+          <div id="liveVoiceList" class="stack-list"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Top Chatters</h2>
+              <p class="panel-sub">Thành viên gửi nhiều tin nhắn nhất</p>
+            </div>
+          </div>
+          <div id="quickChatters" class="rank-list"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Cựu chiến binh (OG)</h2>
+              <p class="panel-sub">Số ngày vào server lâu nhất</p>
+            </div>
+          </div>
+          <div id="quickVeterans" class="rank-list"></div>
+        </article>
+      </section>
+    </main>
+
+    <!-- TAB 2: MEMBERS -->
+    <main class="tab-panel" id="tab-members" role="tabpanel">
+      <section class="panel-card">
+        <div class="members-toolbar">
+          <div class="search-box">
+            <input
+              type="search"
+              id="memberSearch"
+              placeholder="Tìm thành viên theo tên, username hoặc role..."
+              autocomplete="off"
+            />
+          </div>
+
+          <div class="filter-pills" id="memberFilters">
+            <button class="filter-pill active" data-filter="all" type="button">Tất cả</button>
+            <button class="filter-pill" data-filter="online" type="button">Online</button>
+            <button class="filter-pill" data-filter="voice" type="button">Trong Voice</button>
+            <button class="filter-pill" data-filter="afk" type="button">AFK</button>
+            <button class="filter-pill" data-filter="booster" type="button">Booster</button>
+          </div>
+
+          <div class="sort-box">
+            <label for="memberSort">Sắp xếp:</label>
+            <select id="memberSort">
+              <option value="messages">Tin nhắn nhiều nhất</option>
+              <option value="days_desc">Ngày vào server (Lâu nhất)</option>
+              <option value="days_asc">Mới vào server nhất</option>
+              <option value="voice">Giờ Voice nhiều nhất</option>
+              <option value="messages_7d">Hoạt động 7 ngày qua</option>
+              <option value="online">Đang Online trước</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="table-meta-bar">
+          <span id="memberResultCount">Hiển thị 0 thành viên</span>
+          <span class="hint-text">Nhấn vào một thành viên để xem thẻ thống kê chi tiết</span>
+        </div>
+
+        <div class="table-scroll">
+          <table class="members-table">
+            <thead>
+              <tr>
+                <th>Thành viên</th>
+                <th>Vai trò chính</th>
+                <th>Thời gian vào server</th>
+                <th>Tin nhắn</th>
+                <th>Voice</th>
+                <th>Chuyên cần</th>
+              </tr>
+            </thead>
+            <tbody id="membersTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <!-- TAB 3: LEADERBOARDS & COMMUNITY -->
+    <main class="tab-panel" id="tab-leaderboards" role="tabpanel">
+      <section class="grid-3-col">
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>BXH Tin nhắn (Top 10)</h2>
+              <p class="panel-sub">Tổng số tin nhắn đã ghi nhận</p>
+            </div>
+          </div>
+          <div id="lbChatters" class="rank-list"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>BXH Gắn bó lâu nhất</h2>
+              <p class="panel-sub">Số ngày đồng hành cùng server</p>
+            </div>
+          </div>
+          <div id="lbVeterans" class="rank-list"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>BXH Thời gian Voice</h2>
+              <p class="panel-sub">Tổng thời gian trong kênh voice công khai</p>
+            </div>
+          </div>
+          <div id="lbVoice" class="rank-list"></div>
+        </article>
+      </section>
+
+      <section class="grid-2-col">
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Karuta Server Records</h2>
+              <p class="panel-sub">Kỷ lục Karuta nổi bật được bot tự động lưu lại</p>
+            </div>
+          </div>
+          <div id="karutaRecordsGrid" class="karuta-grid"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>BXH Yêu Trường</h2>
+              <p class="panel-sub">Bảng vàng cộng đồng (từ lệnh /top)</p>
+            </div>
+          </div>
+          <div id="lbTruong" class="rank-list"></div>
+        </article>
+      </section>
+
+      <section class="grid-2-col">
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Top Kênh Public sôi nổi</h2>
+              <p class="panel-sub">Chỉ tính các kênh mọi người đều có quyền xem</p>
+            </div>
+          </div>
+          <div id="topChannelsList" class="bar-list"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Phân bố Role trong Server</h2>
+              <p class="panel-sub">Số lượng thành viên theo các role chính</p>
+            </div>
+          </div>
+          <div id="rolesDistList" class="bar-list"></div>
+        </article>
+      </section>
+    </main>
+
+    <!-- Footer -->
+    <footer class="footer">
+      <div class="footer-left">
+        <span><strong>Chế độ Public View An Toàn</strong> — Chỉ đọc (Read-Only). Không lưu nội dung tin nhắn, kênh riêng tư, hay dữ liệu kiểm duyệt.</span>
+      </div>
+      <div class="footer-right">
+        <span id="autoRefreshLabel">Tự động làm mới mỗi 30 giây</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Member Detail Modal -->
+  <div class="modal-backdrop" id="memberModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalMemberName">
+      <button class="modal-close" id="modalCloseBtn" type="button" aria-label="Đóng">X</button>
+      <div class="modal-body" id="memberModalBody"></div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

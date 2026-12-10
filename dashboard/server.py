@@ -1,0 +1,439 @@
+"""Read-only, public-safe aiohttp web dashboard server embedded inside the Discord bot.
+
+Designed for Wispbyte / Pterodactyl port allocations (e.g. 78.154.103.37:14640).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import time
+from typing import Any
+
+from aiohttp import web
+import disnake
+from disnake.ext import commands
+
+import config
+from events.activity_tracker import is_public_channel
+from utils.activity_db import get_activity_db
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+@web.middleware
+async def security_headers_middleware(request: web.Request, handler):
+    response = await handler(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; "
+        "img-src 'self' data: https://cdn.discordapp.com https://media.discordapp.net; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+        "font-src 'self' https://fonts.gstatic.com; "
+        "script-src 'self'; "
+        "connect-src 'self';"
+    )
+    return response
+
+
+class DashboardServer:
+    """Serves static UI and cached public-safe server statistics JSON."""
+
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        self.db = get_activity_db()
+        self.runner: web.AppRunner | None = None
+        self.site: web.TCPSite | None = None
+        self._cache_payload: dict[str, Any] | None = None
+        self._cache_ts: float = 0.0
+        self._cache_ttl: float = 5.0
+
+    def resolve_bind(self) -> tuple[str, int]:
+        host = os.getenv("DASHBOARD_HOST") or getattr(config, "DASHBOARD_HOST", "0.0.0.0")
+        port_raw = (
+            os.getenv("SERVER_PORT")
+            or os.getenv("DASHBOARD_PORT")
+            or str(getattr(config, "DASHBOARD_PORT", 14640))
+        )
+        try:
+            port = int(port_raw)
+        except ValueError:
+            port = 14640
+        return host, port
+
+    def _get_target_guild(self) -> disnake.Guild | None:
+        guild = self.bot.get_guild(config.GUILD_ID)
+        if guild is not None:
+            return guild
+        return self.bot.guilds[0] if self.bot.guilds else None
+
+    def _load_afk_ids(self) -> set[str]:
+        afk_cog = self.bot.get_cog("AFK")
+        if afk_cog is not None and isinstance(getattr(afk_cog, "afk_users", None), dict):
+            return set(afk_cog.afk_users.keys())
+        afk_path = Path(__file__).resolve().parents[1] / "cogs" / "AFK" / "afks.json"
+        if afk_path.exists():
+            try:
+                data = json.loads(afk_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return set(data.keys())
+            except Exception:
+                pass
+        return set()
+
+    def _load_karuta_server_records(self, guild: disnake.Guild) -> list[dict[str, Any]]:
+        path = Path(config.SERVER_RECORD_FILE)
+        if not path.exists():
+            return []
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+        if not isinstance(raw, list):
+            return []
+
+        label_map = {
+            "fastest_grab": ("Fastest Grab", "s"),
+            "slowest_grab": ("Slowest Grab", "s"),
+            "burn_highest": ("Highest Burn", ""),
+        }
+        items: list[dict[str, Any]] = []
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            cat = str(entry.get("category", "unknown"))
+            label, unit = label_map.get(cat, (cat, ""))
+            uid = entry.get("userid")
+            member = guild.get_member(int(uid)) if isinstance(uid, int) else None
+            display_name = member.display_name if member else f"Member #{str(uid)[-4:]}" if uid else "Unknown"
+            avatar = member.display_avatar.url if member else None
+            items.append(
+                {
+                    "category": cat,
+                    "label": label,
+                    "value": entry.get("value"),
+                    "unit": unit,
+                    "cardcode": entry.get("cardcode"),
+                    "holder_name": display_name,
+                    "holder_avatar": avatar,
+                }
+            )
+        return items
+
+    def _load_truong_leaderboard(self, guild: disnake.Guild, limit: int = 10) -> list[dict[str, Any]]:
+        path = Path(config.TRUONG_COUNTER_FILE)
+        if not path.exists():
+            return []
+        counts: dict[int, int] = {}
+        try:
+            for line in path.read_text(encoding="utf-8").splitlines():
+                parts = line.split()
+                if len(parts) == 2:
+                    counts[int(parts[0])] = int(parts[1])
+        except Exception:
+            return []
+
+        ranked = sorted(counts.items(), key=lambda x: x[1], reverse=True)[:limit]
+        results: list[dict[str, Any]] = []
+        for rank, (uid, count) in enumerate(ranked, start=1):
+            member = guild.get_member(uid)
+            results.append(
+                {
+                    "rank": rank,
+                    "name": member.display_name if member else f"Former Member",
+                    "avatar": member.display_avatar.url if member else None,
+                    "count": count,
+                }
+            )
+        return results
+
+    def _role_hex(self, role: disnake.Role | None) -> str:
+        if role is None or role.color.value == 0:
+            return "#94a3b8"
+        return f"#{role.color.value:06x}"
+
+    async def build_snapshot(self) -> dict[str, Any]:
+        now_ts = time.time()
+        if self._cache_payload is not None and (now_ts - self._cache_ts) < self._cache_ttl:
+            return self._cache_payload
+
+        guild = self._get_target_guild()
+        start_time = getattr(self.bot, "start_time", now_ts)
+        bot_info = {
+            "ready": self.bot.is_ready(),
+            "name": self.bot.user.display_name if self.bot.user else "MahihiShiina 2.0",
+            "avatar": self.bot.user.display_avatar.url if self.bot.user else None,
+            "uptime_seconds": max(0, int(now_ts - start_time)),
+            "latency_ms": round(self.bot.latency * 1000) if self.bot.latency == self.bot.latency else 0,
+        }
+
+        if guild is None:
+            payload = {
+                "ready": False,
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+                "bot": bot_info,
+                "server": None,
+                "members": [],
+                "charts": {"daily": [], "hourly": []},
+                "leaderboards": {},
+                "voice_live": [],
+                "roles": [],
+            }
+            return payload
+
+        # Fetch aggregate DB metrics off the event loop
+        member_stats, daily_series, hourly_series, top_channels, totals = await asyncio.to_thread(
+            lambda: (
+                self.db.get_all_member_stats(guild.id),
+                self.db.get_guild_daily_series(guild.id, 14),
+                self.db.get_guild_hourly_series(guild.id),
+                self.db.get_public_channel_stats(guild.id, 8),
+                self.db.get_guild_totals(guild.id),
+            )
+        )
+
+        # Include live ongoing voice sessions into member voice totals for accuracy
+        tracker_cog = self.bot.get_cog("ActivityTracker")
+        live_voice_map: dict[int, int] = {}
+        if tracker_cog is not None and hasattr(tracker_cog, "voice_sessions"):
+            for (g_id, u_id), started in list(tracker_cog.voice_sessions.items()):
+                if g_id == guild.id:
+                    live_voice_map[u_id] = max(0, int(now_ts - started))
+
+        afk_ids = self._load_afk_ids()
+        now_dt = datetime.now(timezone.utc)
+
+        humans: list[disnake.Member] = []
+        bot_count = 0
+        presence = {"online": 0, "idle": 0, "dnd": 0, "offline": 0}
+
+        for m in guild.members:
+            if m.bot:
+                bot_count += 1
+                continue
+            humans.append(m)
+            st = str(m.status).lower()
+            if st in presence:
+                presence[st] += 1
+            else:
+                presence["offline"] += 1
+
+        # Public live voice channels
+        voice_live: list[dict[str, Any]] = []
+        public_voice_member_ids: set[int] = set()
+        for vc in guild.voice_channels:
+            if not is_public_channel(vc):
+                continue
+            vc_humans = [m for m in vc.members if not m.bot]
+            if not vc_humans:
+                continue
+            for m in vc_humans:
+                public_voice_member_ids.add(m.id)
+            voice_live.append(
+                {
+                    "name": vc.name,
+                    "count": len(vc_humans),
+                    "members": [
+                        {
+                            "name": m.display_name,
+                            "avatar": m.display_avatar.url,
+                            "muted": bool(m.voice and (m.voice.self_mute or m.voice.mute)),
+                            "streaming": bool(m.voice and m.voice.self_stream),
+                        }
+                        for m in vc_humans[:12]
+                    ],
+                }
+            )
+
+        members_data: list[dict[str, Any]] = []
+        tenure_days_list: list[int] = []
+
+        for m in humans:
+            stat = member_stats.get(str(m.id), {})
+            extra_voice = live_voice_map.get(m.id, 0)
+            total_voice_sec = int(stat.get("voice_seconds", 0)) + extra_voice
+
+            if m.joined_at:
+                days_in_server = max(0, (now_dt - m.joined_at).days)
+                joined_iso = m.joined_at.date().isoformat()
+                tenure_days_list.append(days_in_server)
+            else:
+                days_in_server = 0
+                joined_iso = None
+
+            account_age_days = max(0, (now_dt - m.created_at).days)
+
+            # Top visible non-default role
+            visible_roles = [r for r in reversed(m.roles) if not r.is_default()]
+            top_role = visible_roles[0] if visible_roles else None
+
+            members_data.append(
+                {
+                    "name": m.display_name,
+                    "username": m.name,
+                    "avatar": m.display_avatar.url,
+                    "status": str(m.status).lower(),
+                    "is_afk": str(m.id) in afk_ids,
+                    "in_voice": m.id in public_voice_member_ids,
+                    "is_booster": m.premium_since is not None,
+                    "top_role": top_role.name if top_role else "Member",
+                    "role_color": self._role_hex(top_role),
+                    "role_count": len(visible_roles),
+                    "joined_at": joined_iso,
+                    "days_in_server": days_in_server,
+                    "account_age_days": account_age_days,
+                    "messages": int(stat.get("message_count", 0)),
+                    "messages_7d": int(stat.get("messages_7d", 0)),
+                    "voice_seconds": total_voice_sec,
+                    "active_days": int(stat.get("active_days", 0)),
+                    "first_message_date": stat.get("first_message_date"),
+                    "last_active_date": stat.get("last_message_date"),
+                }
+            )
+
+        avg_tenure_days = round(sum(tenure_days_list) / len(tenure_days_list)) if tenure_days_list else 0
+
+        # Role distribution (top 10 non-managed roles with humans)
+        role_dist: list[dict[str, Any]] = []
+        for role in sorted(guild.roles, key=lambda r: r.position, reverse=True):
+            if role.is_default() or role.managed:
+                continue
+            human_count = sum(1 for m in role.members if not m.bot)
+            if human_count > 0:
+                role_dist.append(
+                    {
+                        "name": role.name,
+                        "color": self._role_hex(role),
+                        "count": human_count,
+                    }
+                )
+        role_dist = role_dist[:10]
+
+        public_text_count = sum(1 for ch in guild.text_channels if is_public_channel(ch))
+        public_voice_count = sum(1 for ch in guild.voice_channels if is_public_channel(ch))
+        server_age_days = max(0, (now_dt - guild.created_at).days)
+
+        # Leaderboards
+        top_chatters = sorted(
+            [m for m in members_data if m["messages"] > 0],
+            key=lambda x: x["messages"],
+            reverse=True,
+        )[:10]
+        top_voice = sorted(
+            [m for m in members_data if m["voice_seconds"] > 0],
+            key=lambda x: x["voice_seconds"],
+            reverse=True,
+        )[:10]
+        top_veterans = sorted(
+            members_data,
+            key=lambda x: x["days_in_server"],
+            reverse=True,
+        )[:10]
+
+        karuta_records = await asyncio.to_thread(self._load_karuta_server_records, guild)
+        truong_top = await asyncio.to_thread(self._load_truong_leaderboard, guild, 10)
+
+        live_extra_total_voice = sum(live_voice_map.values())
+        backfill_info = dict(totals.get("backfill") or {})
+        backfill_running = False
+        if tracker_cog is not None and hasattr(tracker_cog, "backfill_running"):
+            backfill_running = bool(tracker_cog.backfill_running.get(guild.id, False))
+        backfill_info["running"] = backfill_running
+
+        payload = {
+            "ready": True,
+            "generated_at": now_dt.isoformat(),
+            "bot": bot_info,
+            "server": {
+                "name": guild.name,
+                "description": guild.description or "Cộng đồng Discord • Public Server Telemetry",
+                "icon": guild.icon.url if guild.icon else None,
+                "banner": guild.banner.url if guild.banner else None,
+                "created_at": guild.created_at.date().isoformat(),
+                "age_days": server_age_days,
+                "human_count": len(humans),
+                "bot_count": bot_count,
+                "online_now": presence["online"] + presence["idle"] + presence["dnd"],
+                "presence": presence,
+                "afk_count": sum(1 for m in members_data if m["is_afk"]),
+                "in_voice_now": len(public_voice_member_ids),
+                "boost_tier": guild.premium_tier,
+                "boost_count": guild.premium_subscription_count,
+                "public_text_channels": public_text_count,
+                "public_voice_channels": public_voice_count,
+                "emoji_count": len(guild.emojis),
+                "avg_tenure_days": avg_tenure_days,
+                "total_messages": totals["total_messages"],
+                "messages_today": totals["messages_today"],
+                "active_today": totals["active_today"],
+                "total_voice_seconds": totals["total_voice_seconds"] + live_extra_total_voice,
+                "tracking_started_at": totals["tracking_started_at"],
+                "backfill": backfill_info,
+            },
+            "members": members_data,
+            "charts": {
+                "daily": daily_series,
+                "hourly": hourly_series,
+            },
+            "leaderboards": {
+                "chatters": top_chatters,
+                "voice": top_voice,
+                "veterans": top_veterans,
+                "channels": top_channels,
+                "karuta": karuta_records,
+                "truong": truong_top,
+            },
+            "voice_live": voice_live,
+            "roles": role_dist,
+        }
+
+        self._cache_payload = payload
+        self._cache_ts = now_ts
+        return payload
+
+    async def handle_index(self, request: web.Request) -> web.StreamResponse:
+        return web.FileResponse(STATIC_DIR / "index.html")
+
+    async def handle_health(self, request: web.Request) -> web.Response:
+        return web.json_response(
+            {
+                "status": "ok",
+                "bot_ready": self.bot.is_ready(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+
+    async def handle_stats(self, request: web.Request) -> web.Response:
+        data = await self.build_snapshot()
+        return web.json_response(data, headers={"Cache-Control": "public, max-age=5"})
+
+    def create_app(self) -> web.Application:
+        app = web.Application(middlewares=[security_headers_middleware])
+        app.router.add_get("/", self.handle_index)
+        app.router.add_get("/api/health", self.handle_health)
+        app.router.add_get("/api/stats", self.handle_stats)
+        app.router.add_static("/static", STATIC_DIR, show_index=False)
+        return app
+
+    async def start(self) -> tuple[str, int]:
+        if self.runner is not None:
+            return self.resolve_bind()
+        host, port = self.resolve_bind()
+        app = self.create_app()
+        self.runner = web.AppRunner(app, access_log=None)
+        await self.runner.setup()
+        self.site = web.TCPSite(self.runner, host=host, port=port)
+        await self.site.start()
+        return host, port
+
+    async def stop(self) -> None:
+        if self.runner is not None:
+            await self.runner.cleanup()
+            self.runner = None
+            self.site = None

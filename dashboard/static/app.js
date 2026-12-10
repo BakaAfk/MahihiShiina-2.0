@@ -1,0 +1,734 @@
+(() => {
+  const state = {
+    data: null,
+    dailyMetric: "messages",
+    memberFilter: "all",
+    memberSort: "messages",
+    searchQuery: "",
+  };
+
+  const els = {
+    heroBanner: document.getElementById("heroBanner"),
+    serverIcon: document.getElementById("serverIcon"),
+    botLiveDot: document.getElementById("botLiveDot"),
+    serverName: document.getElementById("serverName"),
+    serverDesc: document.getElementById("serverDesc"),
+    boostBadge: document.getElementById("boostBadge"),
+    metaChips: document.getElementById("metaChips"),
+    botStatusText: document.getElementById("botStatusText"),
+    lastUpdated: document.getElementById("lastUpdated"),
+    refreshBtn: document.getElementById("refreshBtn"),
+    noticeBanner: document.getElementById("noticeBanner"),
+    tabMemberCount: document.getElementById("tabMemberCount"),
+    kpiHumans: document.getElementById("kpiHumans"),
+    kpiBots: document.getElementById("kpiBots"),
+    kpiOnline: document.getElementById("kpiOnline"),
+    kpiPresenceSub: document.getElementById("kpiPresenceSub"),
+    kpiMessages: document.getElementById("kpiMessages"),
+    kpiMessagesToday: document.getElementById("kpiMessagesToday"),
+    kpiVoice: document.getElementById("kpiVoice"),
+    kpiVoiceNow: document.getElementById("kpiVoiceNow"),
+    kpiAvgTenure: document.getElementById("kpiAvgTenure"),
+    kpiServerAge: document.getElementById("kpiServerAge"),
+    kpiActiveToday: document.getElementById("kpiActiveToday"),
+    kpiAfkCount: document.getElementById("kpiAfkCount"),
+    presenceLegend: document.getElementById("presenceLegend"),
+    presenceBar: document.getElementById("presenceBar"),
+    trackingSinceNote: document.getElementById("trackingSinceNote"),
+    dailyChartWrap: document.getElementById("dailyChartWrap"),
+    hourlyChartWrap: document.getElementById("hourlyChartWrap"),
+    peakHourBadge: document.getElementById("peakHourBadge"),
+    liveVoiceList: document.getElementById("liveVoiceList"),
+    quickChatters: document.getElementById("quickChatters"),
+    quickVeterans: document.getElementById("quickVeterans"),
+    memberSearch: document.getElementById("memberSearch"),
+    memberFilters: document.getElementById("memberFilters"),
+    memberSort: document.getElementById("memberSort"),
+    memberResultCount: document.getElementById("memberResultCount"),
+    membersTableBody: document.getElementById("membersTableBody"),
+    lbChatters: document.getElementById("lbChatters"),
+    lbVeterans: document.getElementById("lbVeterans"),
+    lbVoice: document.getElementById("lbVoice"),
+    karutaRecordsGrid: document.getElementById("karutaRecordsGrid"),
+    lbTruong: document.getElementById("lbTruong"),
+    topChannelsList: document.getElementById("topChannelsList"),
+    rolesDistList: document.getElementById("rolesDistList"),
+    memberModal: document.getElementById("memberModal"),
+    memberModalBody: document.getElementById("memberModalBody"),
+    modalCloseBtn: document.getElementById("modalCloseBtn"),
+  };
+
+  function esc(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function fmtNumber(n) {
+    return Number(n || 0).toLocaleString("vi-VN");
+  }
+
+  function fmtVoice(seconds) {
+    const s = Math.max(0, Number(seconds || 0));
+    const hrs = Math.floor(s / 3600);
+    const mins = Math.floor((s % 3600) / 60);
+    if (hrs > 0) return `${hrs}h ${mins}m`;
+    if (mins > 0) return `${mins} phút`;
+    return s > 0 ? `${s}s` : "0 phút";
+  }
+
+  function fmtUptime(seconds) {
+    const s = Math.max(0, Number(seconds || 0));
+    const d = Math.floor(s / 86400);
+    const h = Math.floor((s % 86400) / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    if (d > 0) return `${d}d ${h}h`;
+    if (h > 0) return `${h}h ${m}m`;
+    return `${m}m`;
+  }
+
+  function statusColor(status) {
+    return {
+      online: "#6ba884",
+      idle: "#d8a85e",
+      dnd: "#ce7878",
+      offline: "#9aa5b1",
+    }[status] || "#9aa5b1";
+  }
+
+  function statusLabel(status) {
+    return {
+      online: "Trực tuyến",
+      idle: "Chờ (Idle)",
+      dnd: "Không làm phiền",
+      offline: "Ngoại tuyến",
+    }[status] || "Ngoại tuyến";
+  }
+
+  function tenureBadge(days) {
+    if (days >= 730) return "Hạng: Huyền thoại (2+ năm)";
+    if (days >= 365) return "Hạng: Cựu chiến binh (1+ năm)";
+    if (days >= 180) return "Hạng: Thành viên gắn bó (6+ tháng)";
+    if (days >= 30) return "Hạng: Thành viên quen thuộc";
+    return "Hạng: Thành viên mới";
+  }
+
+  function fallbackAvatar(name) {
+    const initial = esc((name || "?").trim().charAt(0).toUpperCase());
+    return `data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='64' height='64'><rect width='100%' height='100%' fill='%237aa7ce'/><text x='50%' y='54%' dominant-baseline='middle' text-anchor='middle' fill='white' font-size='28' font-family='sans-serif'>${initial}</text></svg>`;
+  }
+
+  function safeImg(url, name) {
+    if (url && (url.startsWith("https://cdn.discordapp.com/") || url.startsWith("https://media.discordapp.net/"))) {
+      return esc(url);
+    }
+    return fallbackAvatar(name);
+  }
+
+  function renderDailyChart(series, metric) {
+    const wrap = els.dailyChartWrap;
+    if (!series || !series.length) {
+      wrap.innerHTML = `<div class="chart-empty">Chưa có dữ liệu hoạt động theo ngày.</div>`;
+      return;
+    }
+
+    const values = series.map((d) => Number(d[metric] || 0));
+    const maxVal = Math.max(...values, 1);
+    const w = 560;
+    const h = 210;
+    const padL = 36;
+    const padR = 14;
+    const padT = 18;
+    const padB = 28;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+
+    const points = series.map((d, i) => {
+      const x = padL + (series.length === 1 ? plotW / 2 : (i / (series.length - 1)) * plotW);
+      const val = Number(d[metric] || 0);
+      const y = padT + plotH - (val / maxVal) * plotH;
+      return { x, y, val, label: d.label, day: d.day };
+    });
+
+    const linePath = points.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+    const areaPath = `${linePath} L${points[points.length - 1].x.toFixed(1)},${(padT + plotH).toFixed(1)} L${points[0].x.toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
+
+    const gridLines = [0, 0.5, 1]
+      .map((ratio) => {
+        const y = padT + plotH - ratio * plotH;
+        const val = Math.round(maxVal * ratio);
+        return `
+          <line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="#dfd4c3" stroke-dasharray="3 4" />
+          <text x="${padL - 8}" y="${y + 4}" text-anchor="end" fill="#7c8a96" font-size="10">${val}</text>
+        `;
+      })
+      .join("");
+
+    const dots = points
+      .map((p, idx) => {
+        const showLabel = idx === 0 || idx === points.length - 1 || idx % 3 === 0;
+        const unit = metric === "messages" ? "tin nhắn" : "người hoạt động";
+        return `
+          <g>
+            <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4" fill="#5e8fb8" stroke="#fbf8f3" stroke-width="2">
+              <title>${esc(p.day)}: ${fmtNumber(p.val)} ${unit}</title>
+            </circle>
+            ${showLabel ? `<text x="${p.x.toFixed(1)}" y="${h - 8}" text-anchor="middle" fill="#7c8a96" font-size="10">${esc(p.label)}</text>` : ""}
+          </g>
+        `;
+      })
+      .join("");
+
+    wrap.innerHTML = `
+      <svg class="chart-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+        ${gridLines}
+        <path d="${areaPath}" fill="rgba(122, 167, 206, 0.24)" />
+        <path d="${linePath}" fill="none" stroke="#5e8fb8" stroke-width="2.5" stroke-linejoin="round" />
+        ${dots}
+      </svg>
+    `;
+  }
+
+  function renderHourlyChart(hourly) {
+    const wrap = els.hourlyChartWrap;
+    if (!hourly || !hourly.length) {
+      wrap.innerHTML = `<div class="chart-empty">Chưa có dữ liệu phân bố theo giờ.</div>`;
+      return;
+    }
+
+    const maxVal = Math.max(...hourly.map((d) => Number(d.messages || 0)), 1);
+    const peak = hourly.reduce((best, cur) => (cur.messages > best.messages ? cur : best), hourly[0]);
+    els.peakHourBadge.textContent =
+      peak && peak.messages > 0 ? `Giờ cao điểm: ${peak.label} (${fmtNumber(peak.messages)} tin)` : "Chưa có giờ cao điểm";
+
+    const w = 560;
+    const h = 210;
+    const padL = 28;
+    const padR = 10;
+    const padT = 18;
+    const padB = 28;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const barSlot = plotW / 24;
+    const barW = Math.max(8, barSlot - 5);
+
+    const bars = hourly
+      .map((d, i) => {
+        const val = Number(d.messages || 0);
+        const bh = Math.max(val > 0 ? 4 : 2, (val / maxVal) * plotH);
+        const x = padL + i * barSlot + (barSlot - barW) / 2;
+        const y = padT + plotH - bh;
+        const isPeak = peak && d.hour === peak.hour && val > 0;
+        const fill = isPeak ? "#4f80aa" : val > 0 ? "#8cb4d8" : "#e5dccd";
+        const showLabel = i % 3 === 0 || i === 23;
+        return `
+          <g>
+            <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="4" fill="${fill}">
+              <title>${esc(d.label)}: ${fmtNumber(val)} tin nhắn</title>
+            </rect>
+            ${showLabel ? `<text x="${(x + barW / 2).toFixed(1)}" y="${h - 8}" text-anchor="middle" fill="#7c8a96" font-size="10">${esc(d.label)}</text>` : ""}
+          </g>
+        `;
+      })
+      .join("");
+
+    wrap.innerHTML = `<svg class="chart-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">${bars}</svg>`;
+  }
+
+  function renderRankList(container, items, metricFormatter, subFormatter, emptyText) {
+    if (!items || !items.length) {
+      container.innerHTML = `<div class="empty-state">${esc(emptyText)}</div>`;
+      return;
+    }
+
+    container.innerHTML = items
+      .map((item, idx) => {
+        const rank = idx + 1;
+        const posClass = rank <= 3 ? `top-${rank}` : "";
+        return `
+          <div class="rank-item">
+            <span class="rank-pos ${posClass}">#${rank}</span>
+            <img class="avatar-sm" src="${safeImg(item.avatar, item.name)}" alt="${esc(item.name)}" loading="lazy" />
+            <div class="rank-info">
+              <div class="rank-name">${esc(item.name)}</div>
+              <div class="rank-sub">${esc(subFormatter(item))}</div>
+            </div>
+            <span class="rank-metric">${esc(metricFormatter(item))}</span>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  function renderBarList(container, items, labelFn, valueFn, maxFn, colorFn, emptyText) {
+    if (!items || !items.length) {
+      container.innerHTML = `<div class="empty-state">${esc(emptyText)}</div>`;
+      return;
+    }
+    const maxVal = Math.max(...items.map(maxFn), 1);
+    container.innerHTML = items
+      .map((item) => {
+        const pct = Math.max(4, Math.round((maxFn(item) / maxVal) * 100));
+        const styleFill = colorFn ? `background-color:${esc(colorFn(item))};` : "";
+        return `
+          <div class="bar-row">
+            <div class="bar-row-head">
+              <span>${esc(labelFn(item))}</span>
+              <strong>${esc(valueFn(item))}</strong>
+            </div>
+            <div class="bar-track">
+              <div class="bar-fill" style="width:${pct}%;${styleFill}"></div>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  function renderLiveVoice(rooms) {
+    if (!rooms || !rooms.length) {
+      els.liveVoiceList.innerHTML = `<div class="empty-state">Hiện chưa có ai trong kênh voice công khai.</div>`;
+      return;
+    }
+
+    els.liveVoiceList.innerHTML = rooms
+      .map((room) => {
+        const chips = room.members
+          .map(
+            (m) => `
+            <span class="voice-chip">
+              <img src="${safeImg(m.avatar, m.name)}" alt="${esc(m.name)}" />
+              <span>${esc(m.name)}${m.streaming ? " [Live]" : ""}${m.muted ? " [Muted]" : ""}</span>
+            </span>`
+          )
+          .join("");
+        return `
+          <div class="voice-room">
+            <div class="voice-room-head">
+              <span>${esc(room.name)}</span>
+              <span class="badge-soft">${room.count} người</span>
+            </div>
+            <div class="voice-members">${chips}</div>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  function renderKaruta(records) {
+    if (!records || !records.length) {
+      els.karutaRecordsGrid.innerHTML = `<div class="empty-state">Chưa có kỷ lục Karuta nào được lưu.</div>`;
+      return;
+    }
+
+    els.karutaRecordsGrid.innerHTML = records
+      .map(
+        (r) => `
+        <div class="karuta-card">
+          <div class="karuta-label">${esc(r.label)}</div>
+          <div class="karuta-val">${esc(r.value)}${esc(r.unit || "")}</div>
+          ${r.cardcode ? `<div class="cell-sub">Card: <code>${esc(r.cardcode)}</code></div>` : ""}
+          <div class="karuta-holder">
+            <img src="${safeImg(r.holder_avatar, r.holder_name)}" alt="${esc(r.holder_name)}" />
+            <span>${esc(r.holder_name)}</span>
+          </div>
+        </div>`
+      )
+      .join("");
+  }
+
+  function renderMembersTable() {
+    if (!state.data || !state.data.members) return;
+    const q = state.searchQuery.trim().toLowerCase();
+
+    let list = state.data.members.filter((m) => {
+      if (state.memberFilter === "online" && m.status === "offline") return false;
+      if (state.memberFilter === "voice" && !m.in_voice) return false;
+      if (state.memberFilter === "afk" && !m.is_afk) return false;
+      if (state.memberFilter === "booster" && !m.is_booster) return false;
+      if (q) {
+        const hay = `${m.name} ${m.username} ${m.top_role}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const statusOrder = { online: 0, idle: 1, dnd: 2, offline: 3 };
+    list = [...list].sort((a, b) => {
+      switch (state.memberSort) {
+        case "days_desc":
+          return b.days_in_server - a.days_in_server;
+        case "days_asc":
+          return a.days_in_server - b.days_in_server;
+        case "voice":
+          return b.voice_seconds - a.voice_seconds || b.messages - a.messages;
+        case "messages_7d":
+          return b.messages_7d - a.messages_7d || b.messages - a.messages;
+        case "online":
+          return (statusOrder[a.status] ?? 9) - (statusOrder[b.status] ?? 9) || b.messages - a.messages;
+        case "messages":
+        default:
+          return b.messages - a.messages || b.days_in_server - a.days_in_server;
+      }
+    });
+
+    els.memberResultCount.textContent = `Hiển thị ${fmtNumber(list.length)} / ${fmtNumber(state.data.members.length)} thành viên`;
+
+    if (!list.length) {
+      els.membersTableBody.innerHTML = `<tr><td colspan="6"><div class="empty-state">Không tìm thấy thành viên phù hợp bộ lọc.</div></td></tr>`;
+      return;
+    }
+
+    els.membersTableBody.innerHTML = list
+      .map((m, idx) => {
+        const tags = [
+          m.is_afk ? `<span class="mini-tag tag-afk">AFK</span>` : "",
+          m.in_voice ? `<span class="mini-tag tag-vc">Voice</span>` : "",
+          m.is_booster ? `<span class="mini-tag tag-boost">Boost</span>` : "",
+        ].join("");
+
+        return `
+          <tr data-member-idx="${idx}">
+            <td>
+              <div class="member-cell">
+                <div class="avatar-status-wrap">
+                  <img class="avatar-sm" src="${safeImg(m.avatar, m.name)}" alt="${esc(m.name)}" loading="lazy" />
+                  <span class="avatar-status-dot" style="background-color:${statusColor(m.status)}" title="${esc(statusLabel(m.status))}"></span>
+                </div>
+                <div>
+                  <div class="member-name-line">${esc(m.name)} ${tags}</div>
+                  <div class="member-handle">@${esc(m.username)}</div>
+                </div>
+              </div>
+            </td>
+            <td>
+              <span class="role-pill">
+                <span class="role-dot" style="background-color:${esc(m.role_color)}"></span>
+                ${esc(m.top_role)}
+              </span>
+            </td>
+            <td>
+              <div class="cell-strong">${fmtNumber(m.days_in_server)} ngày</div>
+              <div class="cell-sub">Vào: ${esc(m.joined_at || "Không rõ")}</div>
+            </td>
+            <td>
+              <div class="cell-strong">${fmtNumber(m.messages)}</div>
+              <div class="cell-sub">7 ngày qua: +${fmtNumber(m.messages_7d)}</div>
+            </td>
+            <td>
+              <div class="cell-strong">${esc(fmtVoice(m.voice_seconds))}</div>
+            </td>
+            <td>
+              <div class="cell-strong">${fmtNumber(m.active_days)} ngày</div>
+              <div class="cell-sub">${m.last_active_date ? `Gần nhất: ${esc(m.last_active_date)}` : "Chưa ghi nhận"}</div>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    els.membersTableBody.querySelectorAll("tr[data-member-idx]").forEach((row) => {
+      row.addEventListener("click", () => {
+        const member = list[Number(row.dataset.memberIdx)];
+        if (member) openMemberModal(member);
+      });
+    });
+  }
+
+  function openMemberModal(m) {
+    els.memberModalBody.innerHTML = `
+      <div class="modal-head">
+        <img class="modal-avatar" src="${safeImg(m.avatar, m.name)}" alt="${esc(m.name)}" />
+        <div>
+          <h3 id="modalMemberName">${esc(m.name)}</h3>
+          <div class="member-handle">@${esc(m.username)} • ${esc(statusLabel(m.status))}</div>
+          <div style="margin-top:6px;">
+            <span class="role-pill">
+              <span class="role-dot" style="background-color:${esc(m.role_color)}"></span>
+              ${esc(m.top_role)}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div class="badge-soft" style="display:inline-block;">${esc(tenureBadge(m.days_in_server))}</div>
+
+      <div class="modal-stats-grid">
+        <div class="modal-stat">
+          <div class="modal-stat-label">Số ngày vào server</div>
+          <div class="modal-stat-val">${fmtNumber(m.days_in_server)} ngày</div>
+          <div class="cell-sub">Tham gia: ${esc(m.joined_at || "N/A")}</div>
+        </div>
+        <div class="modal-stat">
+          <div class="modal-stat-label">Tuổi tài khoản Discord</div>
+          <div class="modal-stat-val">${fmtNumber(m.account_age_days)} ngày</div>
+          <div class="cell-sub">${m.role_count} vai trò trong server</div>
+        </div>
+        <div class="modal-stat">
+          <div class="modal-stat-label">Tổng tin nhắn đã gửi</div>
+          <div class="modal-stat-val">${fmtNumber(m.messages)}</div>
+          <div class="cell-sub">7 ngày qua: +${fmtNumber(m.messages_7d)}</div>
+        </div>
+        <div class="modal-stat">
+          <div class="modal-stat-label">Thời gian Voice</div>
+          <div class="modal-stat-val">${esc(fmtVoice(m.voice_seconds))}</div>
+          <div class="cell-sub">Ngày hoạt động: ${fmtNumber(m.active_days)} ngày</div>
+        </div>
+      </div>
+    `;
+    els.memberModal.hidden = false;
+  }
+
+  function renderAll(data) {
+    state.data = data;
+    const nowTime = new Date().toLocaleTimeString("vi-VN");
+    els.lastUpdated.textContent = `Cập nhật: ${nowTime}`;
+
+    const bot = data.bot || {};
+    els.botLiveDot.classList.toggle("offline", !bot.ready);
+    els.botStatusText.textContent = bot.ready
+      ? `${bot.name} Online • ${bot.latency_ms}ms • Up ${fmtUptime(bot.uptime_seconds)}`
+      : "Bot đang khởi động...";
+
+    if (!data.ready || !data.server) {
+      els.noticeBanner.hidden = false;
+      els.noticeBanner.textContent = "Bot đang kết nối tới Discord Gateway. Dữ liệu server sẽ xuất hiện trong giây lát...";
+      return;
+    }
+
+    const s = data.server;
+    const bf = s.backfill || {};
+    if (bf.running) {
+      els.noticeBanner.hidden = false;
+      els.noticeBanner.textContent = `Đang đồng bộ lịch sử tin nhắn từ lúc lập server: đã hoàn tất ${bf.completed_channels || 0}/${bf.tracked_channels || 0} kênh (${fmtNumber(bf.scanned_messages)} tin nhắn đã quét)...`;
+    } else {
+      els.noticeBanner.hidden = true;
+    }
+
+    document.title = `${s.name} — Server Dashboard`;
+    els.serverName.textContent = s.name;
+    els.serverDesc.textContent = s.description;
+    els.serverIcon.src = safeImg(s.icon, s.name);
+
+    if (s.banner && s.banner.startsWith("https://cdn.discordapp.com/")) {
+      els.heroBanner.style.backgroundImage = `url("${s.banner}")`;
+    }
+
+    if (s.boost_count > 0 || s.boost_tier > 0) {
+      els.boostBadge.hidden = false;
+      els.boostBadge.textContent = `Boost Lv.${s.boost_tier} (${s.boost_count})`;
+    } else {
+      els.boostBadge.hidden = true;
+    }
+
+    els.metaChips.innerHTML = [
+      `Thành lập ${esc(s.created_at)} (${fmtNumber(s.age_days)} ngày)`,
+      `${s.public_text_channels} kênh chat công khai`,
+      `${s.public_voice_channels} kênh voice công khai`,
+      `${s.emoji_count} emojis`,
+    ]
+      .map((t) => `<span class="chip">${t}</span>`)
+      .join("");
+
+    els.tabMemberCount.textContent = fmtNumber(s.human_count);
+
+    // KPIs
+    els.kpiHumans.textContent = fmtNumber(s.human_count);
+    els.kpiBots.textContent = `${s.bot_count} bot • ${s.public_text_channels + s.public_voice_channels} kênh public`;
+
+    els.kpiOnline.textContent = fmtNumber(s.online_now);
+    els.kpiPresenceSub.textContent = `Online ${s.presence.online} • Idle ${s.presence.idle} • DND ${s.presence.dnd}`;
+
+    els.kpiMessages.textContent = fmtNumber(s.total_messages);
+    els.kpiMessagesToday.textContent = `Hôm nay: +${fmtNumber(s.messages_today)} tin nhắn`;
+
+    els.kpiVoice.textContent = fmtVoice(s.total_voice_seconds);
+    els.kpiVoiceNow.textContent = `Đang trong voice: ${s.in_voice_now} người`;
+
+    els.kpiAvgTenure.textContent = `${fmtNumber(s.avg_tenure_days)} ngày`;
+    els.kpiServerAge.textContent = `Tuổi server: ${fmtNumber(s.age_days)} ngày`;
+
+    els.kpiActiveToday.textContent = `${fmtNumber(s.active_today)} người`;
+    els.kpiAfkCount.textContent = `Đang AFK: ${s.afk_count} thành viên`;
+
+    // Presence bar
+    const totalHumans = Math.max(s.human_count, 1);
+    const segs = [
+      { key: "online", label: "Trực tuyến", count: s.presence.online, color: "#6ba884", dot: "dot-online" },
+      { key: "idle", label: "Chờ", count: s.presence.idle, color: "#d8a85e", dot: "dot-idle" },
+      { key: "dnd", label: "Bận (DND)", count: s.presence.dnd, color: "#ce7878", dot: "dot-dnd" },
+      { key: "offline", label: "Ngoại tuyến", count: s.presence.offline, color: "#9aa5b1", dot: "dot-offline" },
+    ];
+    els.presenceLegend.innerHTML = segs
+      .map((g) => `<span class="legend-item"><span class="dot ${g.dot}"></span>${g.label}: <strong>${g.count}</strong></span>`)
+      .join("");
+    els.presenceBar.innerHTML = segs
+      .filter((g) => g.count > 0)
+      .map(
+        (g) =>
+          `<div class="presence-seg" style="width:${(g.count / totalHumans) * 100}%;background-color:${g.color}" title="${g.label}: ${g.count}"></div>`
+      )
+      .join("");
+
+    // Tracking since note
+    if (bf.earliest_message_date) {
+      els.trackingSinceNote.textContent = `Tổng hợp lịch sử tin nhắn từ ${bf.earliest_message_date} tới nay (GMT+7)`;
+    } else if (s.tracking_started_at) {
+      const startDate = s.tracking_started_at.slice(0, 10);
+      els.trackingSinceNote.textContent = `Dữ liệu ghi nhận từ ${startDate} (GMT+7)`;
+    }
+
+    // Charts
+    renderDailyChart(data.charts.daily, state.dailyMetric);
+    renderHourlyChart(data.charts.hourly);
+
+    // Overview lists
+    renderLiveVoice(data.voice_live);
+    renderRankList(
+      els.quickChatters,
+      (data.leaderboards.chatters || []).slice(0, 5),
+      (m) => `${fmtNumber(m.messages)} tin`,
+      (m) => `7 ngày qua: +${fmtNumber(m.messages_7d)} • ${fmtNumber(m.days_in_server)} ngày ở server`,
+      "Chưa có dữ liệu tin nhắn."
+    );
+    renderRankList(
+      els.quickVeterans,
+      (data.leaderboards.veterans || []).slice(0, 5),
+      (m) => `${fmtNumber(m.days_in_server)} ngày`,
+      (m) => `Tham gia từ ${m.joined_at || "N/A"}`,
+      "Chưa có dữ liệu thành viên."
+    );
+
+    // Members Table
+    renderMembersTable();
+
+    // Leaderboards Tab
+    renderRankList(
+      els.lbChatters,
+      data.leaderboards.chatters || [],
+      (m) => `${fmtNumber(m.messages)} tin`,
+      (m) => `${m.active_days} ngày hoạt động • ${m.top_role}`,
+      "Chưa có dữ liệu tin nhắn."
+    );
+    renderRankList(
+      els.lbVeterans,
+      data.leaderboards.veterans || [],
+      (m) => `${fmtNumber(m.days_in_server)} ngày`,
+      (m) => `Vào server: ${m.joined_at || "N/A"}`,
+      "Chưa có dữ liệu thành viên."
+    );
+    renderRankList(
+      els.lbVoice,
+      data.leaderboards.voice || [],
+      (m) => fmtVoice(m.voice_seconds),
+      (m) => `${m.top_role} • ${fmtNumber(m.messages)} tin nhắn`,
+      "Chưa có dữ liệu thời gian voice."
+    );
+
+    renderKaruta(data.leaderboards.karuta || []);
+
+    renderRankList(
+      els.lbTruong,
+      data.leaderboards.truong || [],
+      (item) => `${fmtNumber(item.count)} lần`,
+      () => "Thành tích Yêu Trường",
+      "Chưa có dữ liệu bảng xếp hạng Yêu Trường."
+    );
+
+    renderBarList(
+      els.topChannelsList,
+      data.leaderboards.channels || [],
+      (c) => `#${c.channel_name}`,
+      (c) => `${fmtNumber(c.message_count)} tin`,
+      (c) => c.message_count,
+      null,
+      "Chưa có dữ liệu kênh công khai."
+    );
+
+    renderBarList(
+      els.rolesDistList,
+      data.roles || [],
+      (r) => r.name,
+      (r) => `${fmtNumber(r.count)} người`,
+      (r) => r.count,
+      (r) => r.color,
+      "Chưa có dữ liệu phân bố role."
+    );
+  }
+
+  async function fetchStats() {
+    els.refreshBtn.classList.add("loading");
+    try {
+      const resp = await fetch("/api/stats", { cache: "no-store" });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const payload = await resp.json();
+      renderAll(payload);
+    } catch (err) {
+      els.noticeBanner.hidden = false;
+      els.noticeBanner.textContent = `Không thể tải dữ liệu từ dashboard API (${err.message}). Sẽ tự thử lại...`;
+    } finally {
+      els.refreshBtn.classList.remove("loading");
+    }
+  }
+
+  // Tab Switching
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab-btn").forEach((b) => {
+        b.classList.toggle("active", b === btn);
+        b.setAttribute("aria-selected", String(b === btn));
+      });
+      document.querySelectorAll(".tab-panel").forEach((panel) => {
+        panel.classList.toggle("active", panel.id === `tab-${btn.dataset.tab}`);
+      });
+    });
+  });
+
+  // Chart Metric Toggle
+  document.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      state.dailyMetric = btn.dataset.metric;
+      if (state.data) renderDailyChart(state.data.charts.daily, state.dailyMetric);
+    });
+  });
+
+  // Member Filters, Search, Sort
+  els.memberSearch.addEventListener("input", (e) => {
+    state.searchQuery = e.target.value;
+    renderMembersTable();
+  });
+
+  els.memberFilters.querySelectorAll(".filter-pill").forEach((pill) => {
+    pill.addEventListener("click", () => {
+      els.memberFilters.querySelectorAll(".filter-pill").forEach((p) => p.classList.toggle("active", p === pill));
+      state.memberFilter = pill.dataset.filter;
+      renderMembersTable();
+    });
+  });
+
+  els.memberSort.addEventListener("change", (e) => {
+    state.memberSort = e.target.value;
+    renderMembersTable();
+  });
+
+  els.refreshBtn.addEventListener("click", fetchStats);
+
+  // Modal Close
+  els.modalCloseBtn.addEventListener("click", () => {
+    els.memberModal.hidden = true;
+  });
+  els.memberModal.addEventListener("click", (e) => {
+    if (e.target === els.memberModal) els.memberModal.hidden = true;
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") els.memberModal.hidden = true;
+  });
+
+  // Boot & Auto-refresh
+  fetchStats();
+  setInterval(fetchStats, 30000);
+})();

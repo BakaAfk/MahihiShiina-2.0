@@ -1,0 +1,612 @@
+"""Lightweight, public-safe SQLite activity store for server analytics & dashboard.
+
+Privacy guarantees:
+- Stores ONLY aggregate counters (message counts, voice seconds, dates, active hours).
+- NEVER stores message content, attachments, edits, deletes, DMs, or private/vent channel data.
+
+Supports atomic, crash-resumable historical message backfilling from server creation
+using a disjoint Discord Snowflake boundary so live messages and historical messages
+are never double-counted.
+"""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import sqlite3
+import threading
+import time
+from typing import Any
+
+import config
+
+VN_TZ = timezone(timedelta(hours=7))
+
+
+class ActivityDB:
+    def __init__(self, db_path: str | Path | None = None):
+        self.db_path = Path(db_path or config.ACTIVITY_DB_FILE)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._init_schema()
+
+    @contextmanager
+    def _connect(self):
+        conn = sqlite3.connect(self.db_path, timeout=15.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
+    def _init_schema(self) -> None:
+        with self._lock, self._connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS member_stats (
+                    guild_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    message_count INTEGER NOT NULL DEFAULT 0,
+                    voice_seconds INTEGER NOT NULL DEFAULT 0,
+                    first_message_date TEXT,
+                    last_message_date TEXT,
+                    last_active_ts INTEGER,
+                    PRIMARY KEY (guild_id, user_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS member_daily (
+                    guild_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    day TEXT NOT NULL,
+                    message_count INTEGER NOT NULL DEFAULT 0,
+                    voice_seconds INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (guild_id, user_id, day)
+                );
+
+                CREATE TABLE IF NOT EXISTS guild_hourly (
+                    guild_id TEXT NOT NULL,
+                    hour INTEGER NOT NULL,
+                    message_count INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (guild_id, hour)
+                );
+
+                CREATE TABLE IF NOT EXISTS public_channel_stats (
+                    guild_id TEXT NOT NULL,
+                    channel_id TEXT NOT NULL,
+                    channel_name TEXT NOT NULL,
+                    message_count INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (guild_id, channel_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS channel_backfill_state (
+                    guild_id TEXT NOT NULL,
+                    channel_id TEXT NOT NULL,
+                    channel_name TEXT NOT NULL DEFAULT '',
+                    last_message_id INTEGER NOT NULL DEFAULT 0,
+                    cutoff_message_id INTEGER NOT NULL DEFAULT 0,
+                    messages_scanned INTEGER NOT NULL DEFAULT 0,
+                    completed INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT,
+                    PRIMARY KEY (guild_id, channel_id)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_member_daily_guild_day
+                    ON member_daily (guild_id, day);
+                """
+            )
+            # Migration for existing DBs missing first_message_date column
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(member_stats)").fetchall()}
+            if "first_message_date" not in cols:
+                conn.execute("ALTER TABLE member_stats ADD COLUMN first_message_date TEXT")
+
+            now_iso = datetime.now(VN_TZ).isoformat()
+            conn.execute(
+                "INSERT OR IGNORE INTO meta (key, value) VALUES ('tracking_started_at', ?)",
+                (now_iso,),
+            )
+
+    def get_meta(self, key: str, default: str | None = None) -> str | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+            return str(row["value"]) if row else default
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, str(value)),
+            )
+
+    def get_or_set_live_boundary(self, guild_id: int, default_snowflake: int) -> int:
+        key = f"live_boundary_snowflake:{guild_id}"
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+            if row:
+                try:
+                    return int(row["value"])
+                except ValueError:
+                    pass
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, str(default_snowflake)),
+            )
+            return int(default_snowflake)
+
+    def get_channel_backfill_state(self, guild_id: int, channel_id: int) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT last_message_id, cutoff_message_id, messages_scanned, completed "
+                "FROM channel_backfill_state WHERE guild_id = ? AND channel_id = ?",
+                (str(guild_id), str(channel_id)),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def ensure_channel_backfill_row(
+        self,
+        guild_id: int,
+        channel_id: int,
+        channel_name: str,
+        cutoff_message_id: int,
+    ) -> dict[str, Any]:
+        now_iso = datetime.now(VN_TZ).isoformat()
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO channel_backfill_state
+                    (guild_id, channel_id, channel_name, last_message_id, cutoff_message_id, messages_scanned, completed, updated_at)
+                VALUES (?, ?, ?, 0, ?, 0, 0, ?)
+                """,
+                (str(guild_id), str(channel_id), channel_name, int(cutoff_message_id), now_iso),
+            )
+            row = conn.execute(
+                "SELECT last_message_id, cutoff_message_id, messages_scanned, completed "
+                "FROM channel_backfill_state WHERE guild_id = ? AND channel_id = ?",
+                (str(guild_id), str(channel_id)),
+            ).fetchone()
+            return dict(row)
+
+    def commit_backfill_batch(
+        self,
+        guild_id: int,
+        channel_id: int,
+        channel_name: str,
+        *,
+        is_public_channel: bool,
+        public_channel_id: int | None,
+        public_channel_name: str | None,
+        member_counts: dict[str, dict[str, Any]],
+        daily_counts: dict[tuple[str, str], int],
+        hourly_counts: dict[int, int],
+        public_msg_delta: int,
+        last_message_id: int,
+        scanned_delta: int,
+        completed: bool = False,
+    ) -> None:
+        """Atomically persist one backfill batch and update the channel cursor."""
+        g_id = str(guild_id)
+        ch_id = str(channel_id)
+        now_iso = datetime.now(VN_TZ).isoformat()
+
+        with self._lock, self._connect() as conn:
+            if member_counts:
+                conn.executemany(
+                    """
+                    INSERT INTO member_stats
+                        (guild_id, user_id, message_count, first_message_date, last_message_date, last_active_ts)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(guild_id, user_id) DO UPDATE SET
+                        message_count = message_count + excluded.message_count,
+                        first_message_date = CASE
+                            WHEN first_message_date IS NULL THEN excluded.first_message_date
+                            WHEN excluded.first_message_date IS NULL THEN first_message_date
+                            WHEN excluded.first_message_date < first_message_date THEN excluded.first_message_date
+                            ELSE first_message_date
+                        END,
+                        last_message_date = CASE
+                            WHEN last_message_date IS NULL THEN excluded.last_message_date
+                            WHEN excluded.last_message_date IS NULL THEN last_message_date
+                            WHEN excluded.last_message_date > last_message_date THEN excluded.last_message_date
+                            ELSE last_message_date
+                        END,
+                        last_active_ts = CASE
+                            WHEN last_active_ts IS NULL THEN excluded.last_active_ts
+                            WHEN excluded.last_active_ts IS NULL THEN last_active_ts
+                            WHEN excluded.last_active_ts > last_active_ts THEN excluded.last_active_ts
+                            ELSE last_active_ts
+                        END
+                    """,
+                    [
+                        (
+                            g_id,
+                            u_id,
+                            info["count"],
+                            info["first_day"],
+                            info["last_day"],
+                            info["last_ts"],
+                        )
+                        for u_id, info in member_counts.items()
+                    ],
+                )
+
+            if daily_counts:
+                conn.executemany(
+                    """
+                    INSERT INTO member_daily (guild_id, user_id, day, message_count)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(guild_id, user_id, day) DO UPDATE SET
+                        message_count = message_count + excluded.message_count
+                    """,
+                    [(g_id, u_id, day, cnt) for (u_id, day), cnt in daily_counts.items()],
+                )
+
+            if hourly_counts:
+                conn.executemany(
+                    """
+                    INSERT INTO guild_hourly (guild_id, hour, message_count)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(guild_id, hour) DO UPDATE SET
+                        message_count = message_count + excluded.message_count
+                    """,
+                    [(g_id, hour, cnt) for hour, cnt in hourly_counts.items()],
+                )
+
+            if is_public_channel and public_msg_delta > 0 and public_channel_id is not None and public_channel_name:
+                conn.execute(
+                    """
+                    INSERT INTO public_channel_stats (guild_id, channel_id, channel_name, message_count)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(guild_id, channel_id) DO UPDATE SET
+                        channel_name = excluded.channel_name,
+                        message_count = message_count + excluded.message_count
+                    """,
+                    (g_id, str(public_channel_id), public_channel_name, int(public_msg_delta)),
+                )
+
+            conn.execute(
+                """
+                UPDATE channel_backfill_state
+                SET channel_name = ?,
+                    last_message_id = CASE WHEN ? > last_message_id THEN ? ELSE last_message_id END,
+                    messages_scanned = messages_scanned + ?,
+                    completed = CASE WHEN ? = 1 THEN 1 ELSE completed END,
+                    updated_at = ?
+                WHERE guild_id = ? AND channel_id = ?
+                """,
+                (
+                    channel_name,
+                    int(last_message_id),
+                    int(last_message_id),
+                    int(scanned_delta),
+                    1 if completed else 0,
+                    now_iso,
+                    g_id,
+                    ch_id,
+                ),
+            )
+
+    def get_backfill_summary(self, guild_id: int) -> dict[str, Any]:
+        g_id = str(guild_id)
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS tracked_channels,
+                    COALESCE(SUM(completed), 0) AS completed_channels,
+                    COALESCE(SUM(messages_scanned), 0) AS scanned_messages
+                FROM channel_backfill_state
+                WHERE guild_id = ?
+                """,
+                (g_id,),
+            ).fetchone()
+            earliest = conn.execute(
+                "SELECT MIN(day) AS min_day FROM member_daily WHERE guild_id = ? AND message_count > 0",
+                (g_id,),
+            ).fetchone()
+
+        tracked = int(row["tracked_channels"]) if row else 0
+        completed = int(row["completed_channels"]) if row else 0
+        scanned = int(row["scanned_messages"]) if row else 0
+        return {
+            "tracked_channels": tracked,
+            "completed_channels": completed,
+            "scanned_messages": scanned,
+            "completed_all": tracked > 0 and completed >= tracked,
+            "earliest_message_date": earliest["min_day"] if earliest else None,
+        }
+
+    def record_message(
+        self,
+        guild_id: int,
+        user_id: int,
+        *,
+        channel_id: int | None = None,
+        channel_name: str | None = None,
+        is_public_channel: bool = False,
+        created_at: datetime | None = None,
+    ) -> None:
+        now = created_at.astimezone(VN_TZ) if created_at else datetime.now(VN_TZ)
+        day = now.strftime("%Y-%m-%d")
+        hour = now.hour
+        ts = int(now.timestamp())
+        g_id = str(guild_id)
+        u_id = str(user_id)
+
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO member_stats
+                    (guild_id, user_id, message_count, first_message_date, last_message_date, last_active_ts)
+                VALUES (?, ?, 1, ?, ?, ?)
+                ON CONFLICT(guild_id, user_id) DO UPDATE SET
+                    message_count = message_count + 1,
+                    first_message_date = COALESCE(first_message_date, excluded.first_message_date),
+                    last_message_date = excluded.last_message_date,
+                    last_active_ts = excluded.last_active_ts
+                """,
+                (g_id, u_id, day, day, ts),
+            )
+            conn.execute(
+                """
+                INSERT INTO member_daily (guild_id, user_id, day, message_count)
+                VALUES (?, ?, ?, 1)
+                ON CONFLICT(guild_id, user_id, day) DO UPDATE SET
+                    message_count = message_count + 1
+                """,
+                (g_id, u_id, day),
+            )
+            conn.execute(
+                """
+                INSERT INTO guild_hourly (guild_id, hour, message_count)
+                VALUES (?, ?, 1)
+                ON CONFLICT(guild_id, hour) DO UPDATE SET
+                    message_count = message_count + 1
+                """,
+                (g_id, hour),
+            )
+            if is_public_channel and channel_id is not None and channel_name:
+                conn.execute(
+                    """
+                    INSERT INTO public_channel_stats (guild_id, channel_id, channel_name, message_count)
+                    VALUES (?, ?, ?, 1)
+                    ON CONFLICT(guild_id, channel_id) DO UPDATE SET
+                        channel_name = excluded.channel_name,
+                        message_count = message_count + 1
+                    """,
+                    (g_id, str(channel_id), channel_name),
+                )
+
+    def record_voice_seconds(self, guild_id: int, user_id: int, seconds: int) -> None:
+        seconds = int(seconds)
+        if seconds <= 0:
+            return
+        now = datetime.now(VN_TZ)
+        day = now.strftime("%Y-%m-%d")
+        ts = int(time.time())
+        g_id = str(guild_id)
+        u_id = str(user_id)
+
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO member_stats (guild_id, user_id, voice_seconds, last_active_ts)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(guild_id, user_id) DO UPDATE SET
+                    voice_seconds = voice_seconds + excluded.voice_seconds,
+                    last_active_ts = excluded.last_active_ts
+                """,
+                (g_id, u_id, seconds, ts),
+            )
+            conn.execute(
+                """
+                INSERT INTO member_daily (guild_id, user_id, day, voice_seconds)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(guild_id, user_id, day) DO UPDATE SET
+                    voice_seconds = voice_seconds + excluded.voice_seconds
+                """,
+                (g_id, u_id, day, seconds),
+            )
+
+    def get_member_stat(self, guild_id: int, user_id: int) -> dict:
+        g_id = str(guild_id)
+        u_id = str(user_id)
+        cutoff_7d = (datetime.now(VN_TZ) - timedelta(days=6)).strftime("%Y-%m-%d")
+
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT message_count, voice_seconds, first_message_date, last_message_date, last_active_ts "
+                "FROM member_stats WHERE guild_id = ? AND user_id = ?",
+                (g_id, u_id),
+            ).fetchone()
+
+            recent = conn.execute(
+                "SELECT COALESCE(SUM(message_count), 0) AS msgs_7d "
+                "FROM member_daily WHERE guild_id = ? AND user_id = ? AND day >= ?",
+                (g_id, u_id, cutoff_7d),
+            ).fetchone()
+
+            active_days_row = conn.execute(
+                "SELECT COUNT(*) AS days FROM member_daily "
+                "WHERE guild_id = ? AND user_id = ? AND (message_count > 0 OR voice_seconds > 0)",
+                (g_id, u_id),
+            ).fetchone()
+
+        return {
+            "message_count": int(row["message_count"]) if row else 0,
+            "voice_seconds": int(row["voice_seconds"]) if row else 0,
+            "messages_7d": int(recent["msgs_7d"]) if recent else 0,
+            "active_days": int(active_days_row["days"]) if active_days_row else 0,
+            "first_message_date": row["first_message_date"] if row else None,
+            "last_message_date": row["last_message_date"] if row else None,
+            "last_active_ts": row["last_active_ts"] if row else None,
+        }
+
+    def get_all_member_stats(self, guild_id: int) -> dict[str, dict]:
+        g_id = str(guild_id)
+        cutoff_7d = (datetime.now(VN_TZ) - timedelta(days=6)).strftime("%Y-%m-%d")
+
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT user_id, message_count, voice_seconds, first_message_date, last_message_date, last_active_ts "
+                "FROM member_stats WHERE guild_id = ?",
+                (g_id,),
+            ).fetchall()
+
+            recent_rows = conn.execute(
+                "SELECT user_id, COALESCE(SUM(message_count), 0) AS msgs_7d "
+                "FROM member_daily WHERE guild_id = ? AND day >= ? GROUP BY user_id",
+                (g_id, cutoff_7d),
+            ).fetchall()
+
+            active_rows = conn.execute(
+                "SELECT user_id, COUNT(*) AS active_days "
+                "FROM member_daily WHERE guild_id = ? AND (message_count > 0 OR voice_seconds > 0) "
+                "GROUP BY user_id",
+                (g_id,),
+            ).fetchall()
+
+        recent_map = {r["user_id"]: int(r["msgs_7d"]) for r in recent_rows}
+        active_map = {r["user_id"]: int(r["active_days"]) for r in active_rows}
+
+        result: dict[str, dict] = {}
+        for row in rows:
+            uid = row["user_id"]
+            result[uid] = {
+                "message_count": int(row["message_count"]),
+                "voice_seconds": int(row["voice_seconds"]),
+                "messages_7d": recent_map.get(uid, 0),
+                "active_days": active_map.get(uid, 0),
+                "first_message_date": row["first_message_date"],
+                "last_message_date": row["last_message_date"],
+                "last_active_ts": row["last_active_ts"],
+            }
+        return result
+
+    def get_guild_daily_series(self, guild_id: int, days: int = 14) -> list[dict]:
+        g_id = str(guild_id)
+        today = datetime.now(VN_TZ).date()
+        date_keys = [(today - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(days - 1, -1, -1)]
+        start_day = date_keys[0]
+
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    day,
+                    COALESCE(SUM(message_count), 0) AS messages,
+                    COUNT(DISTINCT CASE WHEN message_count > 0 OR voice_seconds > 0 THEN user_id END) AS active_members,
+                    COALESCE(SUM(voice_seconds), 0) AS voice_seconds
+                FROM member_daily
+                WHERE guild_id = ? AND day >= ?
+                GROUP BY day
+                """,
+                (g_id, start_day),
+            ).fetchall()
+
+        by_day = {r["day"]: r for r in rows}
+        series: list[dict] = []
+        for day in date_keys:
+            row = by_day.get(day)
+            series.append(
+                {
+                    "day": day,
+                    "label": day[5:],
+                    "messages": int(row["messages"]) if row else 0,
+                    "active_members": int(row["active_members"]) if row else 0,
+                    "voice_minutes": round(int(row["voice_seconds"]) / 60, 1) if row else 0.0,
+                }
+            )
+        return series
+
+    def get_guild_hourly_series(self, guild_id: int) -> list[dict]:
+        g_id = str(guild_id)
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT hour, message_count FROM guild_hourly WHERE guild_id = ?",
+                (g_id,),
+            ).fetchall()
+        by_hour = {int(r["hour"]): int(r["message_count"]) for r in rows}
+        return [{"hour": h, "label": f"{h:02d}h", "messages": by_hour.get(h, 0)} for h in range(24)]
+
+    def get_public_channel_stats(self, guild_id: int, limit: int = 10) -> list[dict]:
+        g_id = str(guild_id)
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT channel_id, channel_name, message_count
+                FROM public_channel_stats
+                WHERE guild_id = ?
+                ORDER BY message_count DESC
+                LIMIT ?
+                """,
+                (g_id, limit),
+            ).fetchall()
+        return [
+            {
+                "channel_id": r["channel_id"],
+                "channel_name": r["channel_name"],
+                "message_count": int(r["message_count"]),
+            }
+            for r in rows
+        ]
+
+    def get_guild_totals(self, guild_id: int) -> dict:
+        g_id = str(guild_id)
+        today = datetime.now(VN_TZ).strftime("%Y-%m-%d")
+
+        with self._lock, self._connect() as conn:
+            totals = conn.execute(
+                """
+                SELECT
+                    COALESCE(SUM(message_count), 0) AS total_messages,
+                    COALESCE(SUM(voice_seconds), 0) AS total_voice_seconds
+                FROM member_stats
+                WHERE guild_id = ?
+                """,
+                (g_id,),
+            ).fetchone()
+
+            today_row = conn.execute(
+                """
+                SELECT
+                    COALESCE(SUM(message_count), 0) AS messages_today,
+                    COUNT(DISTINCT CASE WHEN message_count > 0 OR voice_seconds > 0 THEN user_id END) AS active_today
+                FROM member_daily
+                WHERE guild_id = ? AND day = ?
+                """,
+                (g_id, today),
+            ).fetchone()
+
+            meta_row = conn.execute(
+                "SELECT value FROM meta WHERE key = 'tracking_started_at'"
+            ).fetchone()
+
+        backfill = self.get_backfill_summary(guild_id)
+        return {
+            "total_messages": int(totals["total_messages"]) if totals else 0,
+            "total_voice_seconds": int(totals["total_voice_seconds"]) if totals else 0,
+            "messages_today": int(today_row["messages_today"]) if today_row else 0,
+            "active_today": int(today_row["active_today"]) if today_row else 0,
+            "tracking_started_at": backfill["earliest_message_date"] or (meta_row["value"] if meta_row else None),
+            "backfill": backfill,
+        }
+
+
+_DB_INSTANCE: ActivityDB | None = None
+
+
+def get_activity_db() -> ActivityDB:
+    global _DB_INSTANCE
+    if _DB_INSTANCE is None:
+        _DB_INSTANCE = ActivityDB()
+    return _DB_INSTANCE

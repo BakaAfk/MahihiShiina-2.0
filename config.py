@@ -29,6 +29,11 @@ DEFAULT_SETTINGS = {
 	"TRUONG_COUNTER_FILE": str(Path(__file__).resolve().parent / "cogs" / "Some fun tracking cmd" / "chuitruong.txt"),
 	"SERVER_RECORD_FILE": str(Path(__file__).resolve().parent / "KarutaRecord" / "server.json"),
 	"USER_RECORD_FILE": str(Path(__file__).resolve().parent / "KarutaRecord" / "user.json"),
+	"ACTIVITY_DB_FILE": str(Path(__file__).resolve().parent / "data" / "dashboard_stats.db"),
+	"DASHBOARD_ENABLED": True,
+	"DASHBOARD_HOST": "0.0.0.0",
+	"DASHBOARD_PORT": 14640,
+	"DASHBOARD_PUBLIC_URL": "http://78.154.103.37:14640",
 }
 
 RUNTIME_SETTINGS = deepcopy(DEFAULT_SETTINGS)
