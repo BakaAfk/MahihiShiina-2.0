@@ -43,6 +43,7 @@ class ActivityTracker(commands.Cog):
         self.backfill_tasks: dict[int, asyncio.Task] = {}
         self.backfill_running: dict[int, bool] = {}
         self.backfill_paused: dict[int, bool] = {}
+        self.backfill_current_channel: dict[int, str | None] = {}
         self.flush_voice_sessions.start()
 
     def cog_unload(self):
@@ -303,13 +304,23 @@ class ActivityTracker(commands.Cog):
 
     async def _backfill_guild_history(self, guild: disnake.Guild) -> None:
         self.backfill_running[guild.id] = True
+        self.backfill_current_channel[guild.id] = None
         try:
             boundary = await asyncio.to_thread(self._ensure_boundary, guild.id)
             channels = await self._collect_scannable_channels(guild)
+            # Pre-register all channels/threads upfront so progress shows X / <real total> right away.
+            await asyncio.to_thread(
+                self.db.ensure_channels_backfill_rows,
+                guild.id,
+                [(ch.id, ch.name) for ch in channels],
+                boundary,
+            )
+
             total_new = 0
             for ch in channels:
                 if self.backfill_paused.get(guild.id):
                     break
+                self.backfill_current_channel[guild.id] = ch.name
                 scanned = await self._backfill_single_channel(guild, ch, boundary)
                 total_new += scanned
                 if scanned > 0:
@@ -318,7 +329,7 @@ class ActivityTracker(commands.Cog):
                 status_note = "đã tạm dừng" if self.backfill_paused.get(guild.id) else "hoàn tất"
                 print(
                     f"[ActivityBackfill] Đợt đồng bộ lịch sử cho {guild.name} {status_note}: "
-                    f"+{total_new:,} tin nhắn."
+                    f"+{total_new:,} tin nhắn trên {len(channels)} kênh/thread."
                 )
         except asyncio.CancelledError:
             return
@@ -326,6 +337,7 @@ class ActivityTracker(commands.Cog):
             print(f"[ActivityBackfill] Lỗi tổng khi đồng bộ guild {guild.id}: {exc}")
         finally:
             self.backfill_running[guild.id] = False
+            self.backfill_current_channel[guild.id] = None
 
     @commands.Cog.listener()
     async def on_ready(self):
@@ -473,10 +485,12 @@ class ActivityTracker(commands.Cog):
         paused = bool(self.backfill_paused.get(inter.guild.id, False))
         delay = float(getattr(config, "BACKFILL_PAGE_DELAY", 1.25))
 
+        current_ch = self.backfill_current_channel.get(inter.guild.id)
         if paused:
             status_text = "Đang tạm dừng (có thể tiếp tục bằng /sync_history start)"
         elif running:
-            status_text = f"Đang quét an toàn (~100 tin / {delay:.2f}s)"
+            ch_note = f" — Đang quét `#{current_ch}`" if current_ch else ""
+            status_text = f"Đang quét an toàn (~100 tin / {delay:.2f}s){ch_note}"
         elif summary["completed_all"]:
             status_text = "Hoàn tất toàn bộ kênh đã quét"
         else:

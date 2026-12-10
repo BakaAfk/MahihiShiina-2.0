@@ -182,6 +182,28 @@ class ActivityDB:
             ).fetchone()
             return dict(row)
 
+    def ensure_channels_backfill_rows(
+        self,
+        guild_id: int,
+        channels: list[tuple[int, str]],
+        cutoff_message_id: int,
+    ) -> None:
+        """Pre-register all discovered channels/threads so progress totals (X/N) are accurate immediately."""
+        if not channels:
+            return
+        now_iso = datetime.now(VN_TZ).isoformat()
+        initial_cursor = int(cutoff_message_id) + 1
+        g_id = str(guild_id)
+        with self._lock, self._connect() as conn:
+            conn.executemany(
+                """
+                INSERT OR IGNORE INTO channel_backfill_state
+                    (guild_id, channel_id, channel_name, last_message_id, cursor_before_id, cutoff_message_id, messages_scanned, completed, updated_at)
+                VALUES (?, ?, ?, 0, ?, ?, 0, 0, ?)
+                """,
+                [(g_id, str(cid), cname, initial_cursor, int(cutoff_message_id), now_iso) for cid, cname in channels],
+            )
+
     def commit_backfill_batch(
         self,
         guild_id: int,

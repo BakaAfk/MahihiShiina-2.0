@@ -339,9 +339,14 @@ class DashboardServer:
         live_extra_total_voice = sum(live_voice_map.values())
         backfill_info = dict(totals.get("backfill") or {})
         backfill_running = False
-        if tracker_cog is not None and hasattr(tracker_cog, "backfill_running"):
-            backfill_running = bool(tracker_cog.backfill_running.get(guild.id, False))
+        backfill_current = None
+        if tracker_cog is not None:
+            if hasattr(tracker_cog, "backfill_running"):
+                backfill_running = bool(tracker_cog.backfill_running.get(guild.id, False))
+            if hasattr(tracker_cog, "backfill_current_channel"):
+                backfill_current = tracker_cog.backfill_current_channel.get(guild.id)
         backfill_info["running"] = backfill_running
+        backfill_info["current_channel"] = backfill_current
 
         payload = {
             "ready": True,

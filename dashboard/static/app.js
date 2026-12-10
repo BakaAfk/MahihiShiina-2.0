@@ -503,7 +503,8 @@
     const bf = s.backfill || {};
     if (bf.running) {
       els.noticeBanner.hidden = false;
-      els.noticeBanner.textContent = `Đang đồng bộ lịch sử tin nhắn từ lúc lập server: đã hoàn tất ${bf.completed_channels || 0}/${bf.tracked_channels || 0} kênh (${fmtNumber(bf.scanned_messages)} tin nhắn đã quét)...`;
+      const curNote = bf.current_channel ? ` • đang quét #${bf.current_channel}` : "";
+      els.noticeBanner.textContent = `Đang đồng bộ lịch sử tin nhắn từ lúc lập server: đã hoàn tất ${bf.completed_channels || 0}/${bf.tracked_channels || 0} kênh/thread${curNote} (${fmtNumber(bf.scanned_messages)} tin nhắn đã quét)...`;
     } else {
       els.noticeBanner.hidden = true;
     }
