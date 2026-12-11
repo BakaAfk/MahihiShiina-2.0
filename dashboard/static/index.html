@@ -154,14 +154,22 @@
         <article class="panel-card">
           <div class="panel-header">
             <div>
-              <h2>Hoạt động 14 ngày gần nhất</h2>
+              <h2 id="dailyChartTitle">Hoạt động theo ngày (14 ngày gần nhất)</h2>
               <p class="panel-sub" id="trackingSinceNote">Thống kê tổng hợp theo ngày (GMT+7)</p>
             </div>
-            <div class="segmented-control">
-              <button class="seg-btn active" data-metric="messages" type="button">Tin nhắn</button>
-              <button class="seg-btn" data-metric="active_members" type="button">Người hoạt động</button>
+            <div class="chart-controls">
+              <div class="segmented-control" id="dailyRangeControl">
+                <button class="seg-btn active" data-range="14" type="button">14N</button>
+                <button class="seg-btn" data-range="30" type="button">30N</button>
+                <button class="seg-btn" data-range="90" type="button">90N</button>
+              </div>
+              <div class="segmented-control" id="dailyMetricControl">
+                <button class="seg-btn active" data-metric="messages" type="button">Tin nhắn</button>
+                <button class="seg-btn" data-metric="active_members" type="button">Người chat</button>
+              </div>
             </div>
           </div>
+          <div class="daily-highlights" id="dailyHighlights"></div>
           <div class="chart-wrap" id="dailyChartWrap"></div>
         </article>
 
@@ -174,6 +182,30 @@
             <span class="badge-soft" id="peakHourBadge">Giờ cao điểm: --</span>
           </div>
           <div class="chart-wrap" id="hourlyChartWrap"></div>
+        </article>
+      </section>
+
+      <!-- Weekday Activity & Server Top Emojis -->
+      <section class="grid-2-col">
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Hoạt động theo thứ trong tuần</h2>
+              <p class="panel-sub">Tổng lượng tin nhắn từ Thứ 2 đến Chủ Nhật (GMT+7)</p>
+            </div>
+            <span class="badge-soft" id="peakWeekdayBadge">Ngày sôi nổi: --</span>
+          </div>
+          <div id="weekdayDistList" class="bar-list"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Top Emoji dùng nhiều nhất toàn server</h2>
+              <p class="panel-sub">Thống kê cả custom emoji của Discord và emoji chuẩn</p>
+            </div>
+          </div>
+          <div id="serverEmojiGrid" class="emoji-grid"></div>
         </article>
       </section>
 
@@ -263,6 +295,8 @@
               <option value="days_asc">Mới vào server nhất</option>
               <option value="voice">Giờ Voice nhiều nhất</option>
               <option value="messages_7d">Hoạt động 7 ngày qua</option>
+              <option value="streak">Chuỗi ngày liên tiếp (Streak)</option>
+              <option value="emojis">Dùng Emoji nhiều nhất</option>
               <option value="media">Media (Ảnh/Video) nhiều nhất</option>
               <option value="night">Cú đêm (00h–04h) nhiều nhất</option>
               <option value="online">Đang Online trước</option>
@@ -357,6 +391,38 @@
             </div>
           </div>
           <div id="lbReplies" class="rank-list"></div>
+        </article>
+      </section>
+
+      <section class="grid-3-col">
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>BXH Chuỗi ngày liên tiếp (Streak)</h2>
+              <p class="panel-sub">Số ngày hoạt động liên tục dài nhất</p>
+            </div>
+          </div>
+          <div id="lbStreaks" class="rank-list"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>BXH Kỷ lục 1 ngày</h2>
+              <p class="panel-sub">Số tin nhắn cao nhất trong một ngày</p>
+            </div>
+          </div>
+          <div id="lbBestDays" class="rank-list"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>BXH Dùng Emoji nhiều nhất</h2>
+              <p class="panel-sub">Thành viên sử dụng emoji tích cực nhất</p>
+            </div>
+          </div>
+          <div id="lbEmojiUsers" class="rank-list"></div>
         </article>
       </section>
 

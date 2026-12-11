@@ -650,6 +650,20 @@ body {
 }
 
 /* Charts */
+.chart-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.daily-highlights {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
 .segmented-control {
   display: inline-flex;
   background-color: var(--surface-alt);
@@ -1066,6 +1080,86 @@ body {
   border-radius: 50%;
 }
 
+/* Emoji Grids */
+.emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.emoji-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background-color: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+
+.emoji-img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.emoji-glyph {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.35rem;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.emoji-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.emoji-name {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.emoji-count {
+  font-size: 0.74rem;
+  color: var(--primary-deep);
+  font-weight: 700;
+}
+
+.modal-emoji-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.modal-emoji-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background-color: var(--surface-alt);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.modal-emoji-chip img {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}
+
 .bar-row {
   display: flex;
   flex-direction: column;
@@ -1269,6 +1363,7 @@ body {
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sync-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sync-channels-list { grid-template-columns: 1fr; }
+  .emoji-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hero-content { align-items: flex-start; }
   .bot-status-box { text-align: left; }
 }

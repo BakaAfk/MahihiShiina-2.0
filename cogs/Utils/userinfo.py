@@ -99,11 +99,21 @@ class UserInfo(commands.Cog):
             c_stats = activity_stat.get("content") or {}
             media_total = c_stats.get("images", 0) + c_stats.get("videos", 0)
             fav_ch = activity_stat.get("favorite_channel")
+            streak_max = activity_stat.get("longest_streak", 0)
+            best_day = activity_stat.get("best_day")
+            best_day_str = f"`{best_day['day']}` ({best_day['messages']:,} tin)" if best_day else "Chưa có"
+            top_em = (activity_stat.get("top_emojis") or [None])[0]
+            top_em_str = (
+                f"`{'a' if top_em['is_animated'] else ''}:{top_em['name']}:` ({top_em['count']:,})"
+                if (top_em and top_em.get("is_custom"))
+                else (f"{top_em['name']} ({top_em['count']:,})" if top_em else None)
+            )
             embed.add_field(
                 name="Hoạt động Chat",
                 value=(
                     f"Tổng: **{activity_stat['message_count']:,}** tin\n"
                     f"7 ngày qua: **{activity_stat['messages_7d']:,}** tin\n"
+                    f"Ngày kỷ lục: {best_day_str}\n"
                     f"Media: **{media_total:,}** • Reply: **{c_stats.get('replies', 0):,}**"
                 ),
                 inline=True,
@@ -112,9 +122,10 @@ class UserInfo(commands.Cog):
                 name="Voice & Nhịp hoạt động",
                 value=(
                     f"Voice: **{format_voice_minutes(activity_stat['voice_seconds'])}**\n"
-                    f"Ngày hoạt động: **{activity_stat['active_days']} ngày**\n"
+                    f"Chuyên cần: **{activity_stat['active_days']} ngày** (Streak: **{streak_max}**)\n"
                     f"Giờ cao điểm: {peak_str}"
                     + (f"\nKênh ruột: `#{fav_ch}`" if fav_ch else "")
+                    + (f"\nTop emoji: {top_em_str}" if top_em_str else "")
                 ),
                 inline=True,
             )

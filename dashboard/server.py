@@ -187,16 +187,28 @@ class DashboardServer:
             return payload
 
         # Fetch aggregate DB metrics off the event loop
-        member_stats, daily_series, hourly_series, top_channels, totals, content_totals = await asyncio.to_thread(
+        (
+            member_stats,
+            daily_series_90,
+            daily_analytics,
+            hourly_series,
+            top_channels,
+            totals,
+            content_totals,
+            top_emojis,
+        ) = await asyncio.to_thread(
             lambda: (
                 self.db.get_all_member_stats(guild.id),
-                self.db.get_guild_daily_series(guild.id, 14),
+                self.db.get_guild_daily_series(guild.id, 90),
+                self.db.get_guild_daily_analytics(guild.id),
                 self.db.get_guild_hourly_series(guild.id),
                 self.db.get_public_channel_stats(guild.id, 8),
                 self.db.get_guild_totals(guild.id),
                 self.db.get_guild_content_totals(guild.id),
+                self.db.get_guild_top_emojis(guild.id, 12),
             )
         )
+        daily_series = daily_series_90[-14:]
 
         # Include live ongoing voice sessions into member voice totals for accuracy
         tracker_cog = self.bot.get_cog("ActivityTracker")
@@ -303,6 +315,10 @@ class DashboardServer:
                     "messages_7d": int(stat.get("messages_7d", 0)),
                     "voice_seconds": total_voice_sec,
                     "active_days": int(stat.get("active_days", 0)),
+                    "longest_streak": int(stat.get("longest_streak", 0)),
+                    "current_streak": int(stat.get("current_streak", 0)),
+                    "best_day": stat.get("best_day"),
+                    "daily_14d": stat.get("daily_14d") or [],
                     "first_message_date": stat.get("first_message_date"),
                     "last_active_date": stat.get("last_message_date"),
                     "hourly": stat.get("hourly") or [0] * 24,
@@ -312,6 +328,8 @@ class DashboardServer:
                     "favorite_channel": stat.get("favorite_channel"),
                     "content": m_content,
                     "media_total": media_total,
+                    "top_emojis": stat.get("top_emojis") or [],
+                    "total_emojis_used": int(stat.get("total_emojis_used", 0)),
                 }
             )
 
@@ -366,6 +384,21 @@ class DashboardServer:
         top_replies = sorted(
             [m for m in members_data if m["content"].get("replies", 0) > 0],
             key=lambda x: x["content"].get("replies", 0),
+            reverse=True,
+        )[:10]
+        top_streaks = sorted(
+            [m for m in members_data if m["longest_streak"] > 0],
+            key=lambda x: (x["longest_streak"], x["current_streak"], x["active_days"]),
+            reverse=True,
+        )[:10]
+        top_best_days = sorted(
+            [m for m in members_data if m["best_day"] is not None],
+            key=lambda x: x["best_day"]["messages"],
+            reverse=True,
+        )[:10]
+        top_emoji_users = sorted(
+            [m for m in members_data if m["total_emojis_used"] > 0],
+            key=lambda x: x["total_emojis_used"],
             reverse=True,
         )[:10]
 
@@ -430,14 +463,20 @@ class DashboardServer:
                 "active_today": totals["active_today"],
                 "total_voice_seconds": totals["total_voice_seconds"] + live_extra_total_voice,
                 "tracking_started_at": totals["tracking_started_at"],
+                "peak_day": daily_analytics.get("peak_day"),
+                "avg_daily_messages": daily_analytics.get("avg_daily_messages", 0.0),
+                "active_days_total": daily_analytics.get("active_days_total", 0),
                 "backfill": backfill_info,
             },
             "members": members_data,
             "charts": {
                 "daily": daily_series,
+                "daily_90d": daily_series_90,
+                "weekdays": daily_analytics.get("weekdays", []),
                 "hourly": hourly_series,
                 "content": content_totals,
                 "chronotypes": chronotype_dist,
+                "top_emojis": top_emojis,
             },
             "leaderboards": {
                 "chatters": top_chatters,
@@ -446,6 +485,9 @@ class DashboardServer:
                 "night_owls": top_night_owls,
                 "media": top_media,
                 "replies": top_replies,
+                "streaks": top_streaks,
+                "best_days": top_best_days,
+                "emoji_users": top_emoji_users,
                 "channels": top_channels,
                 "karuta": karuta_records,
                 "truong": truong_top,
@@ -498,12 +540,15 @@ class DashboardServer:
                     "messages": entry["messages"],
                     "voice_seconds": entry["voice_seconds"],
                     "active_days": entry["active_days"],
+                    "longest_streak": entry.get("longest_streak", 0),
+                    "best_day": entry.get("best_day"),
                     "peak_hour": entry["peak_hour"],
                     "chronotype": entry["chronotype"],
                     "night_messages": entry["night_messages"],
                     "hourly": entry["hourly"],
                     "content": entry["content"],
                     "favorite_channel": entry["favorite_channel"],
+                    "top_emojis": entry.get("top_emojis", []),
                 }
             )
         recap["members"] = enriched_members

@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 import random
+import re
 import time
 from typing import Any
 
@@ -32,6 +33,61 @@ MAX_CONSECUTIVE_ERRORS = 5
 
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif")
 VIDEO_EXTS = (".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v")
+
+MAX_EMOJIS_PER_MESSAGE = 25
+CUSTOM_EMOJI_RE = re.compile(r"<(a?):([a-zA-Z0-9_]{1,64}):(\d{15,22})>")
+UNICODE_EMOJI_RE = re.compile(
+    r"(?:[\U0001F1E6-\U0001F1FF]{2}"
+    r"|[\U0001F300-\U0001FAFF\U00002600-\U000027BF][\U0001F3FB-\U0001F3FF]?\uFE0F?)"
+)
+
+
+def extract_message_emojis(content: str | None) -> list[dict[str, Any]]:
+    """Extract custom Discord emojis and standard Unicode emojis from message text (no text stored)."""
+    if not content:
+        return []
+
+    counts: dict[str, dict[str, Any]] = {}
+    total_added = 0
+
+    for animated_flag, name, emoji_id in CUSTOM_EMOJI_RE.findall(content):
+        if total_added >= MAX_EMOJIS_PER_MESSAGE:
+            break
+        key = f"custom:{emoji_id}"
+        entry = counts.get(key)
+        if entry is None:
+            counts[key] = {
+                "key": key,
+                "name": name,
+                "emoji_id": emoji_id,
+                "is_animated": bool(animated_flag),
+                "count": 1,
+            }
+        else:
+            entry["count"] += 1
+        total_added += 1
+
+    if total_added < MAX_EMOJIS_PER_MESSAGE:
+        stripped = CUSTOM_EMOJI_RE.sub(" ", content)
+        for match in UNICODE_EMOJI_RE.findall(stripped):
+            if total_added >= MAX_EMOJIS_PER_MESSAGE:
+                break
+            normalized = match.replace("\uFE0F", "")
+            key = f"unicode:{normalized}"
+            entry = counts.get(key)
+            if entry is None:
+                counts[key] = {
+                    "key": key,
+                    "name": match,
+                    "emoji_id": None,
+                    "is_animated": False,
+                    "count": 1,
+                }
+            else:
+                entry["count"] += 1
+            total_added += 1
+
+    return list(counts.values())
 
 
 def classify_message_content(message: disnake.Message) -> dict[str, int]:
@@ -227,6 +283,7 @@ class ActivityTracker(commands.Cog):
         member_hourly_counts: dict[tuple[str, int, int], int] = {}
         member_content_counts: dict[tuple[str, int], dict[str, int]] = {}
         member_channel_counts: dict[tuple[str, int], int] = {}
+        member_emoji_counts: dict[tuple[str, int, str], dict[str, Any]] = {}
         channel_msg_delta = 0
         batch_scanned = 0
         pages_since_flush = 0
@@ -234,7 +291,7 @@ class ActivityTracker(commands.Cog):
         consecutive_errors = 0
 
         async def _flush(mark_completed: bool = False):
-            nonlocal member_counts, daily_counts, hourly_counts, member_hourly_counts, member_content_counts, member_channel_counts, channel_msg_delta, batch_scanned, pages_since_flush
+            nonlocal member_counts, daily_counts, hourly_counts, member_hourly_counts, member_content_counts, member_channel_counts, member_emoji_counts, channel_msg_delta, batch_scanned, pages_since_flush
             if batch_scanned == 0 and not mark_completed:
                 return
             await asyncio.to_thread(
@@ -250,6 +307,7 @@ class ActivityTracker(commands.Cog):
                 member_hourly_counts=member_hourly_counts,
                 member_content_counts=member_content_counts,
                 member_channel_counts=member_channel_counts,
+                member_emoji_counts=member_emoji_counts,
                 channel_msg_delta=channel_msg_delta,
                 cursor_before_id=cursor_before_id,
                 scanned_delta=batch_scanned,
@@ -261,6 +319,7 @@ class ActivityTracker(commands.Cog):
             member_hourly_counts = {}
             member_content_counts = {}
             member_channel_counts = {}
+            member_emoji_counts = {}
             channel_msg_delta = 0
             batch_scanned = 0
             pages_since_flush = 0
@@ -352,6 +411,19 @@ class ActivityTracker(commands.Cog):
                             for k, v in cf.items():
                                 if v:
                                     mc_entry[k] = mc_entry.get(k, 0) + v
+
+                        for em in extract_message_emojis(getattr(message, "content", None)):
+                            e_tuple = (uid, year, em["key"])
+                            existing_em = member_emoji_counts.get(e_tuple)
+                            if existing_em is None:
+                                member_emoji_counts[e_tuple] = {
+                                    "name": em["name"],
+                                    "emoji_id": em["emoji_id"],
+                                    "is_animated": em["is_animated"],
+                                    "count": em["count"],
+                                }
+                            else:
+                                existing_em["count"] += em["count"]
 
                         channel_msg_delta += 1
 
@@ -505,6 +577,7 @@ class ActivityTracker(commands.Cog):
         channel_id = channel_obj.id if channel_obj else message.channel.id
         channel_name = getattr(channel_obj, "name", None) or getattr(message.channel, "name", None)
         content_flags = classify_message_content(message)
+        emojis = extract_message_emojis(message.content)
 
         await asyncio.to_thread(
             self.db.record_message,
@@ -513,6 +586,7 @@ class ActivityTracker(commands.Cog):
             channel_id=channel_id,
             channel_name=channel_name,
             content_flags=content_flags,
+            emojis=emojis,
             created_at=message.created_at,
         )
 

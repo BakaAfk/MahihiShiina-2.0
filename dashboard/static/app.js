@@ -2,6 +2,7 @@
   const state = {
     data: null,
     dailyMetric: "messages",
+    dailyRange: 14,
     memberFilter: "all",
     memberSort: "messages",
     searchQuery: "",
@@ -48,9 +49,14 @@
     presenceLegend: document.getElementById("presenceLegend"),
     presenceBar: document.getElementById("presenceBar"),
     trackingSinceNote: document.getElementById("trackingSinceNote"),
+    dailyChartTitle: document.getElementById("dailyChartTitle"),
+    dailyHighlights: document.getElementById("dailyHighlights"),
     dailyChartWrap: document.getElementById("dailyChartWrap"),
     hourlyChartWrap: document.getElementById("hourlyChartWrap"),
     peakHourBadge: document.getElementById("peakHourBadge"),
+    peakWeekdayBadge: document.getElementById("peakWeekdayBadge"),
+    weekdayDistList: document.getElementById("weekdayDistList"),
+    serverEmojiGrid: document.getElementById("serverEmojiGrid"),
     serverContentList: document.getElementById("serverContentList"),
     chronotypeDistList: document.getElementById("chronotypeDistList"),
     liveVoiceList: document.getElementById("liveVoiceList"),
@@ -67,6 +73,9 @@
     lbNightOwls: document.getElementById("lbNightOwls"),
     lbMedia: document.getElementById("lbMedia"),
     lbReplies: document.getElementById("lbReplies"),
+    lbStreaks: document.getElementById("lbStreaks"),
+    lbBestDays: document.getElementById("lbBestDays"),
+    lbEmojiUsers: document.getElementById("lbEmojiUsers"),
     karutaRecordsGrid: document.getElementById("karutaRecordsGrid"),
     lbTruong: document.getElementById("lbTruong"),
     topChannelsList: document.getElementById("topChannelsList"),
@@ -146,9 +155,13 @@
     return fallbackAvatar(name);
   }
 
-  function renderDailyChart(series, metric) {
+  function renderDailyChart(seriesAll, metric, rangeDays) {
     const wrap = els.dailyChartWrap;
-    if (!series || !series.length) {
+    const series = (seriesAll || []).slice(-rangeDays);
+    if (els.dailyChartTitle) {
+      els.dailyChartTitle.textContent = `Hoạt động theo ngày (${rangeDays} ngày gần nhất)`;
+    }
+    if (!series.length) {
       wrap.innerHTML = `<div class="chart-empty">Chưa có dữ liệu hoạt động theo ngày.</div>`;
       return;
     }
@@ -185,13 +198,15 @@
       })
       .join("");
 
+    const labelStep = rangeDays <= 14 ? 3 : rangeDays <= 30 ? 6 : 18;
+    const dotRadius = rangeDays <= 14 ? 4 : rangeDays <= 30 ? 3 : 2.2;
     const dots = points
       .map((p, idx) => {
-        const showLabel = idx === 0 || idx === points.length - 1 || idx % 3 === 0;
+        const showLabel = idx === 0 || idx === points.length - 1 || idx % labelStep === 0;
         const unit = metric === "messages" ? "tin nhắn" : "người hoạt động";
         return `
           <g>
-            <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4" fill="#5e8fb8" stroke="#fbf8f3" stroke-width="2">
+            <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${dotRadius}" fill="#5e8fb8" stroke="#fbf8f3" stroke-width="1.5">
               <title>${esc(p.day)}: ${fmtNumber(p.val)} ${unit}</title>
             </circle>
             ${showLabel ? `<text x="${p.x.toFixed(1)}" y="${h - 8}" text-anchor="middle" fill="#7c8a96" font-size="10">${esc(p.label)}</text>` : ""}
@@ -204,10 +219,43 @@
       <svg class="chart-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
         ${gridLines}
         <path d="${areaPath}" fill="rgba(122, 167, 206, 0.24)" />
-        <path d="${linePath}" fill="none" stroke="#5e8fb8" stroke-width="2.5" stroke-linejoin="round" />
+        <path d="${linePath}" fill="none" stroke="#5e8fb8" stroke-width="2.4" stroke-linejoin="round" />
         ${dots}
       </svg>
     `;
+  }
+
+  function safeEmojiImg(url) {
+    if (url && url.startsWith("https://cdn.discordapp.com/emojis/")) {
+      return esc(url);
+    }
+    return "";
+  }
+
+  function renderServerEmojis(emojis) {
+    if (!emojis || !emojis.length) {
+      els.serverEmojiGrid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">Chưa có dữ liệu sử dụng emoji.</div>`;
+      return;
+    }
+
+    els.serverEmojiGrid.innerHTML = emojis
+      .map((em, idx) => {
+        const imgSrc = safeEmojiImg(em.url);
+        const visual = imgSrc
+          ? `<img class="emoji-img" src="${imgSrc}" alt="${esc(em.name)}" loading="lazy" />`
+          : `<span class="emoji-glyph">${esc(em.name)}</span>`;
+        const label = em.is_custom ? `:${em.name}:` : "Unicode";
+        return `
+          <div class="emoji-card" title="#${idx + 1} • ${esc(label)}: ${fmtNumber(em.count)} lần">
+            ${visual}
+            <div class="emoji-info">
+              <div class="emoji-name">${esc(label)}</div>
+              <div class="emoji-count">${fmtNumber(em.count)} lần</div>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
   }
 
   function renderHourlyChart(hourly) {
@@ -385,6 +433,10 @@
           return b.voice_seconds - a.voice_seconds || b.messages - a.messages;
         case "messages_7d":
           return b.messages_7d - a.messages_7d || b.messages - a.messages;
+        case "streak":
+          return (b.longest_streak || 0) - (a.longest_streak || 0) || b.active_days - a.active_days;
+        case "emojis":
+          return (b.total_emojis_used || 0) - (a.total_emojis_used || 0) || b.messages - a.messages;
         case "media":
           return (b.media_total || 0) - (a.media_total || 0) || b.messages - a.messages;
         case "night":
@@ -467,6 +519,45 @@
     });
   }
 
+  function buildMiniDailySvg(daily14d) {
+    const arr = Array.isArray(daily14d) && daily14d.length ? daily14d : [];
+    if (!arr.length) {
+      return `<div class="cell-sub">Chưa có dữ liệu 14 ngày gần nhất.</div>`;
+    }
+    const maxVal = Math.max(...arr.map((d) => Number(d.messages || 0)), 1);
+    const w = 480;
+    const h = 104;
+    const padL = 8;
+    const padR = 8;
+    const padT = 8;
+    const padB = 22;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const slot = plotW / arr.length;
+    const barW = Math.max(12, slot - 6);
+
+    const bars = arr
+      .map((d, idx) => {
+        const val = Number(d.messages || 0);
+        const bh = Math.max(val > 0 ? 4 : 2, (val / maxVal) * plotH);
+        const x = padL + idx * slot + (slot - barW) / 2;
+        const y = padT + plotH - bh;
+        const fill = val > 0 ? "#7aa7ce" : "#e5dccd";
+        const showLabel = idx === 0 || idx === arr.length - 1 || idx % 3 === 0;
+        return `
+          <g>
+            <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="${fill}">
+              <title>${esc(d.day)}: ${fmtNumber(val)} tin nhắn</title>
+            </rect>
+            ${showLabel ? `<text x="${(x + barW / 2).toFixed(1)}" y="${h - 6}" text-anchor="middle" fill="#7c8a96" font-size="9.5">${esc(d.label)}</text>` : ""}
+          </g>
+        `;
+      })
+      .join("");
+
+    return `<svg class="mini-chart-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">${bars}</svg>`;
+  }
+
   function buildMiniHourlySvg(hourly, peakHour) {
     const arr = Array.isArray(hourly) && hourly.length === 24 ? hourly : new Array(24).fill(0);
     const maxVal = Math.max(...arr, 1);
@@ -526,6 +617,22 @@
       )
       .join("");
 
+    const bestDayText = m.best_day
+      ? `${m.best_day.day} (${fmtNumber(m.best_day.messages)} tin)`
+      : "Chưa có";
+    const userEmojisHtml = (m.top_emojis || []).length
+      ? `<div class="modal-emoji-row">${(m.top_emojis || [])
+          .map((em) => {
+            const src = safeEmojiImg(em.url);
+            const icon = src
+              ? `<img src="${src}" alt="${esc(em.name)}" />`
+              : `<span>${esc(em.name)}</span>`;
+            const lbl = em.is_custom ? `:${esc(em.name)}:` : "";
+            return `<span class="modal-emoji-chip">${icon}<span>${lbl} ${fmtNumber(em.count)}</span></span>`;
+          })
+          .join("")}</div>`
+      : `<div class="cell-sub">Chưa ghi nhận emoji.</div>`;
+
     els.memberModalBody.innerHTML = `
       <div class="modal-head">
         <img class="modal-avatar" src="${safeImg(m.avatar, m.name)}" alt="${esc(m.name)}" />
@@ -554,9 +661,9 @@
           <div class="cell-sub">Tham gia: ${esc(m.joined_at || "N/A")}</div>
         </div>
         <div class="modal-stat">
-          <div class="modal-stat-label">Tuổi tài khoản Discord</div>
-          <div class="modal-stat-val">${fmtNumber(m.account_age_days)} ngày</div>
-          <div class="cell-sub">${m.role_count} vai trò trong server</div>
+          <div class="modal-stat-label">Chuỗi ngày & Kỷ lục</div>
+          <div class="modal-stat-val">Streak: ${fmtNumber(m.longest_streak || 0)} ngày</div>
+          <div class="cell-sub">Hiện tại: ${fmtNumber(m.current_streak || 0)} • Kỷ lục: ${esc(bestDayText)}</div>
         </div>
         <div class="modal-stat">
           <div class="modal-stat-label">Tổng tin nhắn đã gửi</div>
@@ -572,10 +679,26 @@
 
       <div class="modal-section">
         <div class="modal-section-title">
+          <span>Hoạt động 14 ngày gần nhất</span>
+          <span class="cell-sub">Kỷ lục ngày: ${esc(bestDayText)}</span>
+        </div>
+        ${buildMiniDailySvg(m.daily_14d)}
+      </div>
+
+      <div class="modal-section">
+        <div class="modal-section-title">
           <span>Khung giờ hoạt động (00h – 23h)</span>
           <span class="cell-sub">Cao điểm: ${esc(peakLabel)}</span>
         </div>
         ${buildMiniHourlySvg(m.hourly, m.peak_hour)}
+      </div>
+
+      <div class="modal-section">
+        <div class="modal-section-title">
+          <span>Emoji dùng nhiều nhất</span>
+          <span class="cell-sub">Tổng: ${fmtNumber(m.total_emojis_used || 0)} lần</span>
+        </div>
+        ${userEmojisHtml}
       </div>
 
       <div class="modal-section">
@@ -794,9 +917,39 @@
       els.trackingSinceNote.textContent = `Dữ liệu ghi nhận từ ${startDate} (GMT+7)`;
     }
 
-    // Charts
-    renderDailyChart(data.charts.daily, state.dailyMetric);
+    // Daily Highlights + Charts
+    const dailyChips = [];
+    if (s.peak_day) {
+      dailyChips.push(`Ngày kỷ lục: ${esc(s.peak_day.day)} (${fmtNumber(s.peak_day.messages)} tin)`);
+    }
+    if (s.avg_daily_messages > 0) {
+      dailyChips.push(`Trung bình: ${fmtNumber(Math.round(s.avg_daily_messages))} tin/ngày`);
+    }
+    if (s.active_days_total > 0) {
+      dailyChips.push(`Tổng ngày hoạt động: ${fmtNumber(s.active_days_total)} ngày`);
+    }
+    els.dailyHighlights.innerHTML = dailyChips.map((t) => `<span class="chip">${t}</span>`).join("");
+
+    renderDailyChart(data.charts.daily_90d || data.charts.daily, state.dailyMetric, state.dailyRange);
     renderHourlyChart(data.charts.hourly);
+
+    // Weekday distribution
+    const weekdays = data.charts.weekdays || [];
+    const peakWd = weekdays.reduce((best, cur) => (cur.messages > (best ? best.messages : -1) ? cur : best), null);
+    els.peakWeekdayBadge.textContent =
+      peakWd && peakWd.messages > 0 ? `Sôi nổi nhất: ${peakWd.label}` : "Chưa có dữ liệu";
+    renderBarList(
+      els.weekdayDistList,
+      weekdays.filter((w) => w.messages > 0),
+      (w) => w.label,
+      (w) => `${fmtNumber(w.messages)} tin`,
+      (w) => w.messages,
+      (w) => (peakWd && w.day_index === peakWd.day_index ? "#4f80aa" : "#8cb4d8"),
+      "Chưa có dữ liệu theo thứ trong tuần."
+    );
+
+    // Server Top Emojis
+    renderServerEmojis(data.charts.top_emojis || []);
 
     // Server Content Breakdown & Chronotype Distribution
     const contentData = data.charts.content || {};
@@ -904,6 +1057,35 @@
       "Chưa có dữ liệu lượt trả lời."
     );
 
+    renderRankList(
+      els.lbStreaks,
+      data.leaderboards.streaks || [],
+      (m) => `${fmtNumber(m.longest_streak)} ngày`,
+      (m) => `Hiện tại: ${fmtNumber(m.current_streak || 0)} ngày • Tổng: ${fmtNumber(m.active_days)} ngày hoạt động`,
+      "Chưa có dữ liệu chuỗi ngày liên tiếp."
+    );
+
+    renderRankList(
+      els.lbBestDays,
+      data.leaderboards.best_days || [],
+      (m) => `${fmtNumber((m.best_day || {}).messages || 0)} tin`,
+      (m) => `Ngày kỷ lục: ${(m.best_day || {}).day || "N/A"} • ${m.top_role}`,
+      "Chưa có dữ liệu kỷ lục ngày."
+    );
+
+    renderRankList(
+      els.lbEmojiUsers,
+      data.leaderboards.emoji_users || [],
+      (m) => `${fmtNumber(m.total_emojis_used)} lần`,
+      (m) => {
+        const top = (m.top_emojis || [])[0];
+        if (!top) return m.top_role;
+        const lbl = top.is_custom ? `:${top.name}:` : top.name;
+        return `Hay dùng nhất: ${lbl} (${fmtNumber(top.count)})`;
+      },
+      "Chưa có dữ liệu sử dụng emoji."
+    );
+
     renderKaruta(data.leaderboards.karuta || []);
 
     renderRankList(
@@ -963,12 +1145,24 @@
     });
   });
 
-  // Chart Metric Toggle
-  document.querySelectorAll(".seg-btn").forEach((btn) => {
+  // Chart Metric & Range Toggles
+  document.querySelectorAll("#dailyMetricControl .seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      document.querySelectorAll("#dailyMetricControl .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
       state.dailyMetric = btn.dataset.metric;
-      if (state.data) renderDailyChart(state.data.charts.daily, state.dailyMetric);
+      if (state.data) {
+        renderDailyChart(state.data.charts.daily_90d || state.data.charts.daily, state.dailyMetric, state.dailyRange);
+      }
+    });
+  });
+
+  document.querySelectorAll("#dailyRangeControl .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#dailyRangeControl .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      state.dailyRange = Number(btn.dataset.range || 14);
+      if (state.data) {
+        renderDailyChart(state.data.charts.daily_90d || state.data.charts.daily, state.dailyMetric, state.dailyRange);
+      }
     });
   });
 
