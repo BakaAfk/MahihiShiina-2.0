@@ -1,23 +1,22 @@
 """Background listener + Discord-safe, resumable historical backfill across ALL server channels.
 
-Designed to safely backfill large servers (~1M+ messages) without triggering rate limits,
-Cloudflare bans, command lag, or memory spikes:
-- Explicit 100-message pages with conservative per-page pacing (~0.75 req/s, < 1.5% of global limit).
-- Walks backward (newest -> oldest) so recent 14-day stats appear within minutes while older history
-  continues filling safely in the background.
-- Disjoint Discord Snowflake boundary guarantees zero double-counting with live messages.
-- Adaptive exponential backoff on HTTP 429 / 5xx and immediate skip on 401/403/404 (never repeats invalid requests).
-- Pause / resume / rescan controls via `/sync_history` (`/backfill`).
+Tracks comprehensive, public-safe aggregate telemetry (zero message text/URLs stored):
+- Historical + Live messages: counts, daily/monthly/weekday/hourly, content types, words/chars,
+  custom & Unicode emojis, reactions received, reply/mention interaction pairs, link hostnames.
+- Live events: voice duration per voice channel, voice sessions & streaming time,
+  reactions given, slash commands used, edit/delete counts, member joins/leaves.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 from datetime import datetime, timezone
 import random
 import re
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 import disnake
 from disnake.ext import commands, tasks
@@ -40,6 +39,23 @@ UNICODE_EMOJI_RE = re.compile(
     r"(?:[\U0001F1E6-\U0001F1FF]{2}"
     r"|[\U0001F300-\U0001FAFF\U00002600-\U000027BF][\U0001F3FB-\U0001F3FF]?\uFE0F?)"
 )
+URL_RE = re.compile(r"https?://[^\s<>()\[\]\"']+", re.IGNORECASE)
+
+DOMAIN_ALIASES = {
+    "youtu.be": "youtube.com",
+    "m.youtube.com": "youtube.com",
+    "music.youtube.com": "youtube.com",
+    "twitter.com": "x.com",
+    "vxtwitter.com": "x.com",
+    "fxtwitter.com": "x.com",
+    "fixupx.com": "x.com",
+    "m.facebook.com": "facebook.com",
+    "fb.watch": "facebook.com",
+    "vm.tiktok.com": "tiktok.com",
+    "vt.tiktok.com": "tiktok.com",
+    "open.spotify.com": "spotify.com",
+}
+IGNORED_DOMAINS = {"cdn.discordapp.com", "media.discordapp.net", "images-ext-1.discordapp.net", "images-ext-2.discordapp.net"}
 
 
 def extract_message_emojis(content: str | None) -> list[dict[str, Any]]:
@@ -90,8 +106,33 @@ def extract_message_emojis(content: str | None) -> list[dict[str, Any]]:
     return list(counts.values())
 
 
+def extract_domains(content: str | None) -> list[str]:
+    """Extract clean normalized hostnames (e.g. youtube.com) without storing URL paths or queries."""
+    if not content or "http" not in content.lower():
+        return []
+
+    found: list[str] = []
+    seen: set[str] = set()
+    for raw_url in URL_RE.findall(content)[:5]:
+        try:
+            host = (urlparse(raw_url).hostname or "").lower().strip(".")
+        except Exception:
+            continue
+        if not host or "." not in host:
+            continue
+        if host.startswith("www."):
+            host = host[4:]
+        host = DOMAIN_ALIASES.get(host, host)
+        if host in IGNORED_DOMAINS or len(host) > 64:
+            continue
+        if host not in seen:
+            seen.add(host)
+            found.append(host)
+    return found
+
+
 def classify_message_content(message: disnake.Message) -> dict[str, int]:
-    """Classify a Discord message into aggregate content-type counters without storing any content."""
+    """Classify a Discord message into aggregate numeric counters without storing any text."""
     images = 0
     videos = 0
     files = 0
@@ -100,7 +141,6 @@ def classify_message_content(message: disnake.Message) -> dict[str, int]:
 
     for att in getattr(message, "attachments", []) or []:
         if is_voice:
-            # Voice message audio blob is counted under voice_msgs, not generic files.
             continue
         ctype = (getattr(att, "content_type", None) or "").lower()
         fname = (getattr(att, "filename", None) or "").lower()
@@ -113,13 +153,21 @@ def classify_message_content(message: disnake.Message) -> dict[str, int]:
 
     stickers = len(getattr(message, "stickers", []) or [])
     content = getattr(message, "content", None) or ""
+    stripped = content.strip()
+    char_count = len(stripped)
+    word_count = len(stripped.split()) if stripped else 0
+
     has_link = ("http://" in content) or ("https://" in content)
     links = 1 if has_link else 0
     replies = 1 if getattr(message, "reference", None) is not None else 0
     mentions = len(getattr(message, "mentions", []) or [])
 
+    reactions_total = 0
+    for react in getattr(message, "reactions", []) or []:
+        reactions_total += int(getattr(react, "count", 0) or 0)
+
     has_non_text = bool(images or videos or files or stickers or voice_msgs or links)
-    text_only = 1 if (content.strip() and not has_non_text) else 0
+    text_only = 1 if (stripped and not has_non_text) else 0
 
     return {
         "text_only": text_only,
@@ -131,17 +179,54 @@ def classify_message_content(message: disnake.Message) -> dict[str, int]:
         "replies": replies,
         "mentions": mentions,
         "voice_msgs": voice_msgs,
+        "word_count": word_count,
+        "char_count": char_count,
+        "max_msg_chars": char_count,
+        "reactions_received": reactions_total,
+        "max_msg_reactions": reactions_total,
     }
 
 
+def extract_interactions(
+    message: disnake.Message,
+    recent_authors: OrderedDict[int, int] | None = None,
+) -> list[tuple[int, int, int]]:
+    """Return list of (target_user_id, reply_delta, mention_delta) excluding bots and self."""
+    author_id = message.author.id
+    per_target: dict[int, list[int]] = {}
+
+    # 1) Reply target
+    reply_target_id: int | None = None
+    ref = getattr(message, "reference", None)
+    if ref is not None:
+        resolved = getattr(ref, "resolved", None)
+        if resolved is not None and hasattr(resolved, "author") and not getattr(resolved.author, "bot", False):
+            reply_target_id = resolved.author.id
+        elif recent_authors is not None and getattr(ref, "message_id", None) in recent_authors:
+            reply_target_id = recent_authors[ref.message_id]
+
+    if reply_target_id is not None and reply_target_id != author_id:
+        per_target.setdefault(reply_target_id, [0, 0])[0] += 1
+
+    # 2) Mention targets
+    seen_mentions: set[int] = set()
+    for m_user in getattr(message, "mentions", []) or []:
+        if getattr(m_user, "bot", False) or m_user.id == author_id or m_user.id in seen_mentions:
+            continue
+        seen_mentions.add(m_user.id)
+        per_target.setdefault(m_user.id, [0, 0])[1] += 1
+
+    return [(tid, counts[0], counts[1]) for tid, counts in per_target.items()]
+
+
 class ActivityTracker(commands.Cog):
-    """Tracks live activity and safely backfills full historical message stats across all channels."""
+    """Tracks live activity and safely backfills full historical stats across all channels."""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.db = get_activity_db()
-        # (guild_id, user_id) -> session_start_timestamp
-        self.voice_sessions: dict[tuple[int, int], float] = {}
+        # (guild_id, user_id) -> {"started": ts, "channel_id": int, "channel_name": str, "stream_started": float | None}
+        self.voice_sessions: dict[tuple[int, int], dict[str, Any]] = {}
         self.live_boundaries: dict[int, int] = {}
         self.backfill_tasks: dict[int, asyncio.Task] = {}
         self.backfill_running: dict[int, bool] = {}
@@ -168,11 +253,22 @@ class ActivityTracker(commands.Cog):
 
     def _flush_all_sync(self) -> None:
         now = time.time()
-        for (guild_id, user_id), started in list(self.voice_sessions.items()):
-            elapsed = int(now - started)
-            if elapsed > 0:
-                self.db.record_voice_seconds(guild_id, user_id, elapsed)
-            self.voice_sessions[(guild_id, user_id)] = now
+        for (guild_id, user_id), info in list(self.voice_sessions.items()):
+            elapsed = int(now - info["started"])
+            stream_elapsed = 0
+            if info.get("stream_started"):
+                stream_elapsed = int(now - info["stream_started"])
+                info["stream_started"] = now
+            if elapsed > 0 or stream_elapsed > 0:
+                self.db.record_voice_seconds(
+                    guild_id,
+                    user_id,
+                    elapsed,
+                    channel_id=info.get("channel_id"),
+                    channel_name=info.get("channel_name"),
+                    stream_seconds=stream_elapsed,
+                )
+            info["started"] = now
 
     def _ensure_boundary(self, guild_id: int) -> int:
         boundary = self.live_boundaries.get(guild_id)
@@ -209,7 +305,6 @@ class ActivityTracker(commands.Cog):
                 seen.add(ch.id)
                 targets.append(ch)
 
-        # 1) All Text Channels (public & private) + active & archived threads
         for ch in guild.text_channels:
             if not self._can_read_history(guild, ch):
                 continue
@@ -228,7 +323,6 @@ class ActivityTracker(commands.Cog):
                 except (disnake.Forbidden, disnake.HTTPException):
                     pass
 
-        # 2) Forum Channels (active & archived threads)
         for forum in getattr(guild, "forum_channels", []):
             if not self._can_read_history(guild, forum):
                 continue
@@ -243,7 +337,6 @@ class ActivityTracker(commands.Cog):
             except (disnake.Forbidden, disnake.HTTPException):
                 pass
 
-        # 3) Voice & Stage Channels (text-in-voice messages)
         for vc in list(guild.voice_channels) + list(getattr(guild, "stage_channels", [])):
             if hasattr(vc, "history") and self._can_read_history(guild, vc):
                 _add(vc)
@@ -284,6 +377,10 @@ class ActivityTracker(commands.Cog):
         member_content_counts: dict[tuple[str, int], dict[str, int]] = {}
         member_channel_counts: dict[tuple[str, int], int] = {}
         member_emoji_counts: dict[tuple[str, int, str], dict[str, Any]] = {}
+        interaction_counts: dict[tuple[int, str, str], dict[str, int]] = {}
+        domain_counts: dict[tuple[int, str], int] = {}
+        recent_authors: OrderedDict[int, int] = OrderedDict()
+
         channel_msg_delta = 0
         batch_scanned = 0
         pages_since_flush = 0
@@ -291,7 +388,9 @@ class ActivityTracker(commands.Cog):
         consecutive_errors = 0
 
         async def _flush(mark_completed: bool = False):
-            nonlocal member_counts, daily_counts, hourly_counts, member_hourly_counts, member_content_counts, member_channel_counts, member_emoji_counts, channel_msg_delta, batch_scanned, pages_since_flush
+            nonlocal member_counts, daily_counts, hourly_counts, member_hourly_counts
+            nonlocal member_content_counts, member_channel_counts, member_emoji_counts
+            nonlocal interaction_counts, domain_counts, channel_msg_delta, batch_scanned, pages_since_flush
             if batch_scanned == 0 and not mark_completed:
                 return
             await asyncio.to_thread(
@@ -308,6 +407,8 @@ class ActivityTracker(commands.Cog):
                 member_content_counts=member_content_counts,
                 member_channel_counts=member_channel_counts,
                 member_emoji_counts=member_emoji_counts,
+                interaction_counts=interaction_counts,
+                domain_counts=domain_counts,
                 channel_msg_delta=channel_msg_delta,
                 cursor_before_id=cursor_before_id,
                 scanned_delta=batch_scanned,
@@ -320,6 +421,8 @@ class ActivityTracker(commands.Cog):
             member_content_counts = {}
             member_channel_counts = {}
             member_emoji_counts = {}
+            interaction_counts = {}
+            domain_counts = {}
             channel_msg_delta = 0
             batch_scanned = 0
             pages_since_flush = 0
@@ -338,7 +441,6 @@ class ActivityTracker(commands.Cog):
                     ).flatten()
                     consecutive_errors = 0
                 except (disnake.Forbidden, disnake.NotFound):
-                    # Never retry 403/404 to stay well clear of Discord's invalid-request limit.
                     await _flush(mark_completed=True)
                     return total_scanned_channel
                 except disnake.HTTPException as exc:
@@ -365,6 +467,13 @@ class ActivityTracker(commands.Cog):
                 if not page:
                     await _flush(mark_completed=True)
                     break
+
+                # Pre-index author IDs in this page so reply targets within the page resolve accurately
+                for message in page:
+                    if not message.author.bot:
+                        recent_authors[message.id] = message.author.id
+                while len(recent_authors) > 2500:
+                    recent_authors.popitem(last=False)
 
                 oldest_in_page = cursor_before_id
                 for message in page:
@@ -409,10 +518,14 @@ class ActivityTracker(commands.Cog):
                             member_content_counts[(uid, year)] = cf
                         else:
                             for k, v in cf.items():
-                                if v:
+                                if k in ("max_msg_chars", "max_msg_reactions"):
+                                    if v > mc_entry.get(k, 0):
+                                        mc_entry[k] = v
+                                elif v:
                                     mc_entry[k] = mc_entry.get(k, 0) + v
 
-                        for em in extract_message_emojis(getattr(message, "content", None)):
+                        msg_content = getattr(message, "content", None)
+                        for em in extract_message_emojis(msg_content):
                             e_tuple = (uid, year, em["key"])
                             existing_em = member_emoji_counts.get(e_tuple)
                             if existing_em is None:
@@ -425,23 +538,31 @@ class ActivityTracker(commands.Cog):
                             else:
                                 existing_em["count"] += em["count"]
 
+                        for dom in extract_domains(msg_content):
+                            domain_counts[(year, dom)] = domain_counts.get((year, dom), 0) + 1
+
+                        for tid, r_cnt, m_cnt in extract_interactions(message, recent_authors):
+                            ik = (year, uid, str(tid))
+                            ient = interaction_counts.get(ik)
+                            if ient is None:
+                                interaction_counts[ik] = {"replies": r_cnt, "mentions": m_cnt}
+                            else:
+                                ient["replies"] += r_cnt
+                                ient["mentions"] += m_cnt
+
                         channel_msg_delta += 1
 
-                # Advance backward cursor safely
                 if oldest_in_page >= cursor_before_id:
                     await _flush(mark_completed=True)
                     break
                 cursor_before_id = oldest_in_page
                 pages_since_flush += 1
 
-                # Update live in-memory telemetry every page (100 msgs)
                 self.backfill_session_scanned[guild.id] = self.backfill_session_scanned.get(guild.id, 0) + len(page)
                 self.backfill_current_channel_scanned[guild.id] = prior_channel_scanned + total_scanned_channel
                 cursor_date = self.db.snowflake_to_vn_date(cursor_before_id)
                 self.backfill_current_cursor_date[guild.id] = cursor_date
-                self.backfill_last_note[guild.id] = (
-                    f"Đang quét #{channel.name} (đến mốc {cursor_date or '...'})"
-                )
+                self.backfill_last_note[guild.id] = f"Đang quét #{channel.name} (đến mốc {cursor_date or '...'})"
 
                 reached_start = len(page) < PAGE_SIZE
                 if reached_start:
@@ -458,7 +579,6 @@ class ActivityTracker(commands.Cog):
                         f"Phiên này: {self.backfill_session_scanned[guild.id]:,} tin (~{rate:.1f} tin/s)"
                     )
 
-                # Safe pacing between every single 100-message HTTP page
                 await asyncio.sleep(self._page_delay())
 
         except asyncio.CancelledError:
@@ -482,7 +602,6 @@ class ActivityTracker(commands.Cog):
         try:
             boundary = await asyncio.to_thread(self._ensure_boundary, guild.id)
             channels = await self._collect_scannable_channels(guild)
-            # Pre-register all channels/threads upfront so progress shows X / <real total> right away.
             await asyncio.to_thread(
                 self.db.ensure_channels_backfill_rows,
                 guild.id,
@@ -546,6 +665,8 @@ class ActivityTracker(commands.Cog):
             "note": self.backfill_last_note.get(guild_id, ""),
         }
 
+    # --- Live Event Listeners ---
+
     @commands.Cog.listener()
     async def on_ready(self):
         now = time.time()
@@ -557,7 +678,15 @@ class ActivityTracker(commands.Cog):
                     continue
                 for member in vc.members:
                     if not member.bot:
-                        self.voice_sessions.setdefault((guild.id, member.id), now)
+                        self.voice_sessions.setdefault(
+                            (guild.id, member.id),
+                            {
+                                "started": now,
+                                "channel_id": vc.id,
+                                "channel_name": vc.name,
+                                "stream_started": now if (member.voice and member.voice.self_stream) else None,
+                            },
+                        )
 
             if not self.backfill_paused.get(guild.id, False):
                 self._start_backfill_for_guild(guild)
@@ -578,6 +707,8 @@ class ActivityTracker(commands.Cog):
         channel_name = getattr(channel_obj, "name", None) or getattr(message.channel, "name", None)
         content_flags = classify_message_content(message)
         emojis = extract_message_emojis(message.content)
+        domains = extract_domains(message.content)
+        interactions = extract_interactions(message)
 
         await asyncio.to_thread(
             self.db.record_message,
@@ -587,8 +718,83 @@ class ActivityTracker(commands.Cog):
             channel_name=channel_name,
             content_flags=content_flags,
             emojis=emojis,
+            interactions=interactions,
+            domains=domains,
             created_at=message.created_at,
         )
+
+    @commands.Cog.listener()
+    async def on_raw_reaction_add(self, payload: disnake.RawReactionActionEvent):
+        if payload.guild_id is None:
+            return
+        if payload.member and payload.member.bot:
+            return
+
+        emoji = payload.emoji
+        emoji_info = None
+        if emoji.id:
+            emoji_info = {
+                "key": f"custom:{emoji.id}",
+                "name": emoji.name or "emoji",
+                "emoji_id": str(emoji.id),
+                "is_animated": bool(emoji.animated),
+            }
+        elif emoji.name:
+            norm = emoji.name.replace("\uFE0F", "")
+            emoji_info = {
+                "key": f"unicode:{norm}",
+                "name": emoji.name,
+                "emoji_id": None,
+                "is_animated": False,
+            }
+
+        author_id = None
+        cached_msg = next((m for m in getattr(self.bot, "cached_messages", []) if m.id == payload.message_id), None)
+        if cached_msg is not None and not cached_msg.author.bot:
+            author_id = cached_msg.author.id
+
+        await asyncio.to_thread(
+            self.db.record_reaction_event,
+            payload.guild_id,
+            payload.user_id,
+            author_id=author_id,
+            emoji_info=emoji_info,
+        )
+
+    @commands.Cog.listener()
+    async def on_message_edit(self, before: disnake.Message, after: disnake.Message):
+        if before.author.bot or before.guild is None:
+            return
+        if before.content == after.content:
+            return
+        await asyncio.to_thread(self.db.record_member_event_counter, before.guild.id, before.author.id, "edits_count")
+
+    @commands.Cog.listener()
+    async def on_message_delete(self, message: disnake.Message):
+        if message.author.bot or message.guild is None:
+            return
+        await asyncio.to_thread(self.db.record_member_event_counter, message.guild.id, message.author.id, "deletes_count")
+
+    @commands.Cog.listener()
+    async def on_slash_command_completion(self, inter: disnake.ApplicationCommandInteraction):
+        if inter.guild is None or inter.author.bot:
+            return
+        cmd_name = getattr(inter.application_command, "qualified_name", None)
+        if not cmd_name:
+            return
+        await asyncio.to_thread(self.db.record_command_usage, inter.guild.id, inter.author.id, cmd_name)
+
+    @commands.Cog.listener()
+    async def on_member_join(self, member: disnake.Member):
+        if member.bot or member.guild is None:
+            return
+        await asyncio.to_thread(self.db.record_member_flow, member.guild.id, joined=True)
+
+    @commands.Cog.listener()
+    async def on_member_remove(self, member: disnake.Member):
+        if member.bot or member.guild is None:
+            return
+        await asyncio.to_thread(self.db.record_member_flow, member.guild.id, joined=False)
 
     @commands.Cog.listener()
     async def on_voice_state_update(
@@ -614,14 +820,87 @@ class ActivityTracker(commands.Cog):
         is_eligible = _eligible(after.channel)
         now = time.time()
 
+        # Left voice (or moved to AFK)
         if was_eligible and not is_eligible:
-            started = self.voice_sessions.pop(key, None)
-            if started is not None:
-                elapsed = int(now - started)
-                if elapsed > 0:
-                    await asyncio.to_thread(self.db.record_voice_seconds, member.guild.id, member.id, elapsed)
-        elif not was_eligible and is_eligible:
-            self.voice_sessions[key] = now
+            info = self.voice_sessions.pop(key, None)
+            if info is not None:
+                elapsed = int(now - info["started"])
+                stream_elapsed = int(now - info["stream_started"]) if info.get("stream_started") else 0
+                if elapsed > 0 or stream_elapsed > 0:
+                    await asyncio.to_thread(
+                        self.db.record_voice_seconds,
+                        member.guild.id,
+                        member.id,
+                        elapsed,
+                        channel_id=info.get("channel_id"),
+                        channel_name=info.get("channel_name"),
+                        stream_seconds=stream_elapsed,
+                    )
+            return
+
+        # Joined voice from outside
+        if not was_eligible and is_eligible and after.channel is not None:
+            self.voice_sessions[key] = {
+                "started": now,
+                "channel_id": after.channel.id,
+                "channel_name": after.channel.name,
+                "stream_started": now if after.self_stream else None,
+            }
+            await asyncio.to_thread(
+                self.db.record_voice_seconds,
+                member.guild.id,
+                member.id,
+                0,
+                session_increment=1,
+            )
+            return
+
+        # Stayed in voice: handle channel switch or stream toggle
+        if was_eligible and is_eligible and after.channel is not None:
+            info = self.voice_sessions.get(key)
+            if info is None:
+                self.voice_sessions[key] = {
+                    "started": now,
+                    "channel_id": after.channel.id,
+                    "channel_name": after.channel.name,
+                    "stream_started": now if after.self_stream else None,
+                }
+                return
+
+            # Switched channels -> flush previous channel duration
+            if before.channel and before.channel.id != after.channel.id:
+                elapsed = int(now - info["started"])
+                stream_elapsed = int(now - info["stream_started"]) if info.get("stream_started") else 0
+                if elapsed > 0 or stream_elapsed > 0:
+                    await asyncio.to_thread(
+                        self.db.record_voice_seconds,
+                        member.guild.id,
+                        member.id,
+                        elapsed,
+                        channel_id=info.get("channel_id"),
+                        channel_name=info.get("channel_name"),
+                        stream_seconds=stream_elapsed,
+                    )
+                info["started"] = now
+                info["channel_id"] = after.channel.id
+                info["channel_name"] = after.channel.name
+                info["stream_started"] = now if after.self_stream else None
+                return
+
+            # Stream state changed within same channel
+            if not before.self_stream and after.self_stream:
+                info["stream_started"] = now
+            elif before.self_stream and not after.self_stream and info.get("stream_started"):
+                stream_elapsed = int(now - info["stream_started"])
+                info["stream_started"] = None
+                if stream_elapsed > 0:
+                    await asyncio.to_thread(
+                        self.db.record_voice_seconds,
+                        member.guild.id,
+                        member.id,
+                        0,
+                        stream_seconds=stream_elapsed,
+                    )
 
     @tasks.loop(minutes=5)
     async def flush_voice_sessions(self):
@@ -666,7 +945,7 @@ class ActivityTracker(commands.Cog):
             await inter.response.send_message(
                 embed=success_embed(
                     "Đã đặt lại và quét lại toàn bộ lịch sử",
-                    "Bot đang đồng bộ chậm và an toàn từ mới đến cũ trên toàn bộ kênh (giữ nguyên thời gian Voice).",
+                    "Bot đang đồng bộ chậm và an toàn từ mới đến cũ trên toàn bộ kênh (giữ nguyên thời gian Voice và lệnh đã dùng).",
                     requester=inter.author,
                 ),
                 ephemeral=True,

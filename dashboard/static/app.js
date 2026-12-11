@@ -76,6 +76,13 @@
     lbStreaks: document.getElementById("lbStreaks"),
     lbBestDays: document.getElementById("lbBestDays"),
     lbEmojiUsers: document.getElementById("lbEmojiUsers"),
+    lbPairs: document.getElementById("lbPairs"),
+    lbReactions: document.getElementById("lbReactions"),
+    lbMentioned: document.getElementById("lbMentioned"),
+    lbWriters: document.getElementById("lbWriters"),
+    topDomainsList: document.getElementById("topDomainsList"),
+    topCommandsList: document.getElementById("topCommandsList"),
+    topVoiceChannelsList: document.getElementById("topVoiceChannelsList"),
     karutaRecordsGrid: document.getElementById("karutaRecordsGrid"),
     lbTruong: document.getElementById("lbTruong"),
     topChannelsList: document.getElementById("topChannelsList"),
@@ -155,14 +162,18 @@
     return fallbackAvatar(name);
   }
 
-  function renderDailyChart(seriesAll, metric, rangeDays) {
+  function renderDailyChart(seriesAll, metric, rangeKey, monthlySeries) {
     const wrap = els.dailyChartWrap;
-    const series = (seriesAll || []).slice(-rangeDays);
+    const isMonthly = rangeKey === "monthly";
+    const rangeNum = isMonthly ? 24 : Number(rangeKey || 14);
+    const series = isMonthly ? (monthlySeries || []) : (seriesAll || []).slice(-rangeNum);
     if (els.dailyChartTitle) {
-      els.dailyChartTitle.textContent = `Hoạt động theo ngày (${rangeDays} ngày gần nhất)`;
+      els.dailyChartTitle.textContent = isMonthly
+        ? "Hoạt động theo tháng (Toàn lịch sử)"
+        : `Hoạt động theo ngày (${rangeNum} ngày gần nhất)`;
     }
     if (!series.length) {
-      wrap.innerHTML = `<div class="chart-empty">Chưa có dữ liệu hoạt động theo ngày.</div>`;
+      wrap.innerHTML = `<div class="chart-empty">Chưa có dữ liệu hoạt động.</div>`;
       return;
     }
 
@@ -198,8 +209,10 @@
       })
       .join("");
 
-    const labelStep = rangeDays <= 14 ? 3 : rangeDays <= 30 ? 6 : 18;
-    const dotRadius = rangeDays <= 14 ? 4 : rangeDays <= 30 ? 3 : 2.2;
+    const labelStep = isMonthly
+      ? Math.max(1, Math.ceil(series.length / 6))
+      : rangeNum <= 14 ? 3 : rangeNum <= 30 ? 6 : 18;
+    const dotRadius = isMonthly ? 3.5 : rangeNum <= 14 ? 4 : rangeNum <= 30 ? 3 : 2.2;
     const dots = points
       .map((p, idx) => {
         const showLabel = idx === 0 || idx === points.length - 1 || idx % labelStep === 0;
@@ -223,6 +236,33 @@
         ${dots}
       </svg>
     `;
+  }
+
+  function renderPairsList(container, pairs) {
+    if (!pairs || !pairs.length) {
+      container.innerHTML = `<div class="empty-state">Chưa có dữ liệu cặp đôi tương tác.</div>`;
+      return;
+    }
+    container.innerHTML = pairs
+      .map((p, idx) => {
+        const rank = idx + 1;
+        const posClass = rank <= 3 ? `top-${rank}` : "";
+        return `
+          <div class="rank-item">
+            <span class="rank-pos ${posClass}">#${rank}</span>
+            <span class="pair-avatars">
+              <img class="avatar-sm" src="${safeImg(p.avatar_a, p.name_a)}" alt="${esc(p.name_a)}" loading="lazy" />
+              <img class="avatar-sm" src="${safeImg(p.avatar_b, p.name_b)}" alt="${esc(p.name_b)}" loading="lazy" />
+            </span>
+            <div class="rank-info">
+              <div class="rank-name">${esc(p.name_a)} & ${esc(p.name_b)}</div>
+              <div class="rank-sub">Reply: ${fmtNumber(p.replies)} • Mention: ${fmtNumber(p.mentions)}</div>
+            </div>
+            <span class="rank-metric">${fmtNumber(p.total)} lượt</span>
+          </div>
+        `;
+      })
+      .join("");
   }
 
   function safeEmojiImg(url) {
@@ -437,6 +477,12 @@
           return (b.longest_streak || 0) - (a.longest_streak || 0) || b.active_days - a.active_days;
         case "emojis":
           return (b.total_emojis_used || 0) - (a.total_emojis_used || 0) || b.messages - a.messages;
+        case "reactions":
+          return (b.reactions_received || 0) - (a.reactions_received || 0) || b.messages - a.messages;
+        case "mentioned":
+          return (b.mentioned_count || 0) - (a.mentioned_count || 0) || b.messages - a.messages;
+        case "avg_words":
+          return (b.avg_words_per_msg || 0) - (a.avg_words_per_msg || 0) || b.messages - a.messages;
         case "media":
           return (b.media_total || 0) - (a.media_total || 0) || b.messages - a.messages;
         case "night":
@@ -652,6 +698,7 @@
         <span class="badge-soft">${esc(tenureBadge(m.days_in_server))}</span>
         <span class="badge-soft">${esc(m.chronotype || "Chưa xác định")}</span>
         ${m.favorite_channel ? `<span class="badge-soft">Kênh ruột: #${esc(m.favorite_channel)}</span>` : ""}
+        ${m.top_partner_name ? `<span class="badge-soft">Tương tác nhiều nhất: ${esc(m.top_partner_name)} (${fmtNumber(m.top_partner_count)})</span>` : ""}
       </div>
 
       <div class="modal-stats-grid">
@@ -666,14 +713,24 @@
           <div class="cell-sub">Hiện tại: ${fmtNumber(m.current_streak || 0)} • Kỷ lục: ${esc(bestDayText)}</div>
         </div>
         <div class="modal-stat">
-          <div class="modal-stat-label">Tổng tin nhắn đã gửi</div>
-          <div class="modal-stat-val">${fmtNumber(m.messages)}</div>
-          <div class="cell-sub">7 ngày qua: +${fmtNumber(m.messages_7d)} • Khuya: ${fmtNumber(m.night_messages || 0)}</div>
+          <div class="modal-stat-label">Tổng tin nhắn & Độ dài</div>
+          <div class="modal-stat-val">${fmtNumber(m.messages)} tin</div>
+          <div class="cell-sub">TB: ${Number(m.avg_words_per_msg || 0).toFixed(1)} từ/tin • Tổng: ${fmtNumber(c.word_count || 0)} từ</div>
         </div>
         <div class="modal-stat">
-          <div class="modal-stat-label">Thời gian Voice</div>
+          <div class="modal-stat-label">Voice & Stream</div>
           <div class="modal-stat-val">${esc(fmtVoice(m.voice_seconds))}</div>
-          <div class="cell-sub">Ngày hoạt động: ${fmtNumber(m.active_days)} ngày</div>
+          <div class="cell-sub">Stream: ${esc(fmtVoice(m.voice_stream_seconds || 0))} • ${fmtNumber(m.active_days)} ngày hoạt động</div>
+        </div>
+        <div class="modal-stat">
+          <div class="modal-stat-label">Reaction & Bị Tag</div>
+          <div class="modal-stat-val">${fmtNumber(m.reactions_received || 0)} nhận</div>
+          <div class="cell-sub">Thả: ${fmtNumber(m.reactions_given || 0)} • Bị tag: ${fmtNumber(m.mentioned_count || 0)} lần</div>
+        </div>
+        <div class="modal-stat">
+          <div class="modal-stat-label">Lệnh bot & Chỉnh sửa</div>
+          <div class="modal-stat-val">${fmtNumber(c.commands_used || 0)} lệnh</div>
+          <div class="cell-sub">Sửa: ${fmtNumber(c.edits_count || 0)} • Xóa: ${fmtNumber(c.deletes_count || 0)} • Dài nhất: ${fmtNumber(c.max_msg_chars || 0)} ký tự</div>
         </div>
       </div>
 
@@ -928,9 +985,18 @@
     if (s.active_days_total > 0) {
       dailyChips.push(`Tổng ngày hoạt động: ${fmtNumber(s.active_days_total)} ngày`);
     }
+    if (s.total_words > 0) {
+      dailyChips.push(`Tổng từ: ${fmtNumber(s.total_words)} (TB ${Number(s.avg_words_per_msg || 0).toFixed(1)} từ/tin)`);
+    }
+    if (s.total_reactions > 0) {
+      dailyChips.push(`Tổng reaction: ${fmtNumber(s.total_reactions)}`);
+    }
+    if ((s.joins_30d || 0) > 0 || (s.leaves_30d || 0) > 0) {
+      dailyChips.push(`30N qua: +${s.joins_30d} vào / -${s.leaves_30d} rời`);
+    }
     els.dailyHighlights.innerHTML = dailyChips.map((t) => `<span class="chip">${t}</span>`).join("");
 
-    renderDailyChart(data.charts.daily_90d || data.charts.daily, state.dailyMetric, state.dailyRange);
+    renderDailyChart(data.charts.daily_90d || data.charts.daily, state.dailyMetric, state.dailyRange, data.charts.monthly);
     renderHourlyChart(data.charts.hourly);
 
     // Weekday distribution
@@ -1086,6 +1152,62 @@
       "Chưa có dữ liệu sử dụng emoji."
     );
 
+    renderPairsList(els.lbPairs, data.leaderboards.pairs || []);
+
+    renderRankList(
+      els.lbReactions,
+      data.leaderboards.reactions || [],
+      (m) => `${fmtNumber(m.reactions_received)} react`,
+      (m) => `Đã thả: ${fmtNumber(m.reactions_given || 0)} • Kỷ lục 1 tin: ${fmtNumber((m.content || {}).max_msg_reactions || 0)}`,
+      "Chưa có dữ liệu reaction."
+    );
+
+    renderRankList(
+      els.lbMentioned,
+      data.leaderboards.mentioned || [],
+      (m) => `${fmtNumber(m.mentioned_count)} lần`,
+      (m) => m.top_partner_name ? `Hay nói chuyện với: ${m.top_partner_name}` : m.top_role,
+      "Chưa có dữ liệu lượt nhắc tên."
+    );
+
+    renderRankList(
+      els.lbWriters,
+      data.leaderboards.writers || [],
+      (m) => `${Number(m.avg_words_per_msg || 0).toFixed(1)} từ/tin`,
+      (m) => `Tổng: ${fmtNumber((m.content || {}).word_count || 0)} từ • Dài nhất: ${fmtNumber((m.content || {}).max_msg_chars || 0)} ký tự`,
+      "Cần ít nhất 20 tin nhắn để xếp hạng độ dài."
+    );
+
+    renderBarList(
+      els.topDomainsList,
+      data.charts.top_domains || [],
+      (d) => d.domain,
+      (d) => `${fmtNumber(d.count)} link`,
+      (d) => d.count,
+      null,
+      "Chưa có dữ liệu tên miền chia sẻ."
+    );
+
+    renderBarList(
+      els.topCommandsList,
+      data.charts.top_commands || [],
+      (c) => `/${c.command}`,
+      (c) => `${fmtNumber(c.count)} lần`,
+      (c) => c.count,
+      () => "#6ba884",
+      "Chưa ghi nhận lượt gọi lệnh slash."
+    );
+
+    renderBarList(
+      els.topVoiceChannelsList,
+      data.charts.top_voice_channels || [],
+      (v) => `Voice: ${v.channel_name}`,
+      (v) => fmtVoice(v.voice_seconds),
+      (v) => v.voice_seconds,
+      () => "#9b93c9",
+      "Chưa có dữ liệu phòng voice."
+    );
+
     renderKaruta(data.leaderboards.karuta || []);
 
     renderRankList(
@@ -1151,7 +1273,7 @@
       document.querySelectorAll("#dailyMetricControl .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
       state.dailyMetric = btn.dataset.metric;
       if (state.data) {
-        renderDailyChart(state.data.charts.daily_90d || state.data.charts.daily, state.dailyMetric, state.dailyRange);
+        renderDailyChart(state.data.charts.daily_90d || state.data.charts.daily, state.dailyMetric, state.dailyRange, state.data.charts.monthly);
       }
     });
   });
@@ -1159,9 +1281,9 @@
   document.querySelectorAll("#dailyRangeControl .seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.querySelectorAll("#dailyRangeControl .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
-      state.dailyRange = Number(btn.dataset.range || 14);
+      state.dailyRange = btn.dataset.range === "monthly" ? "monthly" : Number(btn.dataset.range || 14);
       if (state.data) {
-        renderDailyChart(state.data.charts.daily_90d || state.data.charts.daily, state.dailyMetric, state.dailyRange);
+        renderDailyChart(state.data.charts.daily_90d || state.data.charts.daily, state.dailyMetric, state.dailyRange, state.data.charts.monthly);
       }
     });
   });

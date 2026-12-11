@@ -1185,6 +1185,22 @@ body {
   background-color: var(--primary);
 }
 
+.sub-divider {
+  height: 1px;
+  background-color: var(--border);
+  margin: 14px 0;
+}
+
+.pair-avatars {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.pair-avatars img:last-child {
+  margin-left: -10px;
+}
+
 .empty-state {
   text-align: center;
   padding: 26px 12px;

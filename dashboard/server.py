@@ -190,22 +190,34 @@ class DashboardServer:
         (
             member_stats,
             daily_series_90,
+            monthly_series,
             daily_analytics,
             hourly_series,
             top_channels,
+            top_voice_channels,
             totals,
             content_totals,
             top_emojis,
+            top_domains,
+            top_commands,
+            top_pairs_raw,
+            member_flow,
         ) = await asyncio.to_thread(
             lambda: (
                 self.db.get_all_member_stats(guild.id),
                 self.db.get_guild_daily_series(guild.id, 90),
+                self.db.get_guild_monthly_series(guild.id, 24),
                 self.db.get_guild_daily_analytics(guild.id),
                 self.db.get_guild_hourly_series(guild.id),
                 self.db.get_public_channel_stats(guild.id, 8),
+                self.db.get_guild_top_voice_channels(guild.id, 8),
                 self.db.get_guild_totals(guild.id),
                 self.db.get_guild_content_totals(guild.id),
                 self.db.get_guild_top_emojis(guild.id, 12),
+                self.db.get_guild_top_domains(guild.id, 8),
+                self.db.get_guild_top_commands(guild.id, 8),
+                self.db.get_guild_top_pairs(guild.id, 10),
+                self.db.get_guild_member_flow_summary(guild.id, 30),
             )
         )
         daily_series = daily_series_90[-14:]
@@ -213,10 +225,17 @@ class DashboardServer:
         # Include live ongoing voice sessions into member voice totals for accuracy
         tracker_cog = self.bot.get_cog("ActivityTracker")
         live_voice_map: dict[int, int] = {}
+        live_stream_map: dict[int, int] = {}
         if tracker_cog is not None and hasattr(tracker_cog, "voice_sessions"):
-            for (g_id, u_id), started in list(tracker_cog.voice_sessions.items()):
-                if g_id == guild.id:
-                    live_voice_map[u_id] = max(0, int(now_ts - started))
+            for (g_id, u_id), sess in list(tracker_cog.voice_sessions.items()):
+                if g_id != guild.id:
+                    continue
+                if isinstance(sess, dict):
+                    live_voice_map[u_id] = max(0, int(now_ts - float(sess.get("started", now_ts))))
+                    if sess.get("stream_started"):
+                        live_stream_map[u_id] = max(0, int(now_ts - float(sess["stream_started"])))
+                else:
+                    live_voice_map[u_id] = max(0, int(now_ts - float(sess)))
 
         afk_ids = self._load_afk_ids()
         now_dt = datetime.now(timezone.utc)
@@ -293,8 +312,31 @@ class DashboardServer:
                 "replies": 0,
                 "mentions": 0,
                 "voice_msgs": 0,
+                "word_count": 0,
+                "char_count": 0,
+                "max_msg_chars": 0,
+                "reactions_received": 0,
+                "reactions_given": 0,
+                "max_msg_reactions": 0,
+                "edits_count": 0,
+                "deletes_count": 0,
+                "commands_used": 0,
+                "voice_sessions": 0,
+                "voice_stream_seconds": 0,
             }
             media_total = int(m_content.get("images", 0)) + int(m_content.get("videos", 0))
+            total_stream_sec = int(m_content.get("voice_stream_seconds", 0)) + live_stream_map.get(m.id, 0)
+
+            partner = stat.get("top_partner")
+            partner_name = None
+            partner_count = 0
+            if partner and partner.get("user_id"):
+                try:
+                    pm = guild.get_member(int(partner["user_id"]))
+                    partner_name = pm.display_name if pm else f"Member #{str(partner['user_id'])[-4:]}"
+                    partner_count = int(partner.get("count", 0))
+                except Exception:
+                    pass
 
             members_data.append(
                 {
@@ -314,6 +356,7 @@ class DashboardServer:
                     "messages": int(stat.get("message_count", 0)),
                     "messages_7d": int(stat.get("messages_7d", 0)),
                     "voice_seconds": total_voice_sec,
+                    "voice_stream_seconds": total_stream_sec,
                     "active_days": int(stat.get("active_days", 0)),
                     "longest_streak": int(stat.get("longest_streak", 0)),
                     "current_streak": int(stat.get("current_streak", 0)),
@@ -328,6 +371,12 @@ class DashboardServer:
                     "favorite_channel": stat.get("favorite_channel"),
                     "content": m_content,
                     "media_total": media_total,
+                    "avg_words_per_msg": float(stat.get("avg_words_per_msg", 0.0)),
+                    "mentioned_count": int(stat.get("mentioned_count", 0)),
+                    "reactions_received": int(m_content.get("reactions_received", 0)),
+                    "reactions_given": int(m_content.get("reactions_given", 0)),
+                    "top_partner_name": partner_name,
+                    "top_partner_count": partner_count,
                     "top_emojis": stat.get("top_emojis") or [],
                     "total_emojis_used": int(stat.get("total_emojis_used", 0)),
                 }
@@ -401,6 +450,43 @@ class DashboardServer:
             key=lambda x: x["total_emojis_used"],
             reverse=True,
         )[:10]
+        top_reactions = sorted(
+            [m for m in members_data if m["reactions_received"] > 0],
+            key=lambda x: x["reactions_received"],
+            reverse=True,
+        )[:10]
+        top_mentioned = sorted(
+            [m for m in members_data if m["mentioned_count"] > 0],
+            key=lambda x: x["mentioned_count"],
+            reverse=True,
+        )[:10]
+        top_writers = sorted(
+            [m for m in members_data if m["messages"] >= 20 and m["avg_words_per_msg"] > 0],
+            key=lambda x: x["avg_words_per_msg"],
+            reverse=True,
+        )[:10]
+        top_streamers = sorted(
+            [m for m in members_data if m["voice_stream_seconds"] > 0],
+            key=lambda x: x["voice_stream_seconds"],
+            reverse=True,
+        )[:10]
+
+        # Resolve display names for Top Interaction Pairs (Besties)
+        top_pairs = []
+        for p in top_pairs_raw:
+            ma = guild.get_member(int(p["user_a"]))
+            mb = guild.get_member(int(p["user_b"]))
+            top_pairs.append(
+                {
+                    "name_a": ma.display_name if ma else f"Member #{str(p['user_a'])[-4:]}",
+                    "avatar_a": ma.display_avatar.url if ma else None,
+                    "name_b": mb.display_name if mb else f"Member #{str(p['user_b'])[-4:]}",
+                    "avatar_b": mb.display_avatar.url if mb else None,
+                    "replies": p["replies"],
+                    "mentions": p["mentions"],
+                    "total": p["total"],
+                }
+            )
 
         # Chronotype distribution across active members
         chronotype_buckets = {
@@ -466,17 +552,30 @@ class DashboardServer:
                 "peak_day": daily_analytics.get("peak_day"),
                 "avg_daily_messages": daily_analytics.get("avg_daily_messages", 0.0),
                 "active_days_total": daily_analytics.get("active_days_total", 0),
+                "total_words": int(content_totals.get("word_count", 0)),
+                "avg_words_per_msg": (
+                    round(content_totals.get("word_count", 0) / totals["total_messages"], 1)
+                    if totals["total_messages"] > 0
+                    else 0.0
+                ),
+                "total_reactions": int(content_totals.get("reactions_received", 0)),
+                "joins_30d": member_flow.get("joins_30d", 0),
+                "leaves_30d": member_flow.get("leaves_30d", 0),
                 "backfill": backfill_info,
             },
             "members": members_data,
             "charts": {
                 "daily": daily_series,
                 "daily_90d": daily_series_90,
+                "monthly": monthly_series,
                 "weekdays": daily_analytics.get("weekdays", []),
                 "hourly": hourly_series,
                 "content": content_totals,
                 "chronotypes": chronotype_dist,
                 "top_emojis": top_emojis,
+                "top_domains": top_domains,
+                "top_commands": top_commands,
+                "top_voice_channels": top_voice_channels,
             },
             "leaderboards": {
                 "chatters": top_chatters,
@@ -488,6 +587,11 @@ class DashboardServer:
                 "streaks": top_streaks,
                 "best_days": top_best_days,
                 "emoji_users": top_emoji_users,
+                "reactions": top_reactions,
+                "mentioned": top_mentioned,
+                "writers": top_writers,
+                "streamers": top_streamers,
+                "pairs": top_pairs,
                 "channels": top_channels,
                 "karuta": karuta_records,
                 "truong": truong_top,
@@ -547,11 +651,22 @@ class DashboardServer:
                     "night_messages": entry["night_messages"],
                     "hourly": entry["hourly"],
                     "content": entry["content"],
+                    "avg_words_per_msg": entry.get("avg_words_per_msg", 0.0),
                     "favorite_channel": entry["favorite_channel"],
                     "top_emojis": entry.get("top_emojis", []),
                 }
             )
         recap["members"] = enriched_members
+        recap["top_pairs"] = [
+            {
+                "name_a": (guild.get_member(int(p["user_a"])).display_name if guild.get_member(int(p["user_a"])) else f"Member #{str(p['user_a'])[-4:]}"),
+                "name_b": (guild.get_member(int(p["user_b"])).display_name if guild.get_member(int(p["user_b"])) else f"Member #{str(p['user_b'])[-4:]}"),
+                "replies": p["replies"],
+                "mentions": p["mentions"],
+                "total": p["total"],
+            }
+            for p in recap.get("top_pairs", [])
+        ]
         recap["server_name"] = guild.name
         return web.json_response(recap, headers={"Cache-Control": "public, max-age=30"})
 

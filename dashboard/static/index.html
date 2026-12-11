@@ -162,6 +162,7 @@
                 <button class="seg-btn active" data-range="14" type="button">14N</button>
                 <button class="seg-btn" data-range="30" type="button">30N</button>
                 <button class="seg-btn" data-range="90" type="button">90N</button>
+                <button class="seg-btn" data-range="monthly" type="button">Tháng</button>
               </div>
               <div class="segmented-control" id="dailyMetricControl">
                 <button class="seg-btn active" data-metric="messages" type="button">Tin nhắn</button>
@@ -297,6 +298,9 @@
               <option value="messages_7d">Hoạt động 7 ngày qua</option>
               <option value="streak">Chuỗi ngày liên tiếp (Streak)</option>
               <option value="emojis">Dùng Emoji nhiều nhất</option>
+              <option value="reactions">Nhận Reaction nhiều nhất</option>
+              <option value="mentioned">Bị Tag nhiều nhất</option>
+              <option value="avg_words">Viết dài nhất (TB từ/tin)</option>
               <option value="media">Media (Ảnh/Video) nhiều nhất</option>
               <option value="night">Cú đêm (00h–04h) nhiều nhất</option>
               <option value="online">Đang Online trước</option>
@@ -423,6 +427,72 @@
             </div>
           </div>
           <div id="lbEmojiUsers" class="rank-list"></div>
+        </article>
+      </section>
+
+      <section class="grid-3-col">
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Cặp đôi tương tác nhiều nhất</h2>
+              <p class="panel-sub">Tổng lượt trả lời (reply) và nhắc tên qua lại</p>
+            </div>
+          </div>
+          <div id="lbPairs" class="rank-list"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>BXH Nhận Reaction nhiều nhất</h2>
+              <p class="panel-sub">Thành viên được thả cảm xúc nhiều nhất</p>
+            </div>
+          </div>
+          <div id="lbReactions" class="rank-list"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>BXH Bị Tag nhiều nhất</h2>
+              <p class="panel-sub">Thành viên được nhắc tên (@mention) nhiều nhất</p>
+            </div>
+          </div>
+          <div id="lbMentioned" class="rank-list"></div>
+        </article>
+      </section>
+
+      <section class="grid-3-col">
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>BXH Viết dài nhất (TB từ/tin)</h2>
+              <p class="panel-sub">Tính cho thành viên có từ 20 tin nhắn trở lên</p>
+            </div>
+          </div>
+          <div id="lbWriters" class="rank-list"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Top Nền tảng / Tên miền chia sẻ</h2>
+              <p class="panel-sub">Chỉ thống kê tên miền gốc, không lưu đường dẫn link</p>
+            </div>
+          </div>
+          <div id="topDomainsList" class="bar-list"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Top Lệnh Bot & Phòng Voice</h2>
+              <p class="panel-sub">Lệnh được gọi nhiều nhất và phòng voice sôi nổi</p>
+            </div>
+          </div>
+          <div id="topCommandsList" class="bar-list"></div>
+          <div class="sub-divider"></div>
+          <div id="topVoiceChannelsList" class="bar-list"></div>
         </article>
       </section>
 
