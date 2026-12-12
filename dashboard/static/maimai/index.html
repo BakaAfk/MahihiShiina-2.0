@@ -1,0 +1,1019 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>mimiHub</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/maimai/static/styles.css" />
+</head>
+<body>
+  <!-- Top Navigation -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-logo">DX</div>
+        <div>
+          <div class="brand-title">mimiHub <span class="badge-v2">V2</span></div>
+          <div class="brand-sub">idk what to put here</div>
+        </div>
+      </div>
+
+      <!-- Main App Navigation -->
+      <nav class="main-nav" id="mainNav">
+        <button class="nav-tab active" data-view="recommender" type="button">B50 Recommender</button>
+        <button class="nav-tab" data-view="roulette" type="button">Roulette &amp; Dan</button>
+        <button class="nav-tab" data-view="tournament" type="button">Tournament 1v1</button>
+        <button class="nav-tab" data-view="trainer" type="button">Skillset Trainer</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <a href="/" class="btn btn-ghost btn-sm" title="Quay lại Discord Server Dashboard">← Dashboard</a>
+        <button id="btnModelInfo" class="btn btn-ghost btn-sm" title="Xem thống kê model V2 vs V1" type="button">
+          <span class="dot-live"></span>
+          <span id="modelStatusText">Model V2 Ready</span>
+        </button>
+        <button id="btnOpenSegaTop" class="btn btn-sega btn-sm" type="button">
+          Fetch SEGA NET
+        </button>
+        <button id="btnDemoTop" class="btn btn-secondary btn-sm" type="button">B50 mẫu</button>
+        <label class="btn btn-primary btn-sm upload-btn-label">
+          <span>Upload JSON</span>
+          <input type="file" id="fileInputTop" accept=".json,application/json" hidden />
+        </label>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Loading Overlay -->
+    <div id="loadingBar" class="loading-bar hidden">
+      <div class="spinner"></div>
+      <span id="loadingText">Đang phân tích B50 và chạy mô hình Hybrid V2...</span>
+    </div>
+
+    <!-- ================================================================ -->
+    <!-- VIEW 1: B50 RECOMMENDER V2                                       -->
+    <!-- ================================================================ -->
+    <div id="recommenderView">
+      <!-- Hero / Upload Section -->
+      <section id="uploadHero" class="hero-card">
+        <div class="hero-content">
+          <div class="hero-eyebrow">MAIMAI DX AI RECOMMENDER</div>
+          <h1>Gợi ý chart maimai chuẩn <span class="text-gradient">Skillset &amp; B50</span></h1>
+          <p class="hero-desc">
+            Lấy trực tiếp dữ liệu từ <strong>SEGA maimai DX NET</strong> hoặc upload file B50 export từ <strong>DXRating.net</strong> (<code>dsht_...</code> / legacy).
+            Hệ thống V2 kết hợp <strong>EASE<sup>R</sup> trên 366k+ người chơi</strong> với <strong>Cold-Start Bridge</strong> để gợi ý chuẩn cả <strong>B35</strong> lẫn <strong>B15 mới nhất</strong>.
+          </p>
+
+          <div id="dropZone" class="dropzone">
+            <div class="dropzone-icon">↑</div>
+            <div class="dropzone-title">Kéo thả file B50 JSON vào đây hoặc chọn nguồn dữ liệu</div>
+            <div class="dropzone-sub">Hỗ trợ SEGA DX NET trực tiếp, DXRating (<code>dsht_...</code>), legacy <code>__dxrt__</code>, JSON tùy chỉnh</div>
+            <div class="dropzone-actions">
+              <button id="btnOpenSegaHero" class="btn btn-sega" type="button">
+                Fetch từ SEGA NET
+              </button>
+              <label class="btn btn-primary">
+                Chọn file JSON
+                <input type="file" id="fileInputHero" accept=".json,application/json" hidden />
+              </label>
+              <button id="btnDemoHero" class="btn btn-secondary" type="button">
+                Thử ngay B50 mẫu (14.2k)
+              </button>
+              <button id="btnTogglePaste" class="btn btn-ghost" type="button">
+                Dán JSON
+              </button>
+            </div>
+          </div>
+
+          <div id="pasteBox" class="paste-box hidden">
+            <textarea id="pasteInput" rows="5" placeholder='[{"sheetId":"dsht_ajehnyatxy","achievementRate":100.5602}, ...]'></textarea>
+            <div class="paste-actions">
+              <button id="btnSubmitPaste" class="btn btn-primary btn-sm" type="button">Phân tích JSON</button>
+              <button id="btnCancelPaste" class="btn btn-ghost btn-sm" type="button">Đóng</button>
+            </div>
+          </div>
+
+          <div id="uploadError" class="alert-error hidden"></div>
+        </div>
+      </section>
+
+      <!-- Main Dashboard (hidden until B50 loaded) -->
+      <div id="dashboard" class="hidden">
+        <!-- SEGA Synced Banner (optional) -->
+        <div id="segaSyncBanner" class="sega-banner hidden">
+          <div class="sega-banner-left">
+            <span class="pill pill-sega">SEGA DX NET SYNCED</span>
+            <strong id="segaPlayerName">-</strong>
+            <span id="segaHistorySummary" class="sega-banner-meta"></span>
+          </div>
+          <button id="btnGoRouletteFromBanner" class="btn btn-secondary btn-sm" type="button">
+            Mở Roulette với lịch sử đã chơi →
+          </button>
+        </div>
+
+        <!-- Player Overview Grid -->
+        <section class="overview-grid">
+          <!-- Rating & Coverage Card -->
+          <div class="panel rating-panel">
+            <div class="panel-header">
+              <span class="panel-title">Hồ sơ người chơi</span>
+              <div class="server-pill-group">
+                <span id="playerServerBadge" class="pill pill-cyan">INTL</span>
+                <span id="playerB15VerBadge" class="pill pill-magenta">CiRCLE</span>
+              </div>
+            </div>
+
+            <div class="rating-hero">
+              <div class="rating-main">
+                <div class="rating-label">TOTAL DX RATING</div>
+                <div id="totalRatingVal" class="rating-number">14,216</div>
+                <div id="ratingTierBadge" class="tier-badge">Gold</div>
+              </div>
+              <div class="rating-splits">
+                <div class="split-box">
+                  <div class="split-head">B35 (Cũ)</div>
+                  <div id="b35Total" class="split-val">10,034</div>
+                  <div id="b35Range" class="split-meta">Floor 281 · Avg 286.7 · Max 298</div>
+                </div>
+                <div class="split-box split-b15">
+                  <div class="split-head">B15 (Mới)</div>
+                  <div id="b15Total" class="split-val">4,182</div>
+                  <div id="b15Range" class="split-meta">Floor 264 · Avg 278.8 · Max 296</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- V2 Cold-Start Bridge Coverage -->
+            <div class="coverage-box">
+              <div class="coverage-top">
+                <span>Độ phủ B50 (V2 Cold-Start Bridge)</span>
+                <strong id="coverageSummary">50/50 active</strong>
+              </div>
+              <div class="coverage-bar">
+                <div id="covBarHist" class="cov-hist" style="width: 52%"></div>
+                <div id="covBarNew" class="cov-new" style="width: 48%"></div>
+              </div>
+              <div class="coverage-legend">
+                <span><i class="swatch swatch-hist"></i> <span id="covHistLabel">26 chart trong dataset cũ</span></span>
+                <span><i class="swatch swatch-new"></i> <span id="covNewLabel">24 chart mới được V2 Bridge xử lý</span></span>
+              </div>
+            </div>
+
+            <div class="quick-stats-row">
+              <div class="qstat">
+                <div class="qstat-label">Level B50</div>
+                <div id="statLevelRange" class="qstat-val">12.5 – 13.8</div>
+              </div>
+              <div class="qstat">
+                <div class="qstat-label">BPM quen tay</div>
+                <div id="statBpm" class="qstat-val">180 BPM</div>
+              </div>
+              <div class="qstat">
+                <div class="qstat-label">Tiềm năng Top 5 B15</div>
+                <div id="statB15Gain" class="qstat-val text-green">+166</div>
+              </div>
+              <div class="qstat">
+                <div class="qstat-label">Tiềm năng Top 5 B35</div>
+                <div id="statB35Gain" class="qstat-val text-cyan">+97</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Skillset DNA Card -->
+          <div class="panel skillset-panel">
+            <div class="panel-header">
+              <span class="panel-title">Skillset DNA</span>
+              <span id="difficultyStyleBadge" class="pill pill-gold">Balanced</span>
+            </div>
+
+            <div class="subsection-label">Pattern &amp; Phong cách nổi bật (so với mặt bằng cùng level)</div>
+            <div id="skillTagBars" class="skill-bars"></div>
+
+            <div class="subsection-label" style="margin-top: 14px;">Phân bố loại Note (% so với trung bình)</div>
+            <div id="noteProfileBars" class="note-profile-grid"></div>
+
+            <div class="designer-row">
+              <span class="subsection-label" style="margin:0;">Note Designer hợp gu:</span>
+              <div id="topDesigners" class="designer-chips"></div>
+            </div>
+          </div>
+
+          <!-- Skill Curve Card -->
+          <div class="panel curve-panel">
+            <div class="panel-header">
+              <span class="panel-title">Skill Curve (Isotonic trên 50/50 chart)</span>
+              <div class="curve-legend">
+                <span><i class="dot-b35"></i> B35</span>
+                <span><i class="dot-b15"></i> B15</span>
+                <span><i class="dot-curve"></i> Dự đoán</span>
+              </div>
+            </div>
+            <div id="skillCurveContainer" class="curve-svg-wrap"></div>
+            <div id="curveTooltip" class="curve-tooltip hidden"></div>
+            <div class="b50-toggle-row">
+              <button id="btnToggleB50" class="btn btn-ghost btn-sm" type="button">
+                Xem danh sách B50 của bạn (50 chart) ▾
+              </button>
+              <span id="latencyBadge" class="latency-badge">~150ms</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Collapsible Player B50 Drawer -->
+        <section id="b50Drawer" class="panel b50-drawer hidden">
+          <div class="panel-header">
+            <span class="panel-title">B50 hiện tại của bạn</span>
+            <div class="drawer-tabs">
+              <button class="dtab active" data-b50tab="b15" type="button">B15 (<span id="b50B15Count">15</span>)</button>
+              <button class="dtab" data-b50tab="b35" type="button">B35 (<span id="b50B35Count">35</span>)</button>
+            </div>
+          </div>
+          <div id="b50Grid" class="b50-mini-grid"></div>
+        </section>
+
+        <!-- Recommendation Controls -->
+        <section class="panel controls-panel">
+          <div class="pool-tabs" id="poolTabs">
+            <button class="pool-tab active" data-pool="all" type="button">
+              Tất cả gợi ý <span id="cntAll" class="tab-count">0</span>
+            </button>
+            <button class="pool-tab" data-pool="b15" type="button">
+              B15 (Version mới) <span id="cntB15" class="tab-count tab-count-pink">0</span>
+            </button>
+            <button class="pool-tab" data-pool="b35" type="button">
+              B35 (Version cũ) <span id="cntB35" class="tab-count tab-count-cyan">0</span>
+            </button>
+            <button class="pool-tab" data-pool="coldstart" type="button">
+              Chart mới (Cold-Start) <span id="cntNew" class="tab-count tab-count-gold">0</span>
+            </button>
+          </div>
+
+          <div class="filters-row">
+            <div class="control-group">
+              <label>Chế độ gợi ý</label>
+              <div class="segmented" id="modeSegmented">
+                <button class="seg-btn active" data-mode="balanced" type="button">Cân bằng</button>
+                <button class="seg-btn" data-mode="rating_farm" type="button">Cày Rating</button>
+                <button class="seg-btn" data-mode="skillset_push" type="button">Chuẩn Skillset</button>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <label for="serverSelect">Server / B15</label>
+              <select id="serverSelect" class="input-select">
+                <option value="auto">Tự động nhận diện</option>
+                <option value="intl">INTL (CiRCLE / CiRCLE+)</option>
+                <option value="jp">JP (MAGiCAL)</option>
+                <option value="usa">USA (CiRCLE / CiRCLE+)</option>
+                <option value="cn">CN (PRiSM / PRiSM+)</option>
+                <option value="all">Tất cả server</option>
+              </select>
+            </div>
+
+            <div class="control-group">
+              <label>Khoảng Level</label>
+              <div class="level-inputs">
+                <input type="number" id="lvMin" step="0.1" min="1" max="15" placeholder="Min" class="input-num" />
+                <span>–</span>
+                <input type="number" id="lvMax" step="0.1" min="1" max="15" placeholder="Max" class="input-num" />
+              </div>
+            </div>
+
+            <div class="control-group control-search">
+              <label for="searchInput">Tìm bài / Nghệ sĩ / Designer</label>
+              <input type="text" id="searchInput" class="input-text" placeholder="VD: Cthugha, Jack, サファ太..." />
+            </div>
+          </div>
+
+          <div class="filters-row-2">
+            <div class="diff-chips" id="diffChips">
+              <button class="dchip active" data-diff="expert" type="button">EXPERT</button>
+              <button class="dchip active" data-diff="master" type="button">MASTER</button>
+              <button class="dchip active" data-diff="remaster" type="button">Re:MASTER</button>
+              <button class="dchip" data-diff="advanced" type="button">ADVANCED</button>
+              <button class="dchip" data-diff="basic" type="button">BASIC</button>
+            </div>
+
+            <div class="right-toggles">
+              <label class="checkbox-pill">
+                <input type="checkbox" id="chkPositiveOnly" />
+                <span>Chỉ hiện chart tăng Rating (&gt;0)</span>
+              </label>
+              <button id="btnToggleTagFilter" class="btn btn-ghost btn-sm" type="button">
+                Lọc theo Pattern Tag (<span id="activeTagCount">0</span>) ▾
+              </button>
+              <button id="btnResetFilters" class="btn btn-ghost btn-sm" type="button">Đặt lại</button>
+            </div>
+          </div>
+
+          <div id="tagFilterDrawer" class="tag-filter-drawer hidden">
+            <div class="tag-filter-hint">Bấm 1 lần để <strong>Bắt buộc có</strong> (xanh), bấm lần 2 để <strong>Loại trừ</strong> (đỏ), lần 3 để bỏ chọn:</div>
+            <div id="tagFilterChips" class="tag-filter-chips"></div>
+          </div>
+        </section>
+
+        <!-- Results Header -->
+        <div class="results-meta-bar">
+          <div id="resultsCountText">Đang hiển thị 0 chart gợi ý</div>
+          <div class="results-hint">Bấm vào bất kỳ chart nào để xem chi tiết cấu trúc note &amp; chart tương tự</div>
+        </div>
+
+        <!-- Recommendation Cards Grid -->
+        <section id="recGrid" class="rec-grid"></section>
+
+        <div id="emptyState" class="empty-state hidden">
+          <div class="empty-icon">♪</div>
+          <h3>Không tìm thấy chart nào khớp bộ lọc hiện tại</h3>
+          <p>Thử mở rộng khoảng Level, bỏ tick "Chỉ hiện chart tăng Rating", hoặc đặt lại bộ lọc Tag.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================================================================ -->
+    <!-- VIEW 2: ROULETTE & DAN SIMULATOR                                 -->
+    <!-- ================================================================ -->
+    <div id="rouletteView" class="hidden">
+      <!-- Sub-navigation -->
+      <div class="subview-header">
+        <div class="subview-tabs" id="rouletteSubTabs">
+          <button class="subview-tab active" data-subview="random" type="button">
+            Random Roulette
+          </button>
+          <button class="subview-tab" data-subview="dan" type="button">
+            Giả lập Dan (段位認定)
+          </button>
+        </div>
+
+        <div class="history-status-pill" id="rouletteHistoryPill">
+          <span class="dot-warn"></span>
+          <span id="rouletteHistoryText">Chưa nạp B50 / lịch sử chơi — bộ lọc Đã chơi/Chưa chơi cần dữ liệu</span>
+          <button id="btnRouletteSyncSega" class="btn btn-sega btn-sm" type="button">Fetch SEGA</button>
+        </div>
+      </div>
+
+      <!-- SUB-VIEW A: RANDOM ROULETTE -->
+      <section id="rouletteRandomPanel">
+        <div class="panel roulette-controls">
+          <div class="roulette-top-bar">
+            <div class="control-group">
+              <label>Số bài quay (N)</label>
+              <div class="count-pills" id="rCountPills">
+                <button class="cpill" data-count="1" type="button">1</button>
+                <button class="cpill" data-count="3" type="button">3</button>
+                <button class="cpill active" data-count="4" type="button">4 (1 Credit)</button>
+                <button class="cpill" data-count="6" type="button">6</button>
+                <button class="cpill" data-count="8" type="button">8</button>
+                <input type="number" id="rCountInput" min="1" max="12" value="4" class="input-num input-num-sm" />
+              </div>
+            </div>
+
+            <div class="control-group">
+              <label>Mức độ khó nhanh</label>
+              <div class="lv-presets" id="rLvPresets">
+                <button class="lvp-btn" data-min="11.0" data-max="12.5" type="button">11 – 12</button>
+                <button class="lvp-btn" data-min="12.5" data-max="13.5" type="button">12+ – 13</button>
+                <button class="lvp-btn active" data-min="13.0" data-max="13.9" type="button">13 – 13+</button>
+                <button class="lvp-btn" data-min="13.6" data-max="14.5" type="button">13+ – 14</button>
+                <button class="lvp-btn" data-min="14.0" data-max="15.0" type="button">14 – 15</button>
+                <button class="lvp-btn lvp-b50" id="btnLvFromB50" type="button">★ Theo B50</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="filters-row" style="margin-top: 12px;">
+            <div class="control-group">
+              <label>Khoảng Level</label>
+              <div class="level-inputs">
+                <input type="number" id="rLvMin" step="0.1" min="1" max="15" value="13.0" class="input-num" />
+                <span>–</span>
+                <input type="number" id="rLvMax" step="0.1" min="1" max="15" value="13.9" class="input-num" />
+              </div>
+            </div>
+
+            <div class="control-group">
+              <label for="rPlayStatus">Trạng thái chơi</label>
+              <select id="rPlayStatus" class="input-select">
+                <option value="all">Tất cả chart</option>
+                <option value="unplayed">Chưa chơi (Unplayed)</option>
+                <option value="played">Đã chơi (Played)</option>
+                <option value="played_below_sss">Đã chơi · Chưa đạt SSS (&lt;100%)</option>
+                <option value="played_below_sssp">Đã chơi · Chưa đạt SSS+ (&lt;100.5%)</option>
+                <option value="played_not_fc">Đã chơi · Chưa Full Combo</option>
+                <option value="in_b50">Chỉ lấy trong B50</option>
+              </select>
+            </div>
+
+            <div class="control-group">
+              <label for="rServer">Server</label>
+              <select id="rServer" class="input-select">
+                <option value="intl">INTL</option>
+                <option value="jp">JP</option>
+                <option value="usa">USA</option>
+                <option value="cn">CN</option>
+                <option value="all">Tất cả</option>
+              </select>
+            </div>
+
+            <div class="control-group">
+              <label for="rPool">Pool / Version</label>
+              <select id="rPool" class="input-select">
+                <option value="all">Tất cả Pool</option>
+                <option value="b15">Chỉ B15 (Version mới)</option>
+                <option value="b35">Chỉ B35 (Version cũ)</option>
+                <option value="coldstart">Chỉ bài mới (Post-dataset)</option>
+              </select>
+            </div>
+
+            <div class="control-group">
+              <label for="rVersion">Version cụ thể</label>
+              <select id="rVersion" class="input-select">
+                <option value="">Mọi version</option>
+              </select>
+            </div>
+
+            <div class="control-group">
+              <label for="rCategory">Thể loại</label>
+              <select id="rCategory" class="input-select">
+                <option value="">Mọi thể loại</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="filters-row-2" style="margin-top: 6px;">
+            <div class="diff-chips" id="rDiffChips">
+              <button class="dchip active" data-diff="expert" type="button">EXPERT</button>
+              <button class="dchip active" data-diff="master" type="button">MASTER</button>
+              <button class="dchip active" data-diff="remaster" type="button">Re:MASTER</button>
+              <button class="dchip" data-diff="advanced" type="button">ADVANCED</button>
+              <button class="dchip" data-diff="basic" type="button">BASIC</button>
+            </div>
+
+            <div class="right-toggles">
+              <div class="segmented segmented-sm" id="rTypeSeg">
+                <button class="seg-btn active" data-rtype="all" type="button">DX+STD</button>
+                <button class="seg-btn" data-rtype="dx" type="button">DX</button>
+                <button class="seg-btn" data-rtype="std" type="button">STD</button>
+              </div>
+              <label class="checkbox-pill">
+                <input type="checkbox" id="rNoDupSong" checked />
+                <span>Không trùng bài</span>
+              </label>
+              <label class="checkbox-pill" title="Tăng tỷ lệ ra các bài hợp gu Skillset B50 của bạn">
+                <input type="checkbox" id="rWeightedSkill" />
+                <span>Ưu tiên hợp Skillset</span>
+              </label>
+              <button id="btnRToggleTags" class="btn btn-ghost btn-sm" type="button">
+                Pattern Tag (<span id="rActiveTagCount">0</span>) ▾
+              </button>
+            </div>
+          </div>
+
+          <div id="rTagDrawer" class="tag-filter-drawer hidden">
+            <div class="tag-filter-hint">Bấm 1 lần: <strong>Bắt buộc có</strong> (xanh) · Lần 2: <strong>Cấm ra tag này</strong> (đỏ) · Lần 3: Bỏ chọn</div>
+            <div id="rTagChips" class="tag-filter-chips"></div>
+          </div>
+
+          <div class="roulette-action-bar">
+            <div class="roulette-spin-btns">
+              <button id="btnSpinRoulette" class="btn btn-spin" type="button">
+                Quay Roulette
+              </button>
+              <button id="btnRerollUnlocked" class="btn btn-secondary" type="button" title="Giữ nguyên các bài đã bấm Khóa và quay lại các bài còn lại">
+                ↻ Quay lại ô chưa khóa
+              </button>
+              <button id="btnUnlockAll" class="btn btn-ghost btn-sm" type="button">
+                Mở khóa hết
+              </button>
+            </div>
+            <div class="roulette-meta-right">
+              <span id="rPoolInfo" class="r-pool-badge">Sẵn sàng quay từ 7,332 chart</span>
+              <button id="btnCopyTracklist" class="btn btn-ghost btn-sm" type="button">Copy Tracklist</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Roulette Results -->
+        <div id="rouletteGrid" class="roulette-grid"></div>
+        <div id="rouletteEmpty" class="empty-state hidden">
+          <div class="empty-icon">🎲</div>
+          <h3>Không đủ chart khớp bộ lọc để quay</h3>
+          <p>Thử nới lỏng khoảng Level, đổi Trạng thái chơi về "Tất cả chart", hoặc bỏ bớt Pattern Tag.</p>
+        </div>
+      </section>
+
+      <!-- SUB-VIEW B: DAN SIMULATOR (段位認定) -->
+      <section id="rouletteDanPanel" class="hidden">
+        <div class="panel dan-setup-panel">
+          <div class="panel-header">
+            <span class="panel-title">Chọn Đoạn vị (段位認定 / Class Course)</span>
+            <span class="pill pill-magenta">4 Tracks · LIFE Gauge</span>
+          </div>
+
+          <div id="danPresetGrid" class="dan-preset-grid"></div>
+
+          <!-- Custom Dan Config (visible only when preset == custom) -->
+          <div id="customDanBox" class="custom-dan-box hidden">
+            <div class="filters-row" style="margin:0;">
+              <div class="control-group">
+                <label>Level Track 1 → Boss Track 4</label>
+                <div class="level-inputs">
+                  <input type="number" id="cDanLvStart" step="0.1" min="1" max="15" value="12.5" class="input-num" />
+                  <span>→</span>
+                  <input type="number" id="cDanLvEnd" step="0.1" min="1" max="15" value="13.5" class="input-num" />
+                </div>
+              </div>
+              <div class="control-group">
+                <label for="cDanLife">LIFE khởi đầu</label>
+                <input type="number" id="cDanLife" min="10" max="999" value="50" class="input-num" />
+              </div>
+              <div class="control-group">
+                <label for="cDanRec">Hồi LIFE mỗi bài</label>
+                <input type="number" id="cDanRec" min="0" max="200" value="10" class="input-num" />
+              </div>
+              <div class="control-group">
+                <label for="cDanDmg">Luật trừ LIFE</label>
+                <select id="cDanDmg" class="input-select">
+                  <option value="relaxed">Dễ (GR 0 / GD -2 / MS -5)</option>
+                  <option value="standard" selected>Chuẩn (GR -1 / GD -2 / MS -5)</option>
+                  <option value="strict">Khó (GR -1 / GD -3 / MS -5)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="dan-options-bar">
+            <div class="filters-row" style="margin:0;flex:1;">
+              <div class="control-group">
+                <label for="danThemeSelect">Chủ đề khóa Dan</label>
+                <select id="danThemeSelect" class="input-select"></select>
+              </div>
+              <div class="control-group">
+                <label for="danPlayStatus">Lọc trạng thái chơi</label>
+                <select id="danPlayStatus" class="input-select">
+                  <option value="all">Tất cả chart</option>
+                  <option value="unplayed">Ưu tiên bài chưa chơi</option>
+                  <option value="played">Chỉ bài đã chơi</option>
+                </select>
+              </div>
+              <div class="control-group">
+                <label for="danServerSelect">Server</label>
+                <select id="danServerSelect" class="input-select">
+                  <option value="intl">INTL</option>
+                  <option value="jp">JP</option>
+                  <option value="all">Tất cả</option>
+                </select>
+              </div>
+            </div>
+            <button id="btnGenerateDan" class="btn btn-spin" type="button">
+              Tạo khóa Dan (4 Tracks)
+            </button>
+          </div>
+        </div>
+
+        <!-- Dan Active Stage -->
+        <div id="danStage" class="hidden">
+          <div class="panel dan-banner-panel">
+            <div class="dan-banner-top">
+              <div>
+                <div class="dan-course-title" id="danCourseName">七段 (7th Dan)</div>
+                <div class="dan-course-sub" id="danCourseSub">Master 13 – 13+ nền tảng · LIFE 50 (+10/track)</div>
+              </div>
+              <div class="dan-verdict-wrap">
+                <div id="danVerdictBadge" class="dan-verdict verdict-pass">合格 PASS</div>
+                <div class="dan-life-text">LIFE: <strong id="danLifeRemain">50</strong> / <span id="danLifeMax">50</span></div>
+              </div>
+            </div>
+
+            <div class="dan-life-bar-track">
+              <div id="danLifeBarFill" class="dan-life-bar-fill" style="width: 100%"></div>
+            </div>
+
+            <div class="dan-sim-toolbar">
+              <div class="dan-rules-pills" id="danRulesPills"></div>
+              <div class="dan-sim-actions">
+                <button id="btnDanAiSim" class="btn btn-secondary btn-sm" type="button">Mô phỏng theo Skill Curve</button>
+                <button id="btnDanResetSim" class="btn btn-ghost btn-sm" type="button">↺ Đặt lại GREAT/GOOD/MISS</button>
+                <button id="btnDanCopy" class="btn btn-ghost btn-sm" type="button">Copy Dan Course</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="danTracksGrid" class="dan-tracks-grid"></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ================================================================ -->
+    <!-- VIEW 3: TOURNAMENT MODE 1v1 (INTERLEAVED POOL + BAN/PICK + SEGA) -->
+    <!-- ================================================================ -->
+    <div id="tournamentView" class="hidden">
+      <div class="t-players-grid">
+        <!-- Player A Card -->
+        <div class="panel t-player-card t-player-a">
+          <div class="t-player-head">
+            <span class="pill pill-cyan">PLAYER A</span>
+            <span id="tStatusA" class="t-status-tag">Chưa nạp dữ liệu</span>
+          </div>
+          <div class="t-player-name-row">
+            <input type="text" id="tNameA" class="input-text t-name-input" value="Player A" placeholder="Tên Player A" />
+          </div>
+          <div id="tSummaryA" class="t-player-meta">Nạp SEGA NET hoặc B50 JSON để tạo pool đan xen chuẩn trình độ</div>
+          <div class="t-player-actions">
+            <button id="btnTSegaA" class="btn btn-sega btn-sm" type="button">Kết nối SEGA</button>
+            <label class="btn btn-secondary btn-sm">
+              Upload JSON
+              <input type="file" id="tFileA" accept=".json,application/json" hidden />
+            </label>
+            <button id="btnTUseCurrentA" class="btn btn-ghost btn-sm" type="button">Dùng hồ sơ hiện tại</button>
+          </div>
+        </div>
+
+        <!-- Player B Card -->
+        <div class="panel t-player-card t-player-b">
+          <div class="t-player-head">
+            <span class="pill pill-magenta">PLAYER B</span>
+            <span id="tStatusB" class="t-status-tag">Chưa nạp dữ liệu</span>
+          </div>
+          <div class="t-player-name-row">
+            <input type="text" id="tNameB" class="input-text t-name-input" value="Player B" placeholder="Tên Player B" />
+          </div>
+          <div id="tSummaryB" class="t-player-meta">Nạp SEGA NET hoặc B50 JSON của đối thủ (hoặc dùng B50 mẫu để thử)</div>
+          <div class="t-player-actions">
+            <button id="btnTSegaB" class="btn btn-sega btn-sm" type="button">Kết nối SEGA</button>
+            <label class="btn btn-secondary btn-sm">
+              Upload JSON
+              <input type="file" id="tFileB" accept=".json,application/json" hidden />
+            </label>
+            <button id="btnTDemoB" class="btn btn-ghost btn-sm" type="button">Nạp B50 mẫu</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tournament Pool Setup -->
+      <section class="panel t-setup-panel">
+        <div class="filters-row" style="margin-bottom:10px;">
+          <div class="control-group">
+            <label>Kích thước Pool (1/4 A · 1/4 B · 1/2 Giao thoa)</label>
+            <div class="segmented" id="tPoolSizeSeg">
+              <button class="seg-btn active" data-psize="8" type="button">Pool 8 (2·2·4)</button>
+              <button class="seg-btn" data-psize="10" type="button">Pool 10</button>
+              <button class="seg-btn" data-psize="12" type="button">Pool 12 (3·3·6)</button>
+              <button class="seg-btn" data-psize="9" type="button">Pool 9</button>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <label>Thể thức đấu</label>
+            <div class="segmented" id="tBestOfSeg">
+              <button class="seg-btn active" data-format="credit4" type="button">1 Credit (4 bài)</button>
+              <button class="seg-btn" data-format="bo3" type="button">Bo3 (3 bài)</button>
+              <button class="seg-btn" data-format="bo5" type="button">Bo5 (5 bài)</button>
+              <button class="seg-btn" data-format="bo7" type="button">Bo7 (7 bài)</button>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <label>Lượt đi trước</label>
+            <div class="level-inputs">
+              <select id="tFirstPlayer" class="input-select">
+                <option value="A">Player A đi trước</option>
+                <option value="B">Player B đi trước</option>
+              </select>
+              <button id="btnTCoinFlip" class="btn btn-ghost btn-sm" type="button">Tung đồng xu</button>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <label>Khoảng Level (trống = tự khớp A &amp; B)</label>
+            <div class="level-inputs">
+              <input type="number" id="tLvMin" step="0.1" min="1" max="15" placeholder="Auto" class="input-num" />
+              <span>–</span>
+              <input type="number" id="tLvMax" step="0.1" min="1" max="15" placeholder="Auto" class="input-num" />
+            </div>
+          </div>
+
+          <div class="control-group">
+            <label for="tServer">Server</label>
+            <select id="tServer" class="input-select">
+              <option value="intl">INTL</option>
+              <option value="jp">JP</option>
+              <option value="all">Tất cả</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="filters-row-2">
+          <div class="diff-chips" id="tDiffChips">
+            <button class="dchip active" data-diff="expert" type="button">EXPERT</button>
+            <button class="dchip active" data-diff="master" type="button">MASTER</button>
+            <button class="dchip active" data-diff="remaster" type="button">Re:MASTER</button>
+            <button class="dchip" data-diff="advanced" type="button">ADVANCED</button>
+          </div>
+
+          <div class="right-toggles">
+            <label class="checkbox-pill">
+              <input type="checkbox" id="tBlindPool" />
+              <span>Ẩn nhãn nghiêng về ai (Blind Pool)</span>
+            </label>
+            <button id="btnGenerateTourney" class="btn btn-spin" type="button">
+              Tạo Pool đan xen &amp; Bắt đầu Draft
+            </button>
+          </div>
+        </div>
+        <div id="tError" class="alert-error hidden"></div>
+      </section>
+
+      <!-- Active Draft & Match Container -->
+      <div id="tStage" class="hidden">
+        <!-- Draft Status Bar -->
+        <section class="panel t-draft-bar">
+          <div class="t-draft-top">
+            <div>
+              <div id="tTurnHeadline" class="t-turn-headline">Lượt 1 · Player A: Chọn 1 bài để BAN</div>
+              <div id="tTurnSub" class="t-turn-sub">Pool 9 bài đan xen · Thể thức Bo5 (4 bài Pick + 1 bài Tiebreaker)</div>
+            </div>
+            <div class="t-draft-actions">
+              <button id="btnTUndo" class="btn btn-ghost btn-sm" type="button">↺ Hoàn tác</button>
+              <button id="btnTResetDraft" class="btn btn-ghost btn-sm" type="button">Làm lại Draft</button>
+            </div>
+          </div>
+          <div id="tDraftTimeline" class="t-draft-timeline"></div>
+        </section>
+
+        <!-- Interleaved Pool Grid (Click to Ban/Pick) -->
+        <section id="tPoolGrid" class="t-pool-grid"></section>
+
+        <!-- Match Scoreboard & SEGA API Checker -->
+        <section id="tMatchPanel" class="panel t-match-panel hidden">
+          <div class="t-match-header">
+            <div>
+              <div class="panel-title" style="font-size:17px;">Bảng đấu chính thức &amp; Kiểm tra kết quả SEGA</div>
+              <div id="tMatchSub" class="t-turn-sub">Chơi các bài đã chọn trên máy rồi bấm kiểm tra trực tiếp qua API SEGA NET hoặc nhập điểm thủ công</div>
+            </div>
+            <div id="tMatchScoreSummary" class="t-match-scoreboard"></div>
+          </div>
+
+          <div class="t-sega-check-bar">
+            <div class="segmented segmented-sm" id="tScoreRuleSeg">
+              <button class="seg-btn active" data-srule="sets" type="button">Tính số trận thắng</button>
+              <button class="seg-btn" data-srule="total_ach" type="button">Tổng % Achievement (KAC)</button>
+            </div>
+            <div class="right-toggles">
+              <div class="level-inputs" title="Chỉ chấp nhận lượt chơi từ mốc thời gian này trở đi để chống grind lại bài">
+                <span style="font-size:11.5px;color:var(--text-dim);font-weight:700;white-space:nowrap;">Mốc chống grind (JST):</span>
+                <input type="text" id="tPoolTimeJst" class="input-text" style="width:142px;font-family:'JetBrains Mono';font-size:12px;padding:6px 8px;" placeholder="YYYY/MM/DD HH:MM" />
+              </div>
+              <select id="tSegaSourceMode" class="input-select">
+                <option value="first_after_pool">Chống Grind: Chỉ lấy lượt ĐẦU TIÊN sau khi tạo Pool</option>
+                <option value="recent_then_best">SEGA: Lượt mới nhất → PB</option>
+                <option value="best_only">SEGA: Personal Best (Cache/All)</option>
+              </select>
+              <button id="btnTCheckSega" class="btn btn-sega btn-sm" type="button">
+                Kiểm tra kết quả từ SEGA API
+              </button>
+            </div>
+          </div>
+          <div id="tSegaCheckMsg" class="alert-error hidden" style="margin-bottom:12px;"></div>
+          <div id="tSegaCheckOk" class="alert-success hidden" style="margin-bottom:12px;"></div>
+
+          <div id="tMatchTracks" class="t-match-tracks"></div>
+        </section>
+      </div>
+    </div>
+
+    <!-- ================================================================ -->
+    <!-- VIEW 4: SKILLSET TRAINER                                         -->
+    <!-- ================================================================ -->
+    <div id="trainerView" class="hidden">
+      <section class="panel tr-top-panel">
+        <div class="tr-top-head">
+          <div>
+            <div class="panel-title" style="font-size:16px;">Chẩn đoán Skillset &amp; Giáo trình bậc thang 3 chặng</div>
+            <div id="trHeadlineSub" class="t-turn-sub">Phân tích 19 nhóm kỹ năng maimai từ B50 &amp; lịch sử chơi của bạn để phát hiện điểm yếu và xếp bài tập theo độ khó tăng dần</div>
+          </div>
+          <div class="right-toggles">
+            <div class="control-group" style="flex-direction:row;align-items:center;gap:6px;">
+              <label for="trTargetLv" style="white-space:nowrap;">Level nền:</label>
+              <input type="number" id="trTargetLv" step="0.1" min="6" max="14.8" placeholder="Auto" class="input-num" style="width:76px;" />
+            </div>
+            <select id="trServer" class="input-select">
+              <option value="intl">INTL</option>
+              <option value="jp">JP</option>
+              <option value="all">Tất cả</option>
+            </select>
+            <label class="checkbox-pill">
+              <input type="checkbox" id="trPreferUnplayed" />
+              <span>Ưu tiên bài chưa chơi</span>
+            </label>
+            <button id="btnTrRefresh" class="btn btn-secondary btn-sm" type="button">Cập nhật giáo trình</button>
+          </div>
+        </div>
+
+        <div id="trQuickFocus" class="tr-quick-focus"></div>
+
+        <!-- 19-Skill Matrix -->
+        <div id="trSkillMatrix" class="tr-skill-matrix"></div>
+      </section>
+
+      <!-- Active Skill Drill Plan -->
+      <section id="trPlanSection" class="hidden">
+        <div class="panel tr-skill-banner">
+          <div class="tr-skill-banner-top">
+            <div>
+              <div class="tr-active-name">
+                <span id="trSelectedName">Umiyuri</span>
+                <span id="trSelectedJa" class="tr-ja-sub">ウミユリ配置</span>
+                <span id="trSelectedStatus" class="pill pill-magenta">Điểm yếu</span>
+              </div>
+              <p id="trSelectedTip" class="tr-tip-text"></p>
+            </div>
+            <div class="tr-progress-box">
+              <div class="tr-prog-label">Tiến độ bài tập kỹ năng này</div>
+              <div id="trProgText" class="tr-prog-val">0 / 12 bài</div>
+              <div class="mscore-track" style="height:7px;margin-top:5px;">
+                <div id="trProgFill" class="mscore-fill-sk" style="width:0%"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="trStagesContainer" class="tr-stages-container"></div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Chart Detail Modal -->
+  <div id="chartModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="chartModalBackdrop"></div>
+    <div class="modal-dialog">
+      <button class="modal-close" id="closeChartModal" aria-label="Đóng">✕</button>
+      <div id="chartModalBody"></div>
+    </div>
+  </div>
+
+  <!-- Model V2 Benchmark Modal -->
+  <div id="modelModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="modelModalBackdrop"></div>
+    <div class="modal-dialog modal-dialog-md">
+      <button class="modal-close" id="closeModelModal" aria-label="Đóng">✕</button>
+      <div id="modelModalBody"></div>
+    </div>
+  </div>
+
+  <!-- SEGA maimai DX NET Direct Fetch Modal -->
+  <div id="segaModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="segaModalBackdrop"></div>
+    <div class="modal-dialog modal-dialog-md">
+      <button class="modal-close" id="closeSegaModal" aria-label="Đóng">✕</button>
+      <h2 id="segaModalTitle" style="margin:0 0 6px;font-size:19px;">Fetch dữ liệu từ SEGA maimai DX NET</h2>
+      <p class="modal-sub">
+        Hỗ trợ <strong>bộ nhớ đệm (Cache)</strong> &amp; <strong>đồng bộ nhanh 50 bài gần nhất</strong> để không phải quét lại toàn bộ 5 độ khó mỗi lần cập nhật.
+      </p>
+
+      <div class="sega-tabs" id="segaAuthTabs">
+        <button class="sega-tab active" data-segatab="cache" type="button">Đã Cache (<span id="segaCacheCount">0</span>)</button>
+        <button class="sega-tab" data-segatab="credentials" type="button">SEGA ID trực tiếp</button>
+        <button class="sega-tab" data-segatab="cookie" type="button">Session Cookie</button>
+        <button class="sega-tab" data-segatab="bookmarklet" type="button">Console Script</button>
+      </div>
+
+      <!-- Tab 0: Cached Profiles -->
+      <div id="segaCachePane" class="sega-pane">
+        <div id="segaCacheList" class="sega-cache-list"></div>
+      </div>
+
+      <!-- Tab 1: Direct SEGA ID Login -->
+      <form id="segaCredForm" class="sega-pane hidden">
+        <div class="sega-form-grid">
+          <div class="control-group">
+            <label for="segaServerCred">Server maimai DX NET</label>
+            <select id="segaServerCred" class="input-select">
+              <option value="intl">International (maimaidx-eng.com)</option>
+              <option value="jp">Japan (maimaidx.jp)</option>
+            </select>
+          </div>
+          <div class="control-group">
+            <label for="segaSyncModeCred">Chế độ đồng bộ &amp; Cache</label>
+            <select id="segaSyncModeCred" class="input-select">
+              <option value="auto">Tự động (Dừng ngay khi gặp bài mới nhất của Cache)</option>
+              <option value="incremental">Chỉ gộp bài mới đến mốc Cache cũ</option>
+              <option value="full">Quét lại đầy đủ cả 5 độ khó (Full)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="sega-form-grid" style="margin-top:10px;">
+          <div class="control-group">
+            <label for="segaIdInput">SEGA ID</label>
+            <input type="text" id="segaIdInput" class="input-text" autocomplete="username" placeholder="Nhập SEGA ID của bạn" required />
+          </div>
+          <div class="control-group">
+            <label for="segaPassInput">Mật khẩu SEGA ID</label>
+            <input type="password" id="segaPassInput" class="input-text" autocomplete="current-password" placeholder="Nhập mật khẩu" required />
+          </div>
+        </div>
+
+        <div class="sega-form-grid" style="margin-top:10px;">
+          <div class="control-group">
+            <label for="segaAimeIdx">Thứ tự thẻ Aime (mặc định 0)</label>
+            <input type="number" id="segaAimeIdx" class="input-num" style="width:100%;" min="0" max="10" value="0" />
+          </div>
+          <label class="checkbox-pill" style="align-self:end;height:36px;">
+            <input type="checkbox" id="segaFetchAllCred" checked />
+            <span>Lưu lịch sử đầy đủ vào Cache</span>
+          </label>
+        </div>
+
+        <div class="sega-privacy-note">
+          <strong>Bảo mật &amp; Cache:</strong> Mật khẩu và cookie <strong>không bao giờ</strong> được lưu ra ổ cứng — chỉ lưu kết quả điểm công khai vào cache local để lần sau đồng bộ trong &lt;1 giây.
+        </div>
+
+        <div class="sega-submit-row">
+          <button type="submit" id="btnSegaCredSubmit" class="btn btn-sega">Đăng nhập &amp; Đồng bộ</button>
+        </div>
+      </form>
+
+      <!-- Tab 2: Session Cookie -->
+      <form id="segaCookieForm" class="sega-pane hidden">
+        <div class="sega-form-grid">
+          <div class="control-group">
+            <label for="segaServerCookie">Server maimai DX NET</label>
+            <select id="segaServerCookie" class="input-select">
+              <option value="intl">International (maimaidx-eng.com)</option>
+              <option value="jp">Japan (maimaidx.jp)</option>
+            </select>
+          </div>
+          <div class="control-group">
+            <label for="segaSyncModeCookie">Chế độ đồng bộ &amp; Cache</label>
+            <select id="segaSyncModeCookie" class="input-select">
+              <option value="auto">Tự động (Dừng ngay khi gặp bài mới nhất của Cache)</option>
+              <option value="incremental">Chỉ gộp bài mới đến mốc Cache cũ</option>
+              <option value="full">Quét lại đầy đủ cả 5 độ khó (Full)</option>
+            </select>
+          </div>
+        </div>
+        <div class="sega-form-grid" style="margin-top:10px;">
+          <div class="control-group">
+            <label for="segaClalInput">Cookie <code>clal</code></label>
+            <input type="text" id="segaClalInput" class="input-text" placeholder="Giá trị clal..." />
+          </div>
+          <div class="control-group">
+            <label for="segaUserIdInput">Cookie <code>userId</code></label>
+            <input type="text" id="segaUserIdInput" class="input-text" placeholder="Giá trị userId..." />
+          </div>
+        </div>
+        <div class="control-group" style="margin-top:10px;">
+          <label for="segaRawCookieInput">Hoặc dán nguyên chuỗi Cookie header (tùy chọn)</label>
+          <textarea id="segaRawCookieInput" rows="2" class="input-text" placeholder="clal=...; userId=...; _t=..."></textarea>
+        </div>
+
+        <label class="checkbox-pill" style="margin-top:10px;width:100%;">
+          <input type="checkbox" id="segaFetchAllCookie" checked />
+          <span>Tải toàn bộ lịch sử bài đã chơi (5 độ khó)</span>
+        </label>
+
+        <div class="sega-privacy-note">
+          💡 <strong>Cách lấy Cookie (30 giây):</strong> Mở <code>maimaidx-eng.com</code> và đăng nhập bình thường (SEGA ID / Google / X / LINE) → bấm <strong>F12</strong> → tab <strong>Application</strong> → <strong>Cookies</strong> → copy giá trị <code>clal</code> và <code>userId</code>.
+        </div>
+
+        <div class="sega-submit-row">
+          <button type="submit" id="btnSegaCookieSubmit" class="btn btn-sega">Tải dữ liệu bằng Cookie</button>
+        </div>
+      </form>
+
+      <!-- Tab 3: Console / Bookmarklet Script -->
+      <div id="segaBookmarkletPane" class="sega-pane hidden">
+        <div class="sega-privacy-note" style="margin-top:0;">
+          ⚡ <strong>Cách dùng không cần mật khẩu hay Cookie:</strong><br/>
+          1. Đăng nhập <code>maimaidx-eng.com</code> (hoặc <code>maimaidx.jp</code>) trên trình duyệt.<br/>
+          2. Nhấn <strong>F12 → Console</strong>, dán đoạn script bên dưới và nhấn <strong>Enter</strong>.<br/>
+          3. Script sẽ tải B50 + lịch sử chơi và tự copy JSON vào clipboard → quay lại dán vào ô bên dưới!
+        </div>
+        <div class="control-group" style="margin-top:10px;">
+          <label>Script lấy dữ liệu trên maimai DX NET</label>
+          <textarea id="segaScriptBox" rows="4" class="input-text mono-area" readonly></textarea>
+          <div style="margin-top:6px;">
+            <button id="btnCopySegaScript" class="btn btn-secondary btn-sm" type="button">📋 Copy Script</button>
+          </div>
+        </div>
+        <div class="control-group" style="margin-top:12px;">
+          <label for="segaImportedJson">Dán JSON kết quả từ Console vào đây</label>
+          <textarea id="segaImportedJson" rows="3" class="input-text mono-area" placeholder='{"b50": [...], "allHistory": [...]}'></textarea>
+        </div>
+        <div class="sega-submit-row">
+          <button id="btnImportSegaJson" class="btn btn-primary" type="button">Nhập dữ liệu &amp; Phân tích</button>
+        </div>
+      </div>
+
+      <div id="segaModalError" class="alert-error hidden" style="margin-top:12px;"></div>
+      <div id="segaModalSuccess" class="alert-success hidden" style="margin-top:12px;"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/maimai/static/app.js"></script>
+</body>
+</html>

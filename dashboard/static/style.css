@@ -266,6 +266,18 @@ body {
   border-bottom-color: var(--primary);
 }
 
+.tab-btn.tab-link {
+  margin-left: auto;
+  text-decoration: none;
+  color: var(--primary-deep);
+  white-space: nowrap;
+}
+
+.tab-btn.tab-link:hover {
+  color: var(--primary);
+  border-bottom-color: var(--primary-soft);
+}
+
 .tab-count {
   font-size: 0.74rem;
   padding: 1px 8px;

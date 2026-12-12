@@ -6,3 +6,6 @@ aiohttp
 python-dotenv
 dave.py
 imageio-ffmpeg
+numpy
+httpx
+beautifulsoup4

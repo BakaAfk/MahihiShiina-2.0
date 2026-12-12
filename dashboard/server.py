@@ -18,6 +18,7 @@ import disnake
 from disnake.ext import commands
 
 import config
+from dashboard.maimai.routes import register_maimai_routes
 from utils.activity_db import get_activity_db
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -30,9 +31,12 @@ async def security_headers_middleware(request: web.Request, handler):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    img_sources = "'self' data: https://cdn.discordapp.com https://media.discordapp.net"
+    if request.path.startswith("/maimai"):
+        img_sources += " https://dp4p6x0xfi5o9.cloudfront.net"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
-        "img-src 'self' data: https://cdn.discordapp.com https://media.discordapp.net; "
+        f"img-src {img_sources}; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src 'self' https://fonts.gstatic.com; "
         "script-src 'self'; "
@@ -671,12 +675,16 @@ class DashboardServer:
         return web.json_response(recap, headers={"Cache-Control": "public, max-age=30"})
 
     def create_app(self) -> web.Application:
-        app = web.Application(middlewares=[security_headers_middleware])
+        app = web.Application(
+            middlewares=[security_headers_middleware],
+            client_max_size=6 * 1024 * 1024,
+        )
         app.router.add_get("/", self.handle_index)
         app.router.add_get("/api/health", self.handle_health)
         app.router.add_get("/api/stats", self.handle_stats)
         app.router.add_get("/api/recap", self.handle_recap)
         app.router.add_static("/static", STATIC_DIR, show_index=False)
+        register_maimai_routes(app)
         return app
 
     async def start(self) -> tuple[str, int]:
