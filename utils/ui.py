@@ -49,6 +49,8 @@ COMMAND_ALIASES: dict[str, list[str]] = {
     "balance": ["bal", "wallet"],
     "richest": ["ecotop"],
     "inventory": ["inv"],
+    "cooldowns": ["cd"],
+    "taixiu_cau": ["cau"],
     "blackjack": ["bj"],
     "coinflip": ["cf"],
     "russian_roulette": ["rr"],
