@@ -83,18 +83,30 @@ class EconomyActivityEngine(commands.Cog):
 
         def _credit_chat():
             mult = 2 if self.db.get_active_buff(message.guild.id, message.author.id, "activity_boost") else 1
+            cult_on = config.is_feature_enabled("cultivation", True)
+            coin_pct = 0
+            if cult_on:
+                mods = self.db.get_destiny_modifiers(message.guild.id, message.author.id)
+                coin_pct = int(mods.get("activity_coin_pct", 0))
+            final_coin = max(1, int(round(amount * (1.0 + coin_pct / 100.0)))) * mult
             self.db.credit(
                 message.guild.id,
                 message.author.id,
-                amount * mult,
+                final_coin,
                 tx_type="activity_chat",
                 source="chat",
                 is_activity=True,
                 record_tx=False,
             )
+            if cult_on:
+                base_exp = random.randint(10, 18)
+                self.db.add_cultivation_exp(message.guild.id, message.author.id, base_exp)
 
         try:
             await asyncio.to_thread(_credit_chat)
+            cult_cog = self.bot.get_cog("CultivationCommands")
+            if cult_cog is not None and hasattr(cult_cog, "maybe_trigger_ky_ngo"):
+                await cult_cog.maybe_trigger_ky_ngo(message.channel, message.guild.id, message.author, source="chat")
         except Exception as exc:
             print(f"[EconomyActivity] Lỗi cộng coin chat: {exc}")
 
@@ -124,10 +136,15 @@ class EconomyActivityEngine(commands.Cog):
 
         def _credit_react():
             mult = 2 if self.db.get_active_buff(payload.guild_id, payload.user_id, "activity_boost") else 1
+            coin_pct = 0
+            if config.is_feature_enabled("cultivation", True):
+                mods = self.db.get_destiny_modifiers(payload.guild_id, payload.user_id)
+                coin_pct = int(mods.get("activity_coin_pct", 0))
+            final_coin = max(1, int(round(reward * (1.0 + coin_pct / 100.0)))) * mult
             self.db.credit(
                 payload.guild_id,
                 payload.user_id,
-                reward * mult,
+                final_coin,
                 tx_type="activity_reaction",
                 source="reaction",
                 is_activity=True,
@@ -154,7 +171,7 @@ class EconomyActivityEngine(commands.Cog):
         ignored_channels = set(int(x) for x in (eco_cfg.get("ignored_channel_ids") or []) if x)
         ignored_roles = set(int(x) for x in (eco_cfg.get("ignored_role_ids") or []) if x)
 
-        awards: list[tuple[int, int, int]] = []
+        awards: list[tuple[int, int, int, int, bool]] = []
         for guild in self.bot.guilds:
             afk_id = guild.afk_channel.id if guild.afk_channel else None
             for vc in list(guild.voice_channels) + list(getattr(guild, "stage_channels", [])):
@@ -173,27 +190,42 @@ class EconomyActivityEngine(commands.Cog):
                 if len(eligible) < min_humans:
                     continue
 
+                is_group3 = len(eligible) >= 3
                 for m in eligible:
                     is_streaming = bool(m.voice and m.voice.self_stream)
                     amt = int(round(per_min * stream_mult)) if is_streaming else per_min
+                    exp_amt = int(round(8 * stream_mult)) if is_streaming else 8
                     if amt > 0:
-                        awards.append((guild.id, m.id, amt))
+                        awards.append((guild.id, m.id, amt, exp_amt, is_group3))
 
         if not awards:
             return
 
         def _apply_batch():
-            for g_id, u_id, amt in awards:
+            cult_on = config.is_feature_enabled("cultivation", True)
+            for g_id, u_id, amt, exp_amt, is_group3 in awards:
                 mult = 2 if self.db.get_active_buff(g_id, u_id, "activity_boost") else 1
+                coin_pct = 0
+                extra_exp_pct = 0
+                if cult_on:
+                    mods = self.db.get_destiny_modifiers(g_id, u_id)
+                    coin_pct = int(mods.get("activity_coin_pct", 0))
+                    if is_group3:
+                        grp = int(mods.get("voice_group_bonus_pct", 0))
+                        coin_pct += grp
+                        extra_exp_pct += grp
+                final_coin = max(1, int(round(amt * (1.0 + coin_pct / 100.0)))) * mult
                 self.db.credit(
                     g_id,
                     u_id,
-                    amt * mult,
+                    final_coin,
                     tx_type="activity_voice",
                     source="voice",
                     is_activity=True,
                     record_tx=False,
                 )
+                if cult_on and exp_amt > 0:
+                    self.db.add_cultivation_exp(g_id, u_id, exp_amt, extra_pct=extra_exp_pct)
 
         try:
             await asyncio.to_thread(_apply_batch)

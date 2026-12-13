@@ -317,6 +317,40 @@
           <div class="multi-check-grid" id="ecoIgnoredChannelsPicker"></div>
         </section>
 
+        <!-- Cultivation & Khi Van Settings -->
+        <section class="panel-card">
+          <div class="panel-head">
+            <h3>Tu Luyện &amp; Khí Vận (Quỷ Cốc Bát Hoang)</h3>
+            <p class="muted">Tỉ lệ kích hoạt Kỳ Ngộ ngẫu nhiên, tốc độ Tu Vi và bật/tắt hệ thống.</p>
+          </div>
+          <div class="form-grid-3">
+            <label class="field">
+              <span>Hệ số tốc độ Tu Vi (EXP)</span>
+              <input type="number" step="0.1" min="0.2" max="5" class="input-text cfg-field" data-path="CULTIVATION_CONFIG.exp_multiplier" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Tỉ lệ Kỳ Ngộ khi Chat (%)</span>
+              <input type="number" step="0.1" min="0" max="25" class="input-text cfg-field" data-path="CULTIVATION_CONFIG.chat_event_chance" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Tỉ lệ Kỳ Ngộ khi /work (%)</span>
+              <input type="number" step="0.5" min="0" max="50" class="input-text cfg-field" data-path="CULTIVATION_CONFIG.work_event_chance" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Tỉ lệ Kỳ Ngộ khi /daily (%)</span>
+              <input type="number" step="0.5" min="0" max="50" class="input-text cfg-field" data-path="CULTIVATION_CONFIG.daily_event_chance" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Cooldown giữa 2 Kỳ Ngộ (giây)</span>
+              <input type="number" min="600" max="172800" class="input-text cfg-field" data-path="CULTIVATION_CONFIG.event_cooldown_sec" data-kind="int" />
+            </label>
+          </div>
+          <label class="switch-row" style="margin-top: 12px;">
+            <span>Bật hệ thống Khí Vận &amp; Tu Luyện</span>
+            <input type="checkbox" class="cfg-field" data-path="FEATURE_FLAGS.cultivation" data-kind="bool" />
+          </label>
+        </section>
+
         <!-- Casino & Logging Settings -->
         <section class="panel-card">
           <div class="panel-head">

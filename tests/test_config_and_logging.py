@@ -43,11 +43,13 @@ class TestConfigManager(unittest.TestCase):
             {
                 "ECONOMY_CONFIG.daily_base": 400,
                 "ECONOMY_CONFIG.bank_max_balance": 50000,
+                "CULTIVATION_CONFIG.chat_event_chance": 1.2,
                 "CASINO_CONFIG.pvp_house_rake_pct": 5,
                 "FEATURE_FLAGS.poketwo_ping": False,
             }
         )
-        self.assertEqual(len(changes), 4)
+        self.assertEqual(len(changes), 5)
+        self.assertEqual(config.get_nested("CULTIVATION_CONFIG.chat_event_chance"), 1.2)
         self.assertEqual(config.get_nested("ECONOMY_CONFIG.daily_base"), 400)
         self.assertEqual(config.get_nested("ECONOMY_CONFIG.bank_max_balance"), 50000)
         self.assertEqual(config.get_nested("CASINO_CONFIG.pvp_house_rake_pct"), 5)

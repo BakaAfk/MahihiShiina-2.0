@@ -58,6 +58,14 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "karuta_filter": True,
         "truong_filter": True,
         "wispbyte_reminder": True,
+        "cultivation": True,
+    },
+    "CULTIVATION_CONFIG": {
+        "exp_multiplier": 1.0,
+        "chat_event_chance": 0.5,
+        "work_event_chance": 4.0,
+        "daily_event_chance": 6.0,
+        "event_cooldown_sec": 21600,
     },
     "ECONOMY_CONFIG": {
         "currency_name": "Shiina Coin",
@@ -179,6 +187,13 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "FEATURE_FLAGS.karuta_filter": {"type": "bool"},
     "FEATURE_FLAGS.truong_filter": {"type": "bool"},
     "FEATURE_FLAGS.wispbyte_reminder": {"type": "bool"},
+    "FEATURE_FLAGS.cultivation": {"type": "bool"},
+    # Cultivation & Khi Van
+    "CULTIVATION_CONFIG.exp_multiplier": {"type": "float", "min": 0.2, "max": 5.0},
+    "CULTIVATION_CONFIG.chat_event_chance": {"type": "float", "min": 0.0, "max": 25.0},
+    "CULTIVATION_CONFIG.work_event_chance": {"type": "float", "min": 0.0, "max": 50.0},
+    "CULTIVATION_CONFIG.daily_event_chance": {"type": "float", "min": 0.0, "max": 50.0},
+    "CULTIVATION_CONFIG.event_cooldown_sec": {"type": "int", "min": 600, "max": 172800},
     # Economy
     "ECONOMY_CONFIG.currency_name": {"type": "str", "min_len": 1, "max_len": 32},
     "ECONOMY_CONFIG.currency_symbol": {"type": "str", "min_len": 1, "max_len": 8},

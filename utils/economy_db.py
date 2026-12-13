@@ -17,6 +17,13 @@ import time
 from typing import Any
 
 import config
+from utils.destiny_data import (
+    ALL_DESTINIES,
+    REALMS,
+    compute_modifiers,
+    get_next_realm_info,
+    get_realm_info,
+)
 
 VN_TZ = timezone(timedelta(hours=7))
 
@@ -179,6 +186,42 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
         "max_per_user": 5,
         "effect_meta": {"target_user_id": SPECIAL_MUTE_TARGET_ID, "duration_sec": SPECIAL_MUTE_DURATION_SEC},
     },
+    {
+        "effect_code": "tay_tuy_dan",
+        "name": "Tẩy Tủy Đan",
+        "description": "Dùng /use để roll lại toàn bộ 3 Tiên Thiên Khí Vận mới (có bảo hiểm Cam/Đỏ sau 10 lần).",
+        "price": 2500,
+        "item_type": "powerup",
+        "max_per_user": 10,
+        "effect_meta": {},
+    },
+    {
+        "effect_code": "dinh_menh_thach",
+        "name": "Định Mệnh Thạch",
+        "description": "Dùng /use để khóa 1–2 Tiên Thiên Khí Vận hiện tại rồi roll lại các slot còn lại.",
+        "price": 4500,
+        "item_type": "powerup",
+        "max_per_user": 10,
+        "effect_meta": {},
+    },
+    {
+        "effect_code": "cai_menh_phu",
+        "name": "Cải Mệnh Phù",
+        "description": "Dùng /use để đổi lại 1 dòng Nghịch Thiên Cải Mệnh đã chọn khi đột phá Cảnh Giới.",
+        "price": 8000,
+        "item_type": "powerup",
+        "max_per_user": 5,
+        "effect_meta": {},
+    },
+    {
+        "effect_code": "tinh_tam_dan",
+        "name": "Tịnh Tâm Đan",
+        "description": "Dùng /use để hóa giải ngay toàn bộ Hậu Thiên Khí Vận bậc Xám (Nghịch Cảnh).",
+        "price": 300,
+        "item_type": "powerup",
+        "max_per_user": 10,
+        "effect_meta": {},
+    },
 ]
 
 
@@ -187,6 +230,7 @@ class EconomyDB:
         self.db_path = Path(db_path or getattr(config, "ECONOMY_DB_FILE", "data/economy.db"))
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        self._mod_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
         self._init_schema()
 
     @contextmanager
@@ -346,6 +390,39 @@ class EconomyDB:
 
                 CREATE INDEX IF NOT EXISTS idx_matches_guild_time
                     ON casino_matches (guild_id, created_at DESC);
+
+                CREATE TABLE IF NOT EXISTS user_cultivation (
+                    guild_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    realm_idx INTEGER NOT NULL DEFAULT 0,
+                    exp INTEGER NOT NULL DEFAULT 0,
+                    free_rerolls_left INTEGER NOT NULL DEFAULT 3,
+                    pity_counter INTEGER NOT NULL DEFAULT 0,
+                    last_exp_ts INTEGER NOT NULL DEFAULT 0,
+                    last_event_ts INTEGER NOT NULL DEFAULT 0,
+                    daily_reversal_date TEXT,
+                    pve_win_streak INTEGER NOT NULL DEFAULT 0,
+                    pve_streak_cd_ts INTEGER NOT NULL DEFAULT 0,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (guild_id, user_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS user_destinies (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    guild_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    layer TEXT NOT NULL,
+                    slot_idx INTEGER NOT NULL DEFAULT 0,
+                    destiny_code TEXT NOT NULL,
+                    rarity TEXT NOT NULL,
+                    locked INTEGER NOT NULL DEFAULT 0,
+                    expires_at INTEGER NOT NULL DEFAULT 0,
+                    created_at INTEGER NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_destinies_user_layer
+                    ON user_destinies (guild_id, user_id, layer);
                 """
             )
             # Safe schema migration for existing DBs
@@ -847,6 +924,105 @@ class EconomyDB:
             "remaining_qty": max(0, qty - 1),
         }
 
+    def _invalidate_mod_cache(self, gid: str, uid: str) -> None:
+        self._mod_cache.pop((gid, uid), None)
+
+    def _ensure_cultivation_row(self, conn: sqlite3.Connection, gid: str, uid: str, now: int) -> sqlite3.Row:
+        row = conn.execute(
+            "SELECT * FROM user_cultivation WHERE guild_id = ? AND user_id = ?",
+            (gid, uid),
+        ).fetchone()
+        if row is None:
+            conn.execute(
+                """
+                INSERT INTO user_cultivation (guild_id, user_id, created_at, updated_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (gid, uid, now, now),
+            )
+            row = conn.execute(
+                "SELECT * FROM user_cultivation WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchone()
+        return row
+
+    def _get_active_destiny_codes_locked(self, conn: sqlite3.Connection, gid: str, uid: str, now: int) -> list[str]:
+        rows = conn.execute(
+            """
+            SELECT destiny_code, expires_at
+            FROM user_destinies
+            WHERE guild_id = ? AND user_id = ? AND (expires_at = 0 OR expires_at > ?)
+            ORDER BY layer ASC, slot_idx ASC, id ASC
+            """,
+            (gid, uid, now),
+        ).fetchall()
+        return [r["destiny_code"] for r in rows]
+
+    def _compute_modifiers_locked(self, conn: sqlite3.Connection, gid: str, uid: str, now: int) -> dict[str, Any]:
+        codes = self._get_active_destiny_codes_locked(conn, gid, uid, now)
+        return compute_modifiers(codes)
+
+    def _track_pve_bach_chien_locked(
+        self,
+        conn: sqlite3.Connection,
+        gid: str,
+        uid: str,
+        *,
+        won: bool,
+        net_loss: bool,
+        now: int,
+    ) -> bool:
+        """Track PvE win streak; grants +500 coin & +200 Tu Vi on 3 wins for Bách Chiến Bất Bại (6h cd)."""
+        if not config.is_feature_enabled("cultivation", True):
+            return False
+        mods = self._compute_modifiers_locked(conn, gid, uid, now)
+        if not mods.get("has_bach_chien"):
+            return False
+        c_row = self._ensure_cultivation_row(conn, gid, uid, now)
+        if not won:
+            if net_loss and int(c_row["pve_win_streak"]) != 0:
+                conn.execute(
+                    "UPDATE user_cultivation SET pve_win_streak = 0, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (now, gid, uid),
+                )
+            return False
+
+        streak = int(c_row["pve_win_streak"]) + 1
+        cd_ts = int(c_row["pve_streak_cd_ts"])
+        if streak >= 3 and (now - cd_ts) >= 21600:
+            w_row = self._ensure_wallet_row(conn, gid, uid, now)
+            new_bal = int(w_row["balance"]) + 500
+            conn.execute(
+                "UPDATE wallets SET balance = ?, total_earned_games = total_earned_games + 500, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (new_bal, now, gid, uid),
+            )
+            self._insert_tx(
+                conn,
+                gid=gid,
+                uid=uid,
+                delta=500,
+                balance_after=new_bal,
+                tx_type="destiny_bonus",
+                source="bach_chien_bat_bai",
+                meta={"exp": 200},
+                now=now,
+            )
+            conn.execute(
+                """
+                UPDATE user_cultivation
+                SET exp = exp + 200, pve_win_streak = 0, pve_streak_cd_ts = ?, updated_at = ?
+                WHERE guild_id = ? AND user_id = ?
+                """,
+                (now, now, gid, uid),
+            )
+            return True
+
+        conn.execute(
+            "UPDATE user_cultivation SET pve_win_streak = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+            (streak, now, gid, uid),
+        )
+        return False
+
     def _apply_pve_insurance_locked(
         self,
         conn: sqlite3.Connection,
@@ -857,32 +1033,58 @@ class EconomyDB:
         game_type: str,
         now: int,
     ) -> tuple[int, str | None]:
-        """Auto-apply 24h Casino Insurance (25%) or single-use Insurance (35%) on a PvE loss."""
+        """Auto-apply Shop PvE Insurance + Destiny PvE cashback & daily Nghịch Thiên Chuyển Vận."""
         loss = max(0, int(wager) - int(payout))
         if loss <= 0 or wager <= 0:
             return 0, None
+
+        labels: list[str] = []
+        total_pct = 0
+        max_cap = 5000
 
         buff = conn.execute(
             "SELECT expires_at, meta_json FROM user_buffs WHERE guild_id = ? AND user_id = ? AND buff_type = 'casino_insurance_24h'",
             (gid, uid),
         ).fetchone()
-        refund = 0
-        label = None
         if buff is not None and int(buff["expires_at"]) > now:
-            refund = min(5000, max(1, (loss * 25) // 100))
-            label = "Bảo Hiểm Casino 24h (25%)"
+            total_pct += 25
+            labels.append("Bảo Hiểm 24h (25%)")
         else:
             consumed = self._consume_inventory_by_effect_locked(conn, gid, uid, "casino_insurance")
             if consumed is not None:
                 meta = consumed.get("effect_meta") or {}
                 pct = int(meta.get("refund_pct", 35))
-                cap = int(meta.get("cap", 5000))
-                refund = min(cap, max(1, (loss * pct) // 100))
-                label = f"Bảo Hiểm Casino 1 ván ({pct}%)"
+                max_cap = int(meta.get("cap", 5000))
+                total_pct += pct
+                labels.append(f"Bảo Hiểm 1 ván ({pct}%)")
+
+        reversal_refund = 0
+        if config.is_feature_enabled("cultivation", True):
+            mods = self._compute_modifiers_locked(conn, gid, uid, now)
+            dest_pct = int(mods.get("pve_cashback_pct", 0))
+            if dest_pct > 0:
+                total_pct += dest_pct
+                labels.append(f"Khí Vận (+{dest_pct}%)")
+
+            if mods.get("has_daily_reversal") and loss >= 1000:
+                today_str = datetime.now(VN_TZ).strftime("%Y-%m-%d")
+                c_row = self._ensure_cultivation_row(conn, gid, uid, now)
+                if c_row["daily_reversal_date"] != today_str:
+                    reversal_refund = min(3000, max(1, (loss * 50) // 100))
+                    conn.execute(
+                        "UPDATE user_cultivation SET daily_reversal_date = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                        (today_str, now, gid, uid),
+                    )
+                    labels.append("Nghịch Thiên Chuyển Vận (50%)")
+
+        eff_pct = min(45, total_pct)
+        pct_refund = min(max_cap, max(1, (loss * eff_pct) // 100)) if eff_pct > 0 else 0
+        refund = min(loss, pct_refund + reversal_refund)
 
         if refund <= 0:
             return 0, None
 
+        label = " + ".join(labels) if labels else "Bảo Hiểm Casino"
         wallet = self._ensure_wallet_row(conn, gid, uid, now)
         new_bal = int(wallet["balance"]) + refund
         conn.execute(
@@ -1379,6 +1581,7 @@ class EconomyDB:
             ins_refund, ins_label = (0, None)
             if not won and pay < wager:
                 ins_refund, ins_label = self._apply_pve_insurance_locked(conn, gid, uid, wager, pay, game_type, now)
+            bach_chien = self._track_pve_bach_chien_locked(conn, gid, uid, won=won, net_loss=(pay < wager), now=now)
             updated = conn.execute(
                 "SELECT * FROM wallets WHERE guild_id = ? AND user_id = ?",
                 (gid, uid),
@@ -1386,6 +1589,7 @@ class EconomyDB:
             wallet_dict = self._row_to_wallet(updated, gid, uid)
             wallet_dict["insurance_refund"] = ins_refund
             wallet_dict["insurance_label"] = ins_label
+            wallet_dict["bach_chien_bonus"] = bach_chien
             return wallet_dict
 
     def play_instant_pve(
@@ -1468,6 +1672,9 @@ class EconomyDB:
             if not won and pay < amt:
                 ins_refund, ins_label = self._apply_pve_insurance_locked(conn, gid, uid, amt, pay, game_type, now)
                 new_bal += ins_refund
+            bach_chien = self._track_pve_bach_chien_locked(conn, gid, uid, won=won, net_loss=(pay < amt), now=now)
+            if bach_chien:
+                new_bal += 500
             return {
                 "match_id": match_id,
                 "bet": amt,
@@ -1476,6 +1683,7 @@ class EconomyDB:
                 "balance": new_bal,
                 "insurance_refund": ins_refund,
                 "insurance_label": ins_label,
+                "bach_chien_bonus": bach_chien,
             }
 
     # --- Casino PvP Escrow ---
@@ -2044,7 +2252,14 @@ class EconomyDB:
             )
             return int(cur.rowcount or 0) > 0
 
-    def buy_shop_item(self, guild_id: int | str, user_id: int | str, item_id: int) -> dict[str, Any]:
+    def buy_shop_item(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        item_id: int,
+        *,
+        discount_pct: int = 0,
+    ) -> dict[str, Any]:
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
 
@@ -2069,7 +2284,9 @@ class EconomyDB:
             if owned >= max_per:
                 raise ShopError(f"Bạn đã sở hữu tối đa ({owned}/{max_per}) vật phẩm này.")
 
-            price = int(item["price"])
+            raw_price = int(item["price"])
+            eff_discount = 0 if item["effect_code"] == "mute_special_30m" else max(0, min(15, int(discount_pct or 0)))
+            price = max(1, (raw_price * (100 - eff_discount)) // 100) if eff_discount > 0 else raw_price
             wallet = self._ensure_wallet_row(conn, gid, uid, now)
             bal = int(wallet["balance"])
             if bal < price:
@@ -2102,7 +2319,7 @@ class EconomyDB:
                 balance_after=new_bal,
                 tx_type="shop_buy",
                 source="shop",
-                meta={"item_id": int(item_id), "item_name": item["name"]},
+                meta={"item_id": int(item_id), "item_name": item["name"], "discount_pct": eff_discount},
                 now=now,
             )
             return {
@@ -2111,10 +2328,12 @@ class EconomyDB:
                     "name": item["name"],
                     "description": item["description"],
                     "price": price,
+                    "original_price": raw_price,
                     "item_type": item["item_type"],
                     "role_id": item["role_id"],
                     "effect_code": item["effect_code"],
                 },
+                "discount_applied": eff_discount,
                 "balance_after": new_bal,
                 "owned_after": owned + 1,
             }
@@ -2717,6 +2936,433 @@ class EconomyDB:
             "matches_24h": matches_24h,
             "shop_item_count": shop_count,
         }
+
+    # --- Cultivation & Khí Vận (Quỷ Cốc Bát Hoang) ---
+
+    def get_destiny_modifiers(self, guild_id: int | str, user_id: int | str) -> dict[str, Any]:
+        gid, uid = str(guild_id), str(user_id)
+        now_m = time.monotonic()
+        cached = self._mod_cache.get((gid, uid))
+        if cached and cached[0] > now_m:
+            return cached[1]
+        now = int(time.time())
+        with self._lock, self._connect(write=False) as conn:
+            mods = self._compute_modifiers_locked(conn, gid, uid, now)
+        self._mod_cache[(gid, uid)] = (now_m + 20.0, mods)
+        return mods
+
+    def get_cultivation_profile(self, guild_id: int | str, user_id: int | str) -> dict[str, Any]:
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            c_row = self._ensure_cultivation_row(conn, gid, uid, now)
+            d_rows = conn.execute(
+                """
+                SELECT * FROM user_destinies
+                WHERE guild_id = ? AND user_id = ? AND (expires_at = 0 OR expires_at > ?)
+                ORDER BY layer ASC, slot_idx ASC, id ASC
+                """,
+                (gid, uid, now),
+            ).fetchall()
+
+        innate: list[dict[str, Any]] = []
+        breakthrough: list[dict[str, Any]] = []
+        acquired: list[dict[str, Any]] = []
+        active_codes: list[str] = []
+
+        for r in d_rows:
+            d_def = ALL_DESTINIES.get(r["destiny_code"])
+            entry = {
+                "id": int(r["id"]),
+                "layer": r["layer"],
+                "slot_idx": int(r["slot_idx"]),
+                "code": r["destiny_code"],
+                "name": d_def.name if d_def else r["destiny_code"],
+                "rarity": d_def.rarity if d_def else r["rarity"],
+                "summary": d_def.summary if d_def else "",
+                "locked": bool(r["locked"]),
+                "expires_at": int(r["expires_at"]),
+            }
+            active_codes.append(entry["code"])
+            if r["layer"] == "innate":
+                innate.append(entry)
+            elif r["layer"] == "breakthrough":
+                breakthrough.append(entry)
+            elif r["layer"] == "acquired":
+                acquired.append(entry)
+
+        realm_idx = int(c_row["realm_idx"])
+        realm = get_realm_info(realm_idx)
+        next_realm = get_next_realm_info(realm_idx)
+        return {
+            "realm_idx": realm_idx,
+            "realm": realm,
+            "next_realm": next_realm,
+            "exp": int(c_row["exp"]),
+            "free_rerolls_left": int(c_row["free_rerolls_left"]),
+            "pity_counter": int(c_row["pity_counter"]),
+            "last_event_ts": int(c_row["last_event_ts"]),
+            "innate": innate,
+            "breakthrough": breakthrough,
+            "acquired": acquired,
+            "has_initialized_innate": len(innate) > 0,
+            "modifiers": compute_modifiers(active_codes),
+        }
+
+    def add_cultivation_exp(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        base_exp: int,
+        *,
+        extra_pct: int = 0,
+    ) -> dict[str, Any]:
+        base = max(0, int(base_exp))
+        if base <= 0:
+            return {"added_exp": 0, "exp": 0, "realm_idx": 0}
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        global_mult = float(config.get_nested("CULTIVATION_CONFIG.exp_multiplier", 1.0) or 1.0)
+        with self._lock, self._connect(write=True) as conn:
+            c_row = self._ensure_cultivation_row(conn, gid, uid, now)
+            mods = self._compute_modifiers_locked(conn, gid, uid, now)
+            total_pct = int(mods.get("exp_pct", 0)) + max(0, int(extra_pct))
+            added = max(1, int(round(base * global_mult * (1.0 + total_pct / 100.0))))
+            new_exp = int(c_row["exp"]) + added
+            conn.execute(
+                "UPDATE user_cultivation SET exp = ?, last_exp_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (new_exp, now, now, gid, uid),
+            )
+            return {"added_exp": added, "exp": new_exp, "realm_idx": int(c_row["realm_idx"])}
+
+    def save_innate_destinies(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        entries: list[tuple[int, str, str, bool]],
+        *,
+        decrement_free: bool = False,
+        pity_action: str = "none",
+    ) -> None:
+        """Save 3 innate destiny slots: entries = [(slot_idx, code, rarity, locked), ...]."""
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            c_row = self._ensure_cultivation_row(conn, gid, uid, now)
+            free_left = int(c_row["free_rerolls_left"])
+            pity = int(c_row["pity_counter"])
+            if decrement_free:
+                free_left = max(0, free_left - 1)
+            if pity_action == "reset":
+                pity = 0
+            elif pity_action == "increment":
+                pity += 1
+
+            conn.execute(
+                "UPDATE user_cultivation SET free_rerolls_left = ?, pity_counter = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (free_left, pity, now, gid, uid),
+            )
+            conn.execute(
+                "DELETE FROM user_destinies WHERE guild_id = ? AND user_id = ? AND layer = 'innate'",
+                (gid, uid),
+            )
+            for slot_idx, code, rarity, locked in entries:
+                conn.execute(
+                    """
+                    INSERT INTO user_destinies (
+                        guild_id, user_id, layer, slot_idx, destiny_code, rarity, locked, expires_at, created_at
+                    ) VALUES (?, ?, 'innate', ?, ?, ?, ?, 0, ?)
+                    """,
+                    (gid, uid, int(slot_idx), code, rarity, 1 if locked else 0, now),
+                )
+        self._invalidate_mod_cache(gid, uid)
+
+    def perform_breakthrough(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        chosen_code: str,
+    ) -> dict[str, Any]:
+        """Advance to next cultivation realm, debit breakthrough fee, and bind chosen Nghịch Thiên Cải Mệnh."""
+        d_def = ALL_DESTINIES.get(chosen_code)
+        if d_def is None or d_def.layer != "breakthrough":
+            raise EconomyError("Nghịch Thiên Cải Mệnh được chọn không hợp lệ.")
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+
+        with self._lock, self._connect(write=True) as conn:
+            c_row = self._ensure_cultivation_row(conn, gid, uid, now)
+            cur_idx = int(c_row["realm_idx"])
+            next_r = get_next_realm_info(cur_idx)
+            if next_r is None:
+                raise EconomyError("Bạn đã đạt cảnh giới tối thượng **Đăng Tiên** rồi!")
+            cur_exp = int(c_row["exp"])
+            req_exp = int(next_r["exp"])
+            if cur_exp < req_exp:
+                raise EconomyError(f"Chưa đủ Tu Vi để độ kiếp **{next_r['name']}** ({cur_exp:,}/{req_exp:,}).")
+
+            fee = int(next_r["fee"])
+            w_row = self._ensure_wallet_row(conn, gid, uid, now)
+            bal = int(w_row["balance"])
+            if bal < fee:
+                raise InsufficientFundsError(bal, fee, f"Không đủ coin trả phí độ kiếp ({bal:,}/{fee:,}).")
+
+            new_bal = bal - fee
+            conn.execute(
+                "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (new_bal, now, gid, uid),
+            )
+            self._insert_tx(
+                conn,
+                gid=gid,
+                uid=uid,
+                delta=-fee,
+                balance_after=new_bal,
+                tx_type="cultivation_breakthrough",
+                source=next_r["name"],
+                meta={"realm_idx": next_r["idx"], "destiny": chosen_code},
+                now=now,
+            )
+
+            existing_bt = conn.execute(
+                "SELECT COUNT(*) FROM user_destinies WHERE guild_id = ? AND user_id = ? AND layer = 'breakthrough'",
+                (gid, uid),
+            ).fetchone()[0]
+            slot_idx = int(existing_bt)
+            # Realm 7 (Đăng Tiên) shares bt_slots=6 with Hóa Thần -> grants bonus Cải Mệnh Phù instead of new slot
+            gained_slot = int(next_r["bt_slots"]) > slot_idx
+            if gained_slot:
+                conn.execute(
+                    """
+                    INSERT INTO user_destinies (
+                        guild_id, user_id, layer, slot_idx, destiny_code, rarity, locked, expires_at, created_at
+                    ) VALUES (?, ?, 'breakthrough', ?, ?, ?, 0, 0, ?)
+                    """,
+                    (gid, uid, slot_idx, d_def.code, d_def.rarity, now),
+                )
+
+            conn.execute(
+                "UPDATE user_cultivation SET realm_idx = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (int(next_r["idx"]), now, gid, uid),
+            )
+
+            bonus_item = False
+            if int(next_r["idx"]) >= len(REALMS) - 1:
+                # Grant 1 free Cải Mệnh Phù upon reaching Đăng Tiên
+                item = conn.execute(
+                    "SELECT id FROM shop_items WHERE guild_id = ? AND effect_code = 'cai_menh_phu' LIMIT 1",
+                    (gid,),
+                ).fetchone()
+                if item is not None:
+                    conn.execute(
+                        """
+                        INSERT INTO user_inventory (guild_id, user_id, item_id, quantity, acquired_at)
+                        VALUES (?, ?, ?, 1, ?)
+                        ON CONFLICT(guild_id, user_id, item_id)
+                        DO UPDATE SET quantity = quantity + 1, acquired_at = excluded.acquired_at
+                        """,
+                        (gid, uid, int(item["id"]), now),
+                    )
+                    bonus_item = True
+
+        self._invalidate_mod_cache(gid, uid)
+        return {
+            "realm": next_r,
+            "fee": fee,
+            "balance_after": new_bal,
+            "destiny": d_def,
+            "gained_slot": gained_slot,
+            "bonus_cai_menh_phu": bonus_item,
+        }
+
+    def replace_breakthrough_destiny(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        slot_idx: int,
+        new_code: str,
+    ) -> None:
+        d_def = ALL_DESTINIES.get(new_code)
+        if d_def is None or d_def.layer != "breakthrough":
+            raise EconomyError("Nghịch Thiên Cải Mệnh mới không hợp lệ.")
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            cur = conn.execute(
+                """
+                UPDATE user_destinies
+                SET destiny_code = ?, rarity = ?, created_at = ?
+                WHERE guild_id = ? AND user_id = ? AND layer = 'breakthrough' AND slot_idx = ?
+                """,
+                (d_def.code, d_def.rarity, now, gid, uid, int(slot_idx)),
+            )
+            if int(cur.rowcount or 0) == 0:
+                raise EconomyError("Không tìm thấy slot Nghịch Thiên để thay thế.")
+        self._invalidate_mod_cache(gid, uid)
+
+    def add_acquired_destiny(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        destiny_code: str,
+    ) -> dict[str, Any]:
+        d_def = ALL_DESTINIES.get(destiny_code)
+        if d_def is None or d_def.layer != "acquired":
+            raise EconomyError("Hậu Thiên Khí Vận không hợp lệ.")
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        exp_ts = now + max(60, int(d_def.duration_sec))
+        with self._lock, self._connect(write=True) as conn:
+            # Clean expired acquired destinies first
+            conn.execute(
+                "DELETE FROM user_destinies WHERE guild_id = ? AND user_id = ? AND layer = 'acquired' AND expires_at > 0 AND expires_at <= ?",
+                (gid, uid, now),
+            )
+            # Refresh if same destiny already active
+            conn.execute(
+                "DELETE FROM user_destinies WHERE guild_id = ? AND user_id = ? AND layer = 'acquired' AND destiny_code = ?",
+                (gid, uid, d_def.code),
+            )
+            active = conn.execute(
+                "SELECT id FROM user_destinies WHERE guild_id = ? AND user_id = ? AND layer = 'acquired' ORDER BY created_at ASC, id ASC",
+                (gid, uid),
+            ).fetchall()
+            while len(active) >= 2:
+                oldest_id = int(active[0]["id"])
+                conn.execute("DELETE FROM user_destinies WHERE id = ?", (oldest_id,))
+                active = active[1:]
+
+            conn.execute(
+                """
+                INSERT INTO user_destinies (
+                    guild_id, user_id, layer, slot_idx, destiny_code, rarity, locked, expires_at, created_at
+                ) VALUES (?, ?, 'acquired', 0, ?, ?, 0, ?, ?)
+                """,
+                (gid, uid, d_def.code, d_def.rarity, exp_ts, now),
+            )
+        self._invalidate_mod_cache(gid, uid)
+        return {"code": d_def.code, "name": d_def.name, "rarity": d_def.rarity, "expires_at": exp_ts}
+
+    def clear_gray_acquired_destinies(self, guild_id: int | str, user_id: int | str) -> int:
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            cur = conn.execute(
+                """
+                DELETE FROM user_destinies
+                WHERE guild_id = ? AND user_id = ? AND layer = 'acquired' AND rarity = 'gray'
+                AND (expires_at = 0 OR expires_at > ?)
+                """,
+                (gid, uid, now),
+            )
+            removed = int(cur.rowcount or 0)
+        if removed > 0:
+            self._invalidate_mod_cache(gid, uid)
+        return removed
+
+    def can_trigger_ky_ngo(self, guild_id: int | str, user_id: int | str, cooldown_sec: int) -> bool:
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=False) as conn:
+            row = conn.execute(
+                "SELECT last_event_ts FROM user_cultivation WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchone()
+        if row is None:
+            return True
+        return (now - int(row["last_event_ts"])) >= max(60, int(cooldown_sec))
+
+    def mark_ky_ngo_triggered(self, guild_id: int | str, user_id: int | str) -> None:
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            self._ensure_cultivation_row(conn, gid, uid, now)
+            conn.execute(
+                "UPDATE user_cultivation SET last_event_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (now, now, gid, uid),
+            )
+
+    def get_cultivation_leaderboard(self, guild_id: int | str, limit: int = 15) -> list[dict[str, Any]]:
+        gid = str(guild_id)
+        lim = max(1, min(50, int(limit)))
+        with self._lock, self._connect(write=False) as conn:
+            rows = conn.execute(
+                """
+                SELECT user_id, realm_idx, exp
+                FROM user_cultivation
+                WHERE guild_id = ? AND (exp > 0 OR realm_idx > 0)
+                ORDER BY realm_idx DESC, exp DESC
+                LIMIT ?
+                """,
+                (gid, lim),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            info = get_realm_info(int(r["realm_idx"]))
+            out.append(
+                {
+                    "user_id": r["user_id"],
+                    "realm_idx": int(r["realm_idx"]),
+                    "realm": info,
+                    "exp": int(r["exp"]),
+                }
+            )
+        return out
+
+    def get_all_cultivation_summaries(self, guild_id: int | str) -> dict[str, dict[str, Any]]:
+        gid = str(guild_id)
+        with self._lock, self._connect(write=False) as conn:
+            c_rows = conn.execute(
+                "SELECT user_id, realm_idx, exp FROM user_cultivation WHERE guild_id = ?",
+                (gid,),
+            ).fetchall()
+            d_rows = conn.execute(
+                """
+                SELECT user_id, slot_idx, destiny_code, rarity
+                FROM user_destinies
+                WHERE guild_id = ? AND layer = 'innate'
+                ORDER BY slot_idx ASC
+                """,
+                (gid,),
+            ).fetchall()
+
+        innate_map: dict[str, list[dict[str, str]]] = {}
+        for r in d_rows:
+            d_def = ALL_DESTINIES.get(r["destiny_code"])
+            innate_map.setdefault(r["user_id"], []).append(
+                {
+                    "code": r["destiny_code"],
+                    "name": d_def.name if d_def else r["destiny_code"],
+                    "rarity": d_def.rarity if d_def else r["rarity"],
+                    "summary": d_def.summary if d_def else "",
+                }
+            )
+
+        out: dict[str, dict[str, Any]] = {}
+        for r in c_rows:
+            uid = r["user_id"]
+            info = get_realm_info(int(r["realm_idx"]))
+            out[uid] = {
+                "realm_idx": int(r["realm_idx"]),
+                "realm_name": info["name"],
+                "realm_badge": info["badge"],
+                "realm_color": info["color"],
+                "exp": int(r["exp"]),
+                "innate": innate_map.get(uid, []),
+            }
+        # Include users who initialized innate destinies without gaining exp yet
+        for uid, lst in innate_map.items():
+            if uid not in out:
+                info = get_realm_info(0)
+                out[uid] = {
+                    "realm_idx": 0,
+                    "realm_name": info["name"],
+                    "realm_badge": info["badge"],
+                    "realm_color": info["color"],
+                    "exp": 0,
+                    "innate": lst,
+                }
+        return out
 
 
 _ECON_DB_INSTANCE: EconomyDB | None = None

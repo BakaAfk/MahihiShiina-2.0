@@ -217,6 +217,8 @@ class DashboardServer:
             top_commands,
             top_pairs_raw,
             member_flow,
+            dashboard_badges,
+            cultivation_map,
         ) = await asyncio.to_thread(
             lambda: (
                 self.db.get_all_member_stats(guild.id),
@@ -233,6 +235,8 @@ class DashboardServer:
                 self.db.get_guild_top_commands(guild.id, 8),
                 self.db.get_guild_top_pairs(guild.id, 10),
                 self.db.get_guild_member_flow_summary(guild.id, 30),
+                self.economy_db.get_all_dashboard_badges(guild.id),
+                self.economy_db.get_all_cultivation_summaries(guild.id),
             )
         )
         daily_series = daily_series_90[-14:]
@@ -363,6 +367,7 @@ class DashboardServer:
                     "in_voice": m.id in voice_member_ids,
                     "is_booster": m.premium_since is not None,
                     "dashboard_badge": dashboard_badges.get(str(m.id)),
+                    "cultivation": cultivation_map.get(str(m.id)),
                     "top_role": top_role.name if top_role else "Member",
                     "role_color": self._role_hex(top_role),
                     "role_count": len(visible_roles),
@@ -518,12 +523,11 @@ class DashboardServer:
 
         karuta_records = await asyncio.to_thread(self._load_karuta_server_records, guild)
         truong_top = await asyncio.to_thread(self._load_truong_leaderboard, guild, 10)
-        eco_summary, eco_richest_raw, eco_casino_raw, dashboard_badges = await asyncio.to_thread(
+        eco_summary, eco_richest_raw, eco_casino_raw = await asyncio.to_thread(
             lambda: (
                 self.economy_db.get_economy_summary(guild.id),
                 self.economy_db.get_leaderboard(guild.id, sort_by="net_worth", limit=10),
                 self.economy_db.get_leaderboard(guild.id, sort_by="casino_profit", limit=10),
-                self.economy_db.get_all_dashboard_badges(guild.id),
             )
         )
 

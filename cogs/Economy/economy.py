@@ -113,6 +113,13 @@ class EconomyCommands(commands.Cog):
             requester=inter.author,
         )
         max_bank = int(config.get_nested("ECONOMY_CONFIG.bank_max_balance", 0) or 0)
+        cult_on = config.is_feature_enabled("cultivation", True)
+        cult_prof = None
+        if cult_on:
+            cult_prof = await asyncio.to_thread(self.db.get_cultivation_profile, inter.guild.id, target.id)
+            if max_bank > 0:
+                cap_pct = int(cult_prof["modifiers"].get("bank_cap_pct", 0))
+                max_bank = int(round(max_bank * (1.0 + cap_pct / 100.0)))
         bank_str = (
             f"**{fmt_coins(wallet['bank'])}** / `{fmt_coins(max_bank)}`"
             if max_bank > 0
@@ -134,6 +141,15 @@ class EconomyCommands(commands.Cog):
             ),
             inline=True,
         )
+        if cult_prof is not None:
+            r_info = cult_prof["realm"]
+            nr_info = cult_prof["next_realm"]
+            tuvi_txt = (
+                f"{r_info['badge']} **{r_info['name']}** (`{cult_prof['exp']:,}/{nr_info['exp']:,} Tu Vi`)"
+                if nr_info
+                else f"{r_info['badge']} **{r_info['name']}** (`{cult_prof['exp']:,} Tu Vi` — Đỉnh Phong)"
+            )
+            embed.add_field(name="Cảnh giới Tu Luyện (/khivan)", value=tuvi_txt, inline=True)
         await inter.response.send_message(embed=embed)
 
     @commands.slash_command(name="balance", description="Xem số dư ví, ngân hàng và thống kê Economy")
@@ -165,14 +181,17 @@ class EconomyCommands(commands.Cog):
         if not await self._ensure_enabled(inter):
             return
         eco_cfg = config.get_setting("ECONOMY_CONFIG", {}) or {}
+        cult_on = config.is_feature_enabled("cultivation", True)
+        mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, inter.author.id) if cult_on else {}
+        d_mult = 1.0 + int(mods.get("daily_reward_pct", 0)) / 100.0
         try:
             res = await asyncio.to_thread(
                 self.db.claim_daily,
                 inter.guild.id,
                 inter.author.id,
-                base=int(eco_cfg.get("daily_base", 250)),
-                streak_bonus=int(eco_cfg.get("daily_streak_bonus", 50)),
-                streak_cap=int(eco_cfg.get("daily_streak_cap", 700)),
+                base=int(round(int(eco_cfg.get("daily_base", 250)) * d_mult)),
+                streak_bonus=int(round(int(eco_cfg.get("daily_streak_bonus", 50)) * d_mult)),
+                streak_cap=int(round(int(eco_cfg.get("daily_streak_cap", 700)) * d_mult)),
             )
         except CooldownError as exc:
             await inter.response.send_message(
@@ -185,6 +204,15 @@ class EconomyCommands(commands.Cog):
             )
             return
 
+        exp_note = ""
+        streak_box_note = ""
+        if cult_on:
+            exp_res = await asyncio.to_thread(self.db.add_cultivation_exp, inter.guild.id, inter.author.id, 120)
+            exp_note = f"\nTu Vi tăng **+{exp_res['added_exp']:,}** (tổng `{exp_res['exp']:,}`)."
+            if mods.get("has_than_tai_streak") and res["streak"] % 5 == 0:
+                if await asyncio.to_thread(self.db.grant_inventory_by_effect, inter.guild.id, inter.author.id, "mystery_box", 1):
+                    streak_box_note = "\n🎁 **Thần Tài Nhập Thể**: Chuỗi chia hết cho 5 — tặng **+1 Hộp Quà Bí Ẩn**!"
+
         freeze_note = (
             "\n*(Đã tự động dùng **1x Đóng Băng Streak Daily** để giữ nguyên chuỗi của bạn!)*"
             if res.get("freeze_used")
@@ -192,7 +220,7 @@ class EconomyCommands(commands.Cog):
         )
         embed = success_embed(
             "Điểm danh thành công",
-            f"Bạn nhận được **+{fmt_coins(res['reward'])}** vào ví tiền mặt!{freeze_note}",
+            f"Bạn nhận được **+{fmt_coins(res['reward'])}** vào ví tiền mặt!{freeze_note}{exp_note}{streak_box_note}",
             author=inter.author,
             requester=inter.author,
         )
@@ -200,15 +228,26 @@ class EconomyCommands(commands.Cog):
         embed.add_field(name="Số dư ví hiện tại", value=f"**{fmt_coins(res['balance'])}**", inline=True)
         await inter.response.send_message(embed=embed)
 
+        cult_cog = self.bot.get_cog("CultivationCommands")
+        if cult_cog is not None and hasattr(cult_cog, "maybe_trigger_ky_ngo"):
+            await cult_cog.maybe_trigger_ky_ngo(inter.channel, inter.guild.id, inter.author, source="daily")
+
     @commands.slash_command(name="work", description="Làm việc kiếm thêm coin theo thời gian hồi")
     async def work(self, inter: disnake.ApplicationCommandInteraction):
         if not await self._ensure_enabled(inter):
             return
         eco_cfg = config.get_setting("ECONOMY_CONFIG", {}) or {}
+        cult_on = config.is_feature_enabled("cultivation", True)
+        mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, inter.author.id) if cult_on else {}
         w_min = int(eco_cfg.get("work_min", 80))
         w_max = int(eco_cfg.get("work_max", 180))
         cd = int(eco_cfg.get("work_cooldown_sec", 1800))
-        reward = random.randint(min(w_min, w_max), max(w_min, w_max))
+        cd_red = int(mods.get("work_cd_reduce_pct", 0))
+        if cd_red > 0:
+            cd = max(60, int(round(cd * (1.0 - cd_red / 100.0))))
+        raw_reward = random.randint(min(w_min, w_max), max(w_min, w_max))
+        w_pct = int(mods.get("work_reward_pct", 0))
+        reward = max(1, int(round(raw_reward * (1.0 + w_pct / 100.0))))
         job = random.choice(WORK_SCENARIOS)
 
         try:
@@ -231,15 +270,24 @@ class EconomyCommands(commands.Cog):
             )
             return
 
+        exp_note = ""
+        if cult_on:
+            exp_res = await asyncio.to_thread(self.db.add_cultivation_exp, inter.guild.id, inter.author.id, 45)
+            exp_note = f"\nTu Vi tăng **+{exp_res['added_exp']:,}**."
+
         embed = success_embed(
             "Hoàn thành công việc",
-            f"Bạn đã hoàn thành việc **{job}** và nhận được **+{fmt_coins(res['reward'])}**.",
+            f"Bạn đã hoàn thành việc **{job}** và nhận được **+{fmt_coins(res['reward'])}**.{exp_note}",
             author=inter.author,
             requester=inter.author,
         )
         embed.add_field(name="Ví hiện tại", value=f"**{fmt_coins(res['balance'])}**", inline=True)
         embed.add_field(name="Lần làm việc tiếp theo", value=f"<t:{res['next_work_ts']}:R>", inline=True)
         await inter.response.send_message(embed=embed)
+
+        cult_cog = self.bot.get_cog("CultivationCommands")
+        if cult_cog is not None and hasattr(cult_cog, "maybe_trigger_ky_ngo"):
+            await cult_cog.maybe_trigger_ky_ngo(inter.channel, inter.guild.id, inter.author, source="work")
 
     @commands.slash_command(name="deposit", description="Gửi coin từ ví vào ngân hàng (an toàn trước /rob)")
     async def deposit(
@@ -251,6 +299,11 @@ class EconomyCommands(commands.Cog):
             return
         wallet = await asyncio.to_thread(self.db.get_wallet, inter.guild.id, inter.author.id)
         max_bank = int(config.get_nested("ECONOMY_CONFIG.bank_max_balance", 0) or 0)
+        if max_bank > 0 and config.is_feature_enabled("cultivation", True):
+            mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, inter.author.id)
+            cap_pct = int(mods.get("bank_cap_pct", 0))
+            if cap_pct > 0:
+                max_bank = int(round(max_bank * (1.0 + cap_pct / 100.0)))
         try:
             if amount.strip().lower() in ("all", "max") and max_bank > 0:
                 remaining = max(0, max_bank - wallet["bank"])
@@ -337,6 +390,11 @@ class EconomyCommands(commands.Cog):
             return
 
         tax_pct = int(config.get_nested("ECONOMY_CONFIG.transfer_tax_pct", 0) or 0)
+        if tax_pct > 0 and config.is_feature_enabled("cultivation", True):
+            mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, inter.author.id)
+            tax_red = int(mods.get("pay_tax_reduce_pct", 0))
+            if tax_red > 0:
+                tax_pct = max(0, int(round(tax_pct * (1.0 - tax_red / 100.0))))
         try:
             res = await asyncio.to_thread(
                 self.db.transfer,
@@ -400,6 +458,16 @@ class EconomyCommands(commands.Cog):
         min_wallet = int(eco_cfg.get("rob_min_target_wallet", 100))
         cd = int(eco_cfg.get("rob_cooldown_sec", 7200))
 
+        cult_on = config.is_feature_enabled("cultivation", True)
+        robber_mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, inter.author.id) if cult_on else {}
+        target_mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, member.id) if cult_on else {}
+        if cult_on:
+            chance = max(5, min(85, chance + int(robber_mods.get("rob_chance_bonus", 0)) + int(target_mods.get("rob_vulnerability_bonus", 0))))
+            fine_pct = max(5, min(80, fine_pct + int(robber_mods.get("rob_fine_delta_pct", 0))))
+            cd_red = int(robber_mods.get("rob_cd_reduce_pct", 0))
+            if cd_red > 0:
+                cd = max(60, int(round(cd * (1.0 - cd_red / 100.0))))
+
         # Check rob_charm (+20% chance) only when not on cooldown & target eligible
         charm_used = False
         robber_w = await asyncio.to_thread(self.db.get_wallet, inter.guild.id, inter.author.id)
@@ -412,6 +480,10 @@ class EconomyCommands(commands.Cog):
 
         success = random.randint(1, 100) <= chance
         steal_pct = random.randint(min(min_pct, max_pct), max(min_pct, max_pct))
+        if cult_on:
+            def_red = int(target_mods.get("rob_defense_reduce_pct", 0))
+            if def_red > 0:
+                steal_pct = max(1, int(round(steal_pct * (1.0 - def_red / 100.0))))
 
         try:
             res = await asyncio.to_thread(
@@ -439,13 +511,18 @@ class EconomyCommands(commands.Cog):
             await send_error(inter, str(exc))
             return
 
+        hap_tinh_note = ""
+        if cult_on and target_mods.get("has_hap_tinh"):
+            ht_exp = await asyncio.to_thread(self.db.add_cultivation_exp, inter.guild.id, member.id, 150)
+            hap_tinh_note = f"\n🌀 **Hấp Tinh Đại Pháp**: {member.mention} hấp thụ **+{ht_exp['added_exp']:,} Tu Vi**!"
+
         charm_note = "\n*(Đã dùng **Bùa Đạo Chích** +20% tỉ lệ thành công)*" if charm_used else ""
         if res.get("shield_triggered"):
             embed = make_embed(
                 title="Bị Chặn Bởi Khiên Chống Cướp!",
                 description=(
                     f"{member.mention} đã **tự động kích hoạt Khiên Chống Cướp**!\n"
-                    f"{inter.author.mention} bị phản phạt gấp 1.5x: mất **{fmt_coins(res['amount'])}** bồi thường thẳng cho nạn nhân.{charm_note}"
+                    f"{inter.author.mention} bị phản phạt gấp 1.5x: mất **{fmt_coins(res['amount'])}** bồi thường thẳng cho nạn nhân.{charm_note}{hap_tinh_note}"
                 ),
                 color=Theme.PRIMARY,
                 requester=inter.author,
@@ -455,7 +532,7 @@ class EconomyCommands(commands.Cog):
         elif res["success"]:
             embed = make_embed(
                 title="Phi vụ thành công",
-                description=f"{inter.author.mention} đã lấy gọn **{fmt_coins(res['amount'])}** từ ví của {member.mention}!{charm_note}",
+                description=f"{inter.author.mention} đã lấy gọn **{fmt_coins(res['amount'])}** từ ví của {member.mention}!{charm_note}{hap_tinh_note}",
                 color=Theme.WARNING,
                 requester=inter.author,
             )
@@ -469,7 +546,7 @@ class EconomyCommands(commands.Cog):
             )
             embed = make_embed(
                 title="Phi vụ thất bại",
-                description=f"{inter.author.mention} bị bắt quả tang khi định cướp {member.mention} và {fine_text}.{charm_note}",
+                description=f"{inter.author.mention} bị bắt quả tang khi định cướp {member.mention} và {fine_text}.{charm_note}{hap_tinh_note}",
                 color=Theme.ERROR,
                 requester=inter.author,
             )

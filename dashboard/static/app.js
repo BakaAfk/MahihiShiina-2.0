@@ -510,8 +510,12 @@
         const badge = m.dashboard_badge && m.dashboard_badge.label
           ? `<span class="mini-tag custom-web-badge" style="background-color:${esc(m.dashboard_badge.color || "#7aa7ce")};color:#fff;">${esc(m.dashboard_badge.label)}</span>`
           : "";
+        const realmTag = m.cultivation && m.cultivation.realm_name
+          ? `<span class="mini-tag realm-tag" style="border:1px solid ${esc(m.cultivation.realm_color || "#9CA3AF")};color:${esc(m.cultivation.realm_color || "#9CA3AF")};background:rgba(15,23,42,0.55);">${esc(m.cultivation.realm_badge || "")} ${esc(m.cultivation.realm_name)}</span>`
+          : "";
         const tags = [
           badge,
+          realmTag,
           m.is_afk ? `<span class="mini-tag tag-afk">AFK</span>` : "",
           m.in_voice ? `<span class="mini-tag tag-vc">Voice</span>` : "",
           m.is_booster ? `<span class="mini-tag tag-boost">Boost</span>` : "",
@@ -698,9 +702,16 @@
               ${esc(m.top_role)}
             </span>
             ${m.dashboard_badge && m.dashboard_badge.label ? `<span class="mini-tag custom-web-badge" style="background-color:${esc(m.dashboard_badge.color || "#7aa7ce")};color:#fff;">${esc(m.dashboard_badge.label)}</span>` : ""}
+            ${m.cultivation && m.cultivation.realm_name ? `<span class="mini-tag realm-tag" style="border:1px solid ${esc(m.cultivation.realm_color || "#9CA3AF")};color:${esc(m.cultivation.realm_color || "#9CA3AF")};">${esc(m.cultivation.realm_badge || "")} ${esc(m.cultivation.realm_name)} (${fmtNumber(m.cultivation.exp || 0)} Tu Vi)</span>` : ""}
           </div>
         </div>
       </div>
+
+      ${m.cultivation && Array.isArray(m.cultivation.innate) && m.cultivation.innate.length ? `
+        <div class="destiny-pill-row">
+          ${m.cultivation.innate.map((d) => `<span class="destiny-pill rarity-${esc(d.rarity || "green")}" title="${esc(d.summary || "")}">${esc(d.name)}</span>`).join("")}
+        </div>
+      ` : ""}
 
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <span class="badge-soft">${esc(tenureBadge(m.days_in_server))}</span>

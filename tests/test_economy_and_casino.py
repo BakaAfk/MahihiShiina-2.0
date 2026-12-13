@@ -19,6 +19,7 @@ from cogs.Casino.game_logic import (
     rps_winner,
 )
 from cogs.Casino.taixiu_live import analyze_taixiu_cau
+from utils.destiny_data import REALMS, compute_modifiers, roll_innate_destinies
 from utils.economy_db import CooldownError, EconomyDB, EconomyError, InsufficientFundsError, ShopError
 
 
@@ -142,7 +143,7 @@ class TestEconomyDB(unittest.TestCase):
 
     def test_seed_default_shop_items_custom_adjustments(self):
         added = self.db.seed_default_shop_items(self.gid)
-        self.assertEqual(added, 13)
+        self.assertEqual(added, 17)
         # Idempotent on second call
         self.assertEqual(self.db.seed_default_shop_items(self.gid), 0)
 
@@ -153,6 +154,10 @@ class TestEconomyDB(unittest.TestCase):
         self.assertIn("casino_insurance", codes)
         self.assertIn("casino_insurance_24h", codes)
         self.assertIn("mute_special_30m", codes)
+        self.assertIn("tay_tuy_dan", codes)
+        self.assertIn("dinh_menh_thach", codes)
+        self.assertIn("cai_menh_phu", codes)
+        self.assertIn("tinh_tam_dan", codes)
         self.assertEqual(codes["mute_special_30m"]["name"], "Gô bồ ban")
         self.assertEqual(codes["mute_special_30m"]["price"], 20000)
         self.assertEqual(codes["mute_special_30m"]["effect_meta"]["target_user_id"], "1060201579631878204")
@@ -307,6 +312,75 @@ class TestEconomyDB(unittest.TestCase):
         w3 = self.db.bank_move(self.gid, 60, 400, direction="withdraw", max_bank=1000)
         self.assertEqual(w3["bank"], 600)
         self.assertEqual(w3["balance"], 1900)
+
+    def test_cultivation_realms_pity_hard_caps_and_breakthrough(self):
+        # Verify x2 Tu Vi & x2 Breakthrough fee thresholds
+        self.assertEqual(REALMS[1]["exp"], 3000)
+        self.assertEqual(REALMS[1]["fee"], 1000)
+        self.assertEqual(REALMS[7]["exp"], 440000)
+        self.assertEqual(REALMS[7]["fee"], 70000)
+
+        # Pity roll guarantees at least 1 orange or red
+        guaranteed = roll_innate_destinies(3, guarantee_orange_plus=True)
+        self.assertEqual(len(guaranteed), 3)
+        self.assertIn(guaranteed[0].rarity, ("orange", "red"))
+
+        # Hard cap verification even when stacking strong destinies
+        mods = compute_modifiers([
+            "co_than_chi_khi",  # +20% activity, -15% work_cd
+            "quy_coc_noi_mon",  # +15% activity
+            "linh_khi_tu_the",  # +12% activity (total 47% -> capped 45%)
+            "tai_than_chieu_co",  # +30% activity
+            "tu_bao_bon",       # +50% bank_cap
+            "kim_chung_trao",   # +25% bank_cap
+            "linh_thach_ho_the", # +30% bank_cap (total 105% -> capped 100%)
+        ])
+        self.assertEqual(mods["activity_coin_pct"], 45)
+        self.assertEqual(mods["bank_cap_pct"], 100)
+
+        # Save innate & advance to Luyện Khí (3,000 EXP, 1,000 coin fee)
+        self.db.seed_default_shop_items(self.gid)
+        self.db.save_innate_destinies(
+            self.gid,
+            70,
+            [(0, "co_than_chi_khi", "red", False), (1, "tu_bao_bon", "red", False), (2, "cham_chi", "green", False)],
+            decrement_free=True,
+            pity_action="reset",
+        )
+        # Try breakthrough before enough EXP -> fails
+        with self.assertRaises(EconomyError):
+            self.db.perform_breakthrough(self.gid, 70, "nghich_thien_chuyen_van")
+
+        self.db.add_cultivation_exp(self.gid, 70, 3000)
+        self.db.credit(self.gid, 70, 5000)
+        bt = self.db.perform_breakthrough(self.gid, 70, "nghich_thien_chuyen_van")
+        self.assertEqual(bt["realm"]["name"], "Luyện Khí")
+        self.assertEqual(bt["balance_after"], 4000)
+        self.assertTrue(bt["gained_slot"])
+
+        # Acquired destiny limit max 2 + Tinh Tam Dan clearing gray debuffs
+        self.db.add_acquired_destiny(self.gid, 70, "dao_tam_bat_on")
+        self.db.add_acquired_destiny(self.gid, 70, "tai_than_chieu_co")
+        self.db.add_acquired_destiny(self.gid, 70, "lo_tai_dao_hoa")
+        prof = self.db.get_cultivation_profile(self.gid, 70)
+        self.assertEqual(len(prof["acquired"]), 2)
+        cleared = self.db.clear_gray_acquired_destinies(self.gid, 70)
+        self.assertGreaterEqual(cleared, 1)
+
+        # Nghịch Thiên Chuyển Vận daily PvE reversal (50% of >=1,000 loss once/day)
+        loss_rev = self.db.play_instant_pve(self.gid, 70, "coinflip", bet=2000, payout=0, won=False)
+        self.assertEqual(loss_rev["insurance_refund"], 1000)
+        # Second large loss on the same day should NOT trigger reversal again
+        loss_rev2 = self.db.play_instant_pve(self.gid, 70, "coinflip", bet=1500, payout=0, won=False)
+        self.assertEqual(loss_rev2["insurance_refund"], 0)
+
+        # Shop discount (10% via Thiên Cơ Thần Toán, except mute_special_30m)
+        items = {it["effect_code"]: it for it in self.db.list_shop_items(self.gid)}
+        disc_buy = self.db.buy_shop_item(self.gid, 70, items["rob_shield"]["id"], discount_pct=10)
+        self.assertEqual(disc_buy["item"]["price"], 450)
+        self.db.credit(self.gid, 70, 25000)
+        special_buy = self.db.buy_shop_item(self.gid, 70, items["mute_special_30m"]["id"], discount_pct=10)
+        self.assertEqual(special_buy["item"]["price"], 20000)
 
 
 class TestCasinoGameLogic(unittest.TestCase):

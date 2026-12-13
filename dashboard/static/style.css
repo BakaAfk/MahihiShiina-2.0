@@ -1402,3 +1402,18 @@ body {
   .kpi-grid { grid-template-columns: 1fr; }
   .content-mini-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.destiny-pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; margin-bottom: 4px; }
+.destiny-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255,255,255,0.18);
+  background: rgba(15, 23, 42, 0.72);
+}
+.destiny-pill.rarity-green { border-color: #22C55E; color: #4ADE80; }
+.destiny-pill.rarity-blue { border-color: #3B82F6; color: #60A5FA; }
+.destiny-pill.rarity-purple { border-color: #A855F7; color: #C084FC; }
+.destiny-pill.rarity-orange { border-color: #F97316; color: #FB923C; }
+.destiny-pill.rarity-red { border-color: #EF4444; color: #F87171; }

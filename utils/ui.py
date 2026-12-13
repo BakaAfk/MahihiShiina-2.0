@@ -50,6 +50,8 @@ COMMAND_ALIASES: dict[str, list[str]] = {
     "richest": ["ecotop"],
     "inventory": ["inv"],
     "cooldowns": ["cd"],
+    "khivan": ["kv"],
+    "dotpha": ["dp"],
     "taixiu_cau": ["cau"],
     "blackjack": ["bj"],
     "coinflip": ["cf"],

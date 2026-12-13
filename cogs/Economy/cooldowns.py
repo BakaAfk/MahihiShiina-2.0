@@ -9,6 +9,7 @@ import disnake
 from disnake.ext import commands
 
 import config
+from utils.destiny_data import RARITY_META
 from utils.economy_db import get_economy_db
 from utils.ui import Theme, make_embed, send_error
 
@@ -34,12 +35,13 @@ class CooldownCommands(commands.Cog):
         uid = target.id
         now = int(time.time())
 
-        wallet, buffs, counts, nick_prank = await asyncio.to_thread(
+        wallet, buffs, counts, nick_prank, cult_prof = await asyncio.to_thread(
             lambda: (
                 self.db.get_wallet(gid, uid),
                 self.db.get_all_user_buffs(gid, uid),
                 self.db.get_all_passive_item_counts(gid, uid),
                 self.db.get_nick_prank(gid, uid),
+                self.db.get_cultivation_profile(gid, uid),
             )
         )
 
@@ -128,12 +130,24 @@ class CooldownCommands(commands.Cog):
             f"**Bùa Đạo Chích (+20% /rob)** *(Tự kích hoạt)*: `{counts.get('rob_charm', 0)}`",
             f"**Cà Phê Tăng Ca (Reset /work)**: `{counts.get('work_reset', 0)}`",
             f"**Vé Đổi Biệt Danh**: `{counts.get('nick_prank', 0)}` • **Gô bồ ban**: `{counts.get('mute_special_30m', 0)}`",
+            f"**Tẩy Tủy Đan**: `{counts.get('tay_tuy_dan', 0)}` • **Định Mệnh Thạch**: `{counts.get('dinh_menh_thach', 0)}` • **Cải Mệnh Phù**: `{counts.get('cai_menh_phu', 0)}` • **Tịnh Tâm Đan**: `{counts.get('tinh_tam_dan', 0)}`",
         ]
         embed.add_field(
             name="Kho Power-Up dự trữ (/use & Tự động)",
             value="\n".join(passive_lines),
             inline=False,
         )
+        if config.is_feature_enabled("cultivation", True):
+            r_info = cult_prof["realm"]
+            acq_lines = [
+                f"{RARITY_META.get(a['rarity'], RARITY_META['green'])['emoji']} **{a['name']}** — {a['summary']} *(hết <t:{a['expires_at']}:R>)*"
+                for a in cult_prof["acquired"]
+            ]
+            embed.add_field(
+                name=f"Tu Luyện & Hậu Thiên Khí Vận ({r_info['badge']} {r_info['name']})",
+                value="\n".join(acq_lines) if acq_lines else f"Cảnh giới: {r_info['badge']} **{r_info['name']}** (`{cult_prof['exp']:,} Tu Vi`) • Không có Hậu Thiên đang chạy.",
+                inline=False,
+            )
         await inter.response.send_message(embed=embed)
 
     @commands.slash_command(name="cooldowns", description="Xem thời gian hồi lệnh Economy và các Power-up đang bật")

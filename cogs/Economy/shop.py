@@ -44,6 +44,10 @@ USABLE_ITEM_CHOICES = {
     "Vé Đổi Biệt Danh (12 giờ)": "nick_prank",
     "Hộp Quà Bí Ẩn (Gacha)": "mystery_box",
     "Gô bồ ban (Mute 30 phút)": "mute_special_30m",
+    "Tẩy Tủy Đan (Roll lại Tiên Thiên)": "tay_tuy_dan",
+    "Định Mệnh Thạch (Khóa Slot Roll)": "dinh_menh_thach",
+    "Cải Mệnh Phù (Đổi Nghịch Thiên)": "cai_menh_phu",
+    "Tịnh Tâm Đan (Giải Khí Vận Xám)": "tinh_tam_dan",
 }
 
 
@@ -362,14 +366,23 @@ class ShopCommands(commands.Cog):
         if not await self._ensure_enabled(inter):
             return
 
+        discount_pct = 0
+        if config.is_feature_enabled("cultivation", True):
+            mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, inter.author.id)
+            discount_pct = int(mods.get("shop_discount_pct", 0))
+
         try:
-            purchase = await asyncio.to_thread(self.db.buy_shop_item, inter.guild.id, inter.author.id, item_id)
+            purchase = await asyncio.to_thread(
+                self.db.buy_shop_item, inter.guild.id, inter.author.id, item_id, discount_pct=discount_pct
+            )
         except EconomyError as exc:
             await send_error(inter, str(exc))
             return
 
         item = purchase["item"]
         extra_note = ""
+        if purchase.get("discount_applied", 0) > 0:
+            extra_note += f"\n*(Khí Vận giảm **{purchase['discount_applied']}%** — giá gốc {fmt_coins(item.get('original_price', item['price']))})*"
         if item["item_type"] == "role" and item["role_id"]:
             role = inter.guild.get_role(int(item["role_id"]))
             if role is None:
@@ -659,6 +672,11 @@ class ShopCommands(commands.Cog):
         # 3. Timed Boosters
         if item in ("activity_boost_2h", "activity_boost_24h"):
             duration = 7200 if item == "activity_boost_2h" else 86400
+            if config.is_feature_enabled("cultivation", True):
+                mods = await asyncio.to_thread(self.db.get_destiny_modifiers, gid, uid)
+                dur_pct = int(mods.get("buff_duration_pct", 0))
+                if dur_pct > 0:
+                    duration = int(round(duration * (1.0 + dur_pct / 100.0)))
             consumed = await asyncio.to_thread(self.db.consume_inventory_by_effect, gid, uid, item)
             if not consumed:
                 await send_error(inter, "Bạn chưa có vật phẩm này trong túi đồ.")
@@ -677,6 +695,12 @@ class ShopCommands(commands.Cog):
             return
 
         if item == "casino_insurance_24h":
+            duration = 86400
+            if config.is_feature_enabled("cultivation", True):
+                mods = await asyncio.to_thread(self.db.get_destiny_modifiers, gid, uid)
+                dur_pct = int(mods.get("buff_duration_pct", 0))
+                if dur_pct > 0:
+                    duration = int(round(duration * (1.0 + dur_pct / 100.0)))
             consumed = await asyncio.to_thread(self.db.consume_inventory_by_effect, gid, uid, item)
             if not consumed:
                 await send_error(inter, "Bạn chưa có vật phẩm này trong túi đồ.")
@@ -686,7 +710,7 @@ class ShopCommands(commands.Cog):
                 gid,
                 uid,
                 "casino_insurance_24h",
-                86400,
+                duration,
                 meta={"refund_pct": 25, "cap": 5000},
                 stack=True,
             )
@@ -917,6 +941,96 @@ class ShopCommands(commands.Cog):
             )
             await msg.edit(embed=final)
             return
+
+        # 8. Cultivation & Khí Vận Pills
+        if item in ("tay_tuy_dan", "dinh_menh_thach", "cai_menh_phu", "tinh_tam_dan"):
+            if not config.is_feature_enabled("cultivation", True):
+                await send_error(inter, "Hệ thống Khí Vận & Tu Luyện hiện đang tạm tắt.")
+                return
+            from cogs.Economy.cultivation import (
+                CaiMenhSlotSelectView,
+                LockSlotView,
+                _fmt_destiny_line,
+            )
+            from utils.destiny_data import roll_innate_destinies
+
+            cult_cog = self.bot.get_cog("CultivationCommands") or self
+            prof = await asyncio.to_thread(self.db.get_cultivation_profile, gid, uid)
+
+            if item == "tinh_tam_dan":
+                if not any(d.get("rarity") == "gray" for d in prof["acquired"]):
+                    await send_error(inter, "Bạn hiện không có Hậu Thiên Khí Vận bậc Xám (Nghịch Cảnh) nào cần hóa giải.")
+                    return
+                consumed = await asyncio.to_thread(self.db.consume_inventory_by_effect, gid, uid, "tinh_tam_dan")
+                if not consumed:
+                    await send_error(inter, "Bạn chưa có Tịnh Tâm Đan.")
+                    return
+                cleared = await asyncio.to_thread(self.db.clear_gray_acquired_destinies, gid, uid)
+                await inter.response.send_message(
+                    embed=success_embed(
+                        "Tịnh Tâm Đan Thành Công",
+                        f"Đạo tâm thanh tịnh! Đã hóa giải **{cleared}** Hậu Thiên Khí Vận bậc Xám.",
+                        requester=inter.author,
+                    )
+                )
+                return
+
+            if item == "tay_tuy_dan":
+                if not prof["has_initialized_innate"]:
+                    await send_error(inter, "Hãy dùng `/khivan` nhận 3 Tiên Thiên Khí Vận miễn phí lần đầu trước khi dùng Tẩy Tủy Đan!")
+                    return
+                consumed = await asyncio.to_thread(self.db.consume_inventory_by_effect, gid, uid, "tay_tuy_dan")
+                if not consumed:
+                    await send_error(inter, "Bạn chưa có Tẩy Tủy Đan.")
+                    return
+                guarantee = prof["pity_counter"] >= 10
+                new_3 = roll_innate_destinies(3, guarantee_orange_plus=guarantee)
+                hit_high = any(d.rarity in ("orange", "red") for d in new_3)
+                entries = [(idx, d.code, d.rarity, False) for idx, d in enumerate(new_3)]
+                await asyncio.to_thread(
+                    self.db.save_innate_destinies,
+                    gid,
+                    uid,
+                    entries,
+                    decrement_free=False,
+                    pity_action="reset" if hit_high else "increment",
+                )
+                pity_txt = (
+                    "\n🌟 *Bảo hiểm 10 lần đã kích hoạt — chắc chắn có Cam/Đỏ!*"
+                    if guarantee
+                    else f"\n*(Bảo hiểm Cam/Đỏ tiếp theo: {0 if hit_high else prof['pity_counter'] + 1}/10)*"
+                )
+                lines = [_fmt_destiny_line(d, f"`Slot {idx + 1}` ") for idx, d in enumerate(new_3)]
+                await inter.response.send_message(
+                    embed=success_embed(
+                        "Tẩy Tủy Thành Công — 3 Tiên Thiên Mới!",
+                        "\n\n".join(lines) + pity_txt,
+                        requester=inter.author,
+                    )
+                )
+                return
+
+            if item == "dinh_menh_thach":
+                if not prof["has_initialized_innate"]:
+                    await send_error(inter, "Hãy dùng `/khivan` nhận 3 Tiên Thiên Khí Vận miễn phí lần đầu trước!")
+                    return
+                view = LockSlotView(cult_cog, gid, inter.author, prof["innate"], prof["pity_counter"])
+                await inter.response.send_message(embed=view.build_embed(), view=view)
+                return
+
+            if item == "cai_menh_phu":
+                if not prof["breakthrough"]:
+                    await send_error(inter, "Bạn chưa có Nghịch Thiên Cải Mệnh nào. Hãy tu luyện và dùng `/dotpha` lên Luyện Khí trước!")
+                    return
+                view = CaiMenhSlotSelectView(cult_cog, gid, inter.author, prof["breakthrough"])
+                embed = make_embed(
+                    title="Cải Mệnh Phù — Chọn Slot Nghịch Thiên Muốn Đổi",
+                    description="Chọn 1 slot Nghịch Thiên Cải Mệnh bên dưới để roll lại 3 lựa chọn mới:",
+                    color=Theme.GOLD,
+                    author=inter.author,
+                )
+                await inter.response.send_message(embed=embed, view=view)
+                return
 
     async def _run_inventory(self, inter: disnake.ApplicationCommandInteraction, member: disnake.Member | None):
         if not await self._ensure_enabled(inter):
