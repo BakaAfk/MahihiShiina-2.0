@@ -35,6 +35,8 @@ class MessageFilter(commands.Cog):
 
     @commands.Cog.listener()
     async def on_message(self, message: disnake.Message):
+        if not config.is_feature_enabled("truong_filter", True):
+            return
         if message.author.bot or not message.content:
             return
 

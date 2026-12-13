@@ -21,6 +21,8 @@ class MemberCounter(commands.Cog):
 
     @tasks.loop(minutes=10)
     async def count_members(self):
+        if not config.is_feature_enabled("member_counter", True):
+            return
         guild = self.bot.get_guild(config.GUILD_ID)
         if not guild:
             return

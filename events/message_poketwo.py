@@ -13,6 +13,8 @@ class MessagePoketwo(commands.Cog):
     async def on_message(self, message: disnake.Message):
         if message.author == self.bot.user:
             return
+        if not config.is_feature_enabled("poketwo_ping", True):
+            return
 
         if not message.embeds or message.channel.id != config.POKETWO_CHANNEL_ID:
             return

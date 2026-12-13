@@ -11,6 +11,8 @@ class MessageHex(commands.Cog):
 
     @commands.Cog.listener()
     async def on_message(self, message: disnake.Message):
+        if not config.is_feature_enabled("hex_decode", True):
+            return
         if message.author.bot or message.channel.id != config.HEX_CHANNEL_ID:
             return
 

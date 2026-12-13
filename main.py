@@ -2,6 +2,7 @@ import disnake
 from disnake.ext import commands
 import importlib.util
 import os
+import sys
 import time
 from pathlib import Path
 from dotenv import load_dotenv
@@ -40,6 +41,7 @@ def load_modules(folder_name: str):
             continue
 
         module = importlib.util.module_from_spec(spec)
+        sys.modules[module_name] = module
         spec.loader.exec_module(module)
 
         if hasattr(module, "setup"):

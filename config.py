@@ -1,99 +1,571 @@
+from __future__ import annotations
+
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
+import threading
+from typing import Any
 
 
 CONFIG_FILE = Path(__file__).resolve().parent / "server_config.json"
+_BASE_DIR = Path(__file__).resolve().parent
+_CONFIG_LOCK = threading.RLock()
 
-DEFAULT_SETTINGS = {
-	"LOG_CHANNEL_ID": 872721744861995008,
-	"DM_DUMP_CHANNEL_ID": 874521453268193301,
-	"HEX_CHANNEL_ID": 881881931736842250,
-	"POKETWO_CHANNEL_ID": 872718633539883028,
-	"MUTED_ROLE_ID": 882254188183191633,
-	"POKETWO_PING_ROLE_ID": 1508191540529467402,
-	"GUILD_ID": 872692134845759508,
-	"MEMBER_COUNTER_CHANNEL_IDS": {
-		"online": 1367502522482294794,
-		"offline": 1367502599384731668,
-		"idle": 1367502406060871771,
-		"dnd": 1367503242958737478,
-	},
-	"TRUONG_WORDS": [
-		"truong loz", "truong lon", "em yeu truong em", "tron luong",
-		"trường loz", "trường lon", "em yêu trường em", "trốn lường",
-		"truờng lồn", "truờng lớn", "chồn lường",
-		"dm truong", "đm truong", "đm trường", "dm trường",
-		"l truong", "l trường", "truong l", "trường l",
-	],
-	"TRUONG_COUNTER_FILE": str(Path(__file__).resolve().parent / "cogs" / "Some fun tracking cmd" / "chuitruong.txt"),
-	"SERVER_RECORD_FILE": str(Path(__file__).resolve().parent / "KarutaRecord" / "server.json"),
-	"USER_RECORD_FILE": str(Path(__file__).resolve().parent / "KarutaRecord" / "user.json"),
-	"ACTIVITY_DB_FILE": str(Path(__file__).resolve().parent / "data" / "dashboard_stats.db"),
-	"BACKFILL_PAGE_DELAY": 1.25,
-	"MODMAIL_DB_FILE": str(Path(__file__).resolve().parent / "data" / "modmail.db"),
-	"DASHBOARD_ENABLED": True,
-	"DASHBOARD_HOST": "0.0.0.0",
-	"DASHBOARD_PORT": 14640,
-	"DASHBOARD_PUBLIC_URL": "http://78.154.103.37:14640",
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "LOG_CHANNEL_ID": 872721744861995008,
+    "DM_DUMP_CHANNEL_ID": 874521453268193301,
+    "HEX_CHANNEL_ID": 881881931736842250,
+    "POKETWO_CHANNEL_ID": 872718633539883028,
+    "MUTED_ROLE_ID": 882254188183191633,
+    "POKETWO_PING_ROLE_ID": 1508191540529467402,
+    "GUILD_ID": 872692134845759508,
+    "ADMIN_ROLE_IDS": [],
+    "MEMBER_COUNTER_CHANNEL_IDS": {
+        "online": 1367502522482294794,
+        "offline": 1367502599384731668,
+        "idle": 1367502406060871771,
+        "dnd": 1367503242958737478,
+    },
+    "TRUONG_WORDS": [
+        "truong loz", "truong lon", "em yeu truong em", "tron luong",
+        "trường loz", "trường lon", "em yêu trường em", "trốn lường",
+        "truờng lồn", "truờng lớn", "chồn lường",
+        "dm truong", "đm truong", "đm trường", "dm trường",
+        "l truong", "l trường", "truong l", "trường l",
+    ],
+    "TRUONG_COUNTER_FILE": str(_BASE_DIR / "cogs" / "Some fun tracking cmd" / "chuitruong.txt"),
+    "SERVER_RECORD_FILE": str(_BASE_DIR / "KarutaRecord" / "server.json"),
+    "USER_RECORD_FILE": str(_BASE_DIR / "KarutaRecord" / "user.json"),
+    "ACTIVITY_DB_FILE": str(_BASE_DIR / "data" / "dashboard_stats.db"),
+    "BACKFILL_PAGE_DELAY": 1.25,
+    "MODMAIL_DB_FILE": str(_BASE_DIR / "data" / "modmail.db"),
+    "ECONOMY_DB_FILE": str(_BASE_DIR / "data" / "economy.db"),
+    "LOGS_DB_FILE": str(_BASE_DIR / "data" / "logs.db"),
+    "DASHBOARD_ENABLED": True,
+    "DASHBOARD_HOST": "0.0.0.0",
+    "DASHBOARD_PORT": 14640,
+    "DASHBOARD_PUBLIC_URL": "http://78.154.103.37:14640",
+    "FEATURE_FLAGS": {
+        "economy": True,
+        "casino_pve": True,
+        "casino_pvp": True,
+        "logging_db": True,
+        "logging_discord": True,
+        "member_counter": True,
+        "poketwo_ping": True,
+        "hex_decode": True,
+        "karuta_filter": True,
+        "truong_filter": True,
+        "wispbyte_reminder": True,
+    },
+    "ECONOMY_CONFIG": {
+        "currency_name": "Shiina Coin",
+        "currency_symbol": "SC",
+        "msg_reward_min": 8,
+        "msg_reward_max": 15,
+        "msg_cooldown_sec": 60,
+        "msg_min_chars": 5,
+        "voice_reward_per_min": 5,
+        "voice_min_humans": 2,
+        "voice_stream_multiplier": 1.5,
+        "reaction_reward": 2,
+        "reaction_cooldown_sec": 30,
+        "daily_base": 250,
+        "daily_streak_bonus": 50,
+        "daily_streak_cap": 700,
+        "work_min": 80,
+        "work_max": 180,
+        "work_cooldown_sec": 1800,
+        "rob_enabled": True,
+        "rob_success_chance": 40,
+        "rob_min_target_wallet": 100,
+        "rob_steal_min_pct": 15,
+        "rob_steal_max_pct": 35,
+        "rob_fine_pct": 25,
+        "rob_cooldown_sec": 7200,
+        "transfer_tax_pct": 0,
+        "ignored_channel_ids": [],
+        "ignored_role_ids": [],
+    },
+    "CASINO_CONFIG": {
+        "min_bet": 10,
+        "max_bet": 50000,
+        "pvp_max_bet": 250000,
+        "pvp_house_rake_pct": 0,
+        "blackjack_natural_payout": 1.5,
+        "big_win_log_threshold": 5000,
+        "allowed_channel_ids": [],
+        "games": {
+            "blackjack": True,
+            "slots": True,
+            "taixiu": True,
+            "coinflip": True,
+            "dice": True,
+            "mines": True,
+            "tok": True,
+            "duel": True,
+            "russian_roulette": True,
+            "taixiu_pvp": True,
+        },
+    },
+    "LOGGING_CONFIG": {
+        "discord_enabled": True,
+        "db_enabled": True,
+        "retention_days": 90,
+        "mod_log_channel_id": 0,
+        "economy_log_channel_id": 0,
+        "categories": {
+            "message": True,
+            "member": True,
+            "moderation": True,
+            "voice": True,
+            "server": True,
+            "economy": True,
+            "config": True,
+            "system": True,
+        },
+        "ignored_channel_ids": [],
+        "ignored_role_ids": [],
+    },
 }
 
-RUNTIME_SETTINGS = deepcopy(DEFAULT_SETTINGS)
-
-# Fixed IDs that are intentionally not part of the server config command.
+# Fixed IDs that are intentionally NOT editable via /config or Web Dashboard.
 OWNER_ID = 1067718540221743134
 VENT_CHANNEL_ID = 1012236568066531338
 IGNORE_LOG_USER_ID = 1067718540221743134
 
+# Keys that are read-only filesystem/infrastructure paths (never editable from web/commands)
+NON_EDITABLE_KEYS = {
+    "TRUONG_COUNTER_FILE",
+    "SERVER_RECORD_FILE",
+    "USER_RECORD_FILE",
+    "ACTIVITY_DB_FILE",
+    "MODMAIL_DB_FILE",
+    "ECONOMY_DB_FILE",
+    "LOGS_DB_FILE",
+    "DASHBOARD_HOST",
+    "DASHBOARD_PORT",
+}
+
+# Validation schema for numeric/string/boolean settings (dotted path -> rules)
+CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
+    "LOG_CHANNEL_ID": {"type": "id"},
+    "DM_DUMP_CHANNEL_ID": {"type": "id"},
+    "HEX_CHANNEL_ID": {"type": "id"},
+    "POKETWO_CHANNEL_ID": {"type": "id"},
+    "MUTED_ROLE_ID": {"type": "id"},
+    "POKETWO_PING_ROLE_ID": {"type": "id"},
+    "GUILD_ID": {"type": "id"},
+    "ADMIN_ROLE_IDS": {"type": "id_list"},
+    "MEMBER_COUNTER_CHANNEL_IDS.online": {"type": "id"},
+    "MEMBER_COUNTER_CHANNEL_IDS.offline": {"type": "id"},
+    "MEMBER_COUNTER_CHANNEL_IDS.idle": {"type": "id"},
+    "MEMBER_COUNTER_CHANNEL_IDS.dnd": {"type": "id"},
+    "BACKFILL_PAGE_DELAY": {"type": "float", "min": 0.5, "max": 10.0},
+    "DASHBOARD_ENABLED": {"type": "bool"},
+    "DASHBOARD_PUBLIC_URL": {"type": "str", "min_len": 0, "max_len": 256},
+    "TRUONG_WORDS": {"type": "str_list", "max_items": 200, "max_item_len": 80},
+    # Feature flags
+    "FEATURE_FLAGS.economy": {"type": "bool"},
+    "FEATURE_FLAGS.casino_pve": {"type": "bool"},
+    "FEATURE_FLAGS.casino_pvp": {"type": "bool"},
+    "FEATURE_FLAGS.logging_db": {"type": "bool"},
+    "FEATURE_FLAGS.logging_discord": {"type": "bool"},
+    "FEATURE_FLAGS.member_counter": {"type": "bool"},
+    "FEATURE_FLAGS.poketwo_ping": {"type": "bool"},
+    "FEATURE_FLAGS.hex_decode": {"type": "bool"},
+    "FEATURE_FLAGS.karuta_filter": {"type": "bool"},
+    "FEATURE_FLAGS.truong_filter": {"type": "bool"},
+    "FEATURE_FLAGS.wispbyte_reminder": {"type": "bool"},
+    # Economy
+    "ECONOMY_CONFIG.currency_name": {"type": "str", "min_len": 1, "max_len": 32},
+    "ECONOMY_CONFIG.currency_symbol": {"type": "str", "min_len": 1, "max_len": 8},
+    "ECONOMY_CONFIG.msg_reward_min": {"type": "int", "min": 0, "max": 10000},
+    "ECONOMY_CONFIG.msg_reward_max": {"type": "int", "min": 0, "max": 10000},
+    "ECONOMY_CONFIG.msg_cooldown_sec": {"type": "int", "min": 5, "max": 3600},
+    "ECONOMY_CONFIG.msg_min_chars": {"type": "int", "min": 0, "max": 500},
+    "ECONOMY_CONFIG.voice_reward_per_min": {"type": "int", "min": 0, "max": 5000},
+    "ECONOMY_CONFIG.voice_min_humans": {"type": "int", "min": 1, "max": 50},
+    "ECONOMY_CONFIG.voice_stream_multiplier": {"type": "float", "min": 1.0, "max": 5.0},
+    "ECONOMY_CONFIG.reaction_reward": {"type": "int", "min": 0, "max": 1000},
+    "ECONOMY_CONFIG.reaction_cooldown_sec": {"type": "int", "min": 5, "max": 3600},
+    "ECONOMY_CONFIG.daily_base": {"type": "int", "min": 0, "max": 1000000},
+    "ECONOMY_CONFIG.daily_streak_bonus": {"type": "int", "min": 0, "max": 100000},
+    "ECONOMY_CONFIG.daily_streak_cap": {"type": "int", "min": 0, "max": 5000000},
+    "ECONOMY_CONFIG.work_min": {"type": "int", "min": 0, "max": 100000},
+    "ECONOMY_CONFIG.work_max": {"type": "int", "min": 0, "max": 100000},
+    "ECONOMY_CONFIG.work_cooldown_sec": {"type": "int", "min": 60, "max": 86400},
+    "ECONOMY_CONFIG.rob_enabled": {"type": "bool"},
+    "ECONOMY_CONFIG.rob_success_chance": {"type": "int", "min": 5, "max": 95},
+    "ECONOMY_CONFIG.rob_min_target_wallet": {"type": "int", "min": 1, "max": 1000000},
+    "ECONOMY_CONFIG.rob_steal_min_pct": {"type": "int", "min": 1, "max": 80},
+    "ECONOMY_CONFIG.rob_steal_max_pct": {"type": "int", "min": 1, "max": 90},
+    "ECONOMY_CONFIG.rob_fine_pct": {"type": "int", "min": 1, "max": 80},
+    "ECONOMY_CONFIG.rob_cooldown_sec": {"type": "int", "min": 60, "max": 172800},
+    "ECONOMY_CONFIG.transfer_tax_pct": {"type": "int", "min": 0, "max": 30},
+    "ECONOMY_CONFIG.ignored_channel_ids": {"type": "id_list"},
+    "ECONOMY_CONFIG.ignored_role_ids": {"type": "id_list"},
+    # Casino
+    "CASINO_CONFIG.min_bet": {"type": "int", "min": 1, "max": 1000000},
+    "CASINO_CONFIG.max_bet": {"type": "int", "min": 1, "max": 100000000},
+    "CASINO_CONFIG.pvp_max_bet": {"type": "int", "min": 1, "max": 500000000},
+    "CASINO_CONFIG.pvp_house_rake_pct": {"type": "int", "min": 0, "max": 15},
+    "CASINO_CONFIG.blackjack_natural_payout": {"type": "float", "min": 1.0, "max": 3.0},
+    "CASINO_CONFIG.big_win_log_threshold": {"type": "int", "min": 0, "max": 100000000},
+    "CASINO_CONFIG.allowed_channel_ids": {"type": "id_list"},
+    "CASINO_CONFIG.games.blackjack": {"type": "bool"},
+    "CASINO_CONFIG.games.slots": {"type": "bool"},
+    "CASINO_CONFIG.games.taixiu": {"type": "bool"},
+    "CASINO_CONFIG.games.coinflip": {"type": "bool"},
+    "CASINO_CONFIG.games.dice": {"type": "bool"},
+    "CASINO_CONFIG.games.mines": {"type": "bool"},
+    "CASINO_CONFIG.games.tok": {"type": "bool"},
+    "CASINO_CONFIG.games.duel": {"type": "bool"},
+    "CASINO_CONFIG.games.russian_roulette": {"type": "bool"},
+    "CASINO_CONFIG.games.taixiu_pvp": {"type": "bool"},
+    # Logging
+    "LOGGING_CONFIG.discord_enabled": {"type": "bool"},
+    "LOGGING_CONFIG.db_enabled": {"type": "bool"},
+    "LOGGING_CONFIG.retention_days": {"type": "int", "min": 7, "max": 3650},
+    "LOGGING_CONFIG.mod_log_channel_id": {"type": "id"},
+    "LOGGING_CONFIG.economy_log_channel_id": {"type": "id"},
+    "LOGGING_CONFIG.categories.message": {"type": "bool"},
+    "LOGGING_CONFIG.categories.member": {"type": "bool"},
+    "LOGGING_CONFIG.categories.moderation": {"type": "bool"},
+    "LOGGING_CONFIG.categories.voice": {"type": "bool"},
+    "LOGGING_CONFIG.categories.server": {"type": "bool"},
+    "LOGGING_CONFIG.categories.economy": {"type": "bool"},
+    "LOGGING_CONFIG.categories.config": {"type": "bool"},
+    "LOGGING_CONFIG.categories.system": {"type": "bool"},
+    "LOGGING_CONFIG.ignored_channel_ids": {"type": "id_list"},
+    "LOGGING_CONFIG.ignored_role_ids": {"type": "id_list"},
+}
+
+RUNTIME_SETTINGS: dict[str, Any] = deepcopy(DEFAULT_SETTINGS)
+
+
+def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """Recursively merge override into a copy of base, preserving unknown-free schema."""
+    result = deepcopy(base)
+    for key, value in override.items():
+        if key not in result:
+            continue
+        if isinstance(result[key], dict) and isinstance(value, dict):
+            result[key] = deep_merge(result[key], value)
+        else:
+            result[key] = deepcopy(value)
+    return result
+
+
+def _coerce_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        low = value.strip().lower()
+        if low in ("1", "true", "yes", "on", "bat", "bật"):
+            return True
+        if low in ("0", "false", "no", "off", "tat", "tắt"):
+            return False
+    raise ValueError(f"Giá trị boolean không hợp lệ: {value!r}")
+
+
+def _coerce_id(value: Any) -> int:
+    if value in (None, "", 0, "0"):
+        return 0
+    try:
+        iv = int(str(value).strip())
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"ID không hợp lệ: {value!r}") from exc
+    if iv < 0:
+        raise ValueError("ID không được âm")
+    return iv
+
+
+def validate_setting_value(dotted_key: str, value: Any) -> Any:
+    """Validate and coerce a setting value against CONFIG_VALIDATION_RULES."""
+    top_key = dotted_key.split(".", 1)[0]
+    if top_key in NON_EDITABLE_KEYS:
+        raise ValueError(f"Thiết lập '{dotted_key}' không được phép chỉnh sửa từ runtime.")
+
+    rule = CONFIG_VALIDATION_RULES.get(dotted_key)
+    if rule is None:
+        raise ValueError(f"Không tồn tại thiết lập '{dotted_key}'.")
+
+    kind = rule["type"]
+    if kind == "bool":
+        return _coerce_bool(value)
+    if kind == "id":
+        return _coerce_id(value)
+    if kind == "id_list":
+        if isinstance(value, str):
+            raw_items = [x.strip() for x in value.split(",") if x.strip()]
+        elif isinstance(value, (list, tuple, set)):
+            raw_items = list(value)
+        else:
+            raise ValueError(f"'{dotted_key}' phải là danh sách ID.")
+        cleaned: list[int] = []
+        seen: set[int] = set()
+        for item in raw_items:
+            iv = _coerce_id(item)
+            if iv > 0 and iv not in seen:
+                seen.add(iv)
+                cleaned.append(iv)
+        return cleaned
+    if kind == "str_list":
+        if isinstance(value, str):
+            raw_items = [x.strip() for x in value.splitlines() if x.strip()]
+        elif isinstance(value, (list, tuple)):
+            raw_items = [str(x).strip() for x in value if str(x).strip()]
+        else:
+            raise ValueError(f"'{dotted_key}' phải là danh sách chuỗi.")
+        max_items = rule.get("max_items", 200)
+        max_item_len = rule.get("max_item_len", 100)
+        if len(raw_items) > max_items:
+            raise ValueError(f"'{dotted_key}' vượt quá giới hạn {max_items} phần tử.")
+        cleaned_str: list[str] = []
+        seen_s: set[str] = set()
+        for s in raw_items:
+            if len(s) > max_item_len:
+                raise ValueError(f"Phần tử '{s[:20]}...' vượt quá {max_item_len} ký tự.")
+            low = s.lower()
+            if low not in seen_s:
+                seen_s.add(low)
+                cleaned_str.append(s)
+        return cleaned_str
+    if kind == "int":
+        if isinstance(value, bool):
+            raise ValueError(f"'{dotted_key}' phải là số nguyên.")
+        try:
+            iv = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"'{dotted_key}' phải là số nguyên hợp lệ.") from exc
+        if "min" in rule and iv < rule["min"]:
+            raise ValueError(f"'{dotted_key}' phải >= {rule['min']}.")
+        if "max" in rule and iv > rule["max"]:
+            raise ValueError(f"'{dotted_key}' phải <= {rule['max']}.")
+        return iv
+    if kind == "float":
+        if isinstance(value, bool):
+            raise ValueError(f"'{dotted_key}' phải là số thực.")
+        try:
+            fv = round(float(value), 4)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"'{dotted_key}' phải là số hợp lệ.") from exc
+        if "min" in rule and fv < rule["min"]:
+            raise ValueError(f"'{dotted_key}' phải >= {rule['min']}.")
+        if "max" in rule and fv > rule["max"]:
+            raise ValueError(f"'{dotted_key}' phải <= {rule['max']}.")
+        return fv
+    if kind == "str":
+        sv = str(value if value is not None else "").strip()
+        if "min_len" in rule and len(sv) < rule["min_len"]:
+            raise ValueError(f"'{dotted_key}' phải dài ít nhất {rule['min_len']} ký tự.")
+        if "max_len" in rule and len(sv) > rule["max_len"]:
+            raise ValueError(f"'{dotted_key}' không vượt quá {rule['max_len']} ký tự.")
+        return sv
+
+    raise ValueError(f"Kiểu cấu hình chưa hỗ trợ: {kind}")
+
 
 def _sync_globals() -> None:
-	for key, value in RUNTIME_SETTINGS.items():
-		globals()[key] = value
+    for key, value in RUNTIME_SETTINGS.items():
+        globals()[key] = value
 
 
-def load_settings() -> dict:
-	global RUNTIME_SETTINGS
-	stored_settings = {}
-	if CONFIG_FILE.exists():
-		try:
-			with CONFIG_FILE.open("r", encoding="utf-8") as file:
-				stored_settings = json.load(file)
-		except Exception:
-			stored_settings = {}
+def load_settings() -> dict[str, Any]:
+    global RUNTIME_SETTINGS
+    with _CONFIG_LOCK:
+        stored_settings: dict[str, Any] = {}
+        if CONFIG_FILE.exists():
+            try:
+                with CONFIG_FILE.open("r", encoding="utf-8") as file:
+                    loaded = json.load(file)
+                    if isinstance(loaded, dict):
+                        stored_settings = loaded
+            except Exception:
+                stored_settings = {}
 
-	merged_settings = deepcopy(DEFAULT_SETTINGS)
-	for key, value in stored_settings.items():
-		if key in merged_settings:
-			merged_settings[key] = value
-
-	RUNTIME_SETTINGS = merged_settings
-	_sync_globals()
-	return deepcopy(RUNTIME_SETTINGS)
+        RUNTIME_SETTINGS = deep_merge(DEFAULT_SETTINGS, stored_settings)
+        _sync_globals()
+        return deepcopy(RUNTIME_SETTINGS)
 
 
 def save_settings() -> None:
-	with CONFIG_FILE.open("w", encoding="utf-8") as file:
-		json.dump(RUNTIME_SETTINGS, file, indent=4, ensure_ascii=False)
+    with _CONFIG_LOCK:
+        CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp_file = CONFIG_FILE.with_suffix(".json.tmp")
+        with tmp_file.open("w", encoding="utf-8") as file:
+            json.dump(RUNTIME_SETTINGS, file, indent=4, ensure_ascii=False)
+        os.replace(tmp_file, CONFIG_FILE)
 
 
-def get_setting(key: str, default=None):
-	return RUNTIME_SETTINGS.get(key, default)
+def get_setting(key: str, default: Any = None) -> Any:
+    with _CONFIG_LOCK:
+        return deepcopy(RUNTIME_SETTINGS.get(key, default))
 
 
-def set_setting(key: str, value):
-	RUNTIME_SETTINGS[key] = value
-	_sync_globals()
-	save_settings()
+def get_nested(dotted_key: str, default: Any = None) -> Any:
+    with _CONFIG_LOCK:
+        cur: Any = RUNTIME_SETTINGS
+        for part in dotted_key.split("."):
+            if isinstance(cur, dict) and part in cur:
+                cur = cur[part]
+            else:
+                return default
+        return deepcopy(cur)
 
 
-def reset_setting(key: str | None = None):
-	global RUNTIME_SETTINGS
-	if key is None:
-		RUNTIME_SETTINGS = deepcopy(DEFAULT_SETTINGS)
-	else:
-		RUNTIME_SETTINGS[key] = deepcopy(DEFAULT_SETTINGS[key])
-	_sync_globals()
-	save_settings()
+def is_feature_enabled(feature: str, default: bool = True) -> bool:
+    val = get_nested(f"FEATURE_FLAGS.{feature}", default)
+    return bool(val)
+
+
+def set_setting(key: str, value: Any) -> None:
+    with _CONFIG_LOCK:
+        RUNTIME_SETTINGS[key] = deepcopy(value)
+        _sync_globals()
+        save_settings()
+
+
+def set_nested(dotted_key: str, value: Any, *, validate: bool = True) -> tuple[Any, Any]:
+    """Set a dotted config path, persist atomically, and return (old_value, new_value)."""
+    with _CONFIG_LOCK:
+        coerced = validate_setting_value(dotted_key, value) if validate else deepcopy(value)
+        parts = dotted_key.split(".")
+        cur: Any = RUNTIME_SETTINGS
+        for part in parts[:-1]:
+            if not isinstance(cur, dict) or part not in cur:
+                raise ValueError(f"Không tìm thấy nhánh cấu hình '{dotted_key}'.")
+            cur = cur[part]
+        leaf = parts[-1]
+        if not isinstance(cur, dict) or leaf not in cur:
+            raise ValueError(f"Không tìm thấy khóa cấu hình '{dotted_key}'.")
+        old_val = deepcopy(cur[leaf])
+        cur[leaf] = coerced
+        _validate_cross_field_invariants(RUNTIME_SETTINGS)
+        _sync_globals()
+        save_settings()
+        return old_val, deepcopy(coerced)
+
+
+def _flatten_patch(patch: dict[str, Any], prefix: str = "") -> dict[str, Any]:
+    """Flatten nested dict patches into dotted keys matching CONFIG_VALIDATION_RULES."""
+    flat: dict[str, Any] = {}
+    for key, val in patch.items():
+        dotted = f"{prefix}.{key}" if prefix else key
+        if dotted in CONFIG_VALIDATION_RULES:
+            flat[dotted] = val
+        elif isinstance(val, dict):
+            flat.update(_flatten_patch(val, dotted))
+        else:
+            flat[dotted] = val
+    return flat
+
+
+def _validate_cross_field_invariants(settings: dict[str, Any]) -> None:
+    eco = settings.get("ECONOMY_CONFIG", {})
+    if eco.get("msg_reward_min", 0) > eco.get("msg_reward_max", 0):
+        raise ValueError("ECONOMY_CONFIG.msg_reward_min không được lớn hơn msg_reward_max.")
+    if eco.get("work_min", 0) > eco.get("work_max", 0):
+        raise ValueError("ECONOMY_CONFIG.work_min không được lớn hơn work_max.")
+    if eco.get("rob_steal_min_pct", 0) > eco.get("rob_steal_max_pct", 0):
+        raise ValueError("ECONOMY_CONFIG.rob_steal_min_pct không được lớn hơn rob_steal_max_pct.")
+    casino = settings.get("CASINO_CONFIG", {})
+    if casino.get("min_bet", 1) > casino.get("max_bet", 1):
+        raise ValueError("CASINO_CONFIG.min_bet không được lớn hơn max_bet.")
+    if casino.get("min_bet", 1) > casino.get("pvp_max_bet", 1):
+        raise ValueError("CASINO_CONFIG.min_bet không được lớn hơn pvp_max_bet.")
+
+
+def update_config_patch(patch: dict[str, Any]) -> list[dict[str, Any]]:
+    """Validate and atomically apply a nested or dotted-key config patch.
+
+    Returns a list of changes: [{"key": ..., "old": ..., "new": ...}].
+    """
+    if not isinstance(patch, dict):
+        raise ValueError("Payload cấu hình phải là JSON object.")
+
+    flat = _flatten_patch(patch)
+    if not flat:
+        return []
+
+    with _CONFIG_LOCK:
+        candidate = deepcopy(RUNTIME_SETTINGS)
+        changes: list[dict[str, Any]] = []
+
+        for dotted_key, raw_val in flat.items():
+            coerced = validate_setting_value(dotted_key, raw_val)
+            parts = dotted_key.split(".")
+            cur: Any = candidate
+            for part in parts[:-1]:
+                if not isinstance(cur, dict) or part not in cur:
+                    raise ValueError(f"Không tìm thấy nhánh cấu hình '{dotted_key}'.")
+                cur = cur[part]
+            leaf = parts[-1]
+            old_val = deepcopy(cur[leaf])
+            if old_val != coerced:
+                cur[leaf] = coerced
+                changes.append({"key": dotted_key, "old": old_val, "new": deepcopy(coerced)})
+
+        _validate_cross_field_invariants(candidate)
+
+        if changes:
+            RUNTIME_SETTINGS.clear()
+            RUNTIME_SETTINGS.update(candidate)
+            _sync_globals()
+            save_settings()
+
+        return changes
+
+
+def get_editable_config() -> dict[str, Any]:
+    """Return a deep copy of all runtime settings excluding read-only file paths."""
+    with _CONFIG_LOCK:
+        return {
+            key: deepcopy(val)
+            for key, val in RUNTIME_SETTINGS.items()
+            if key not in NON_EDITABLE_KEYS
+        }
+
+
+def reset_setting(key: str | None = None) -> list[dict[str, Any]]:
+    """Reset the entire config or a single top-level/dotted key back to DEFAULT_SETTINGS."""
+    global RUNTIME_SETTINGS
+    with _CONFIG_LOCK:
+        changes: list[dict[str, Any]] = []
+        if key is None:
+            old_snapshot = get_editable_config()
+            RUNTIME_SETTINGS = deepcopy(DEFAULT_SETTINGS)
+            new_snapshot = get_editable_config()
+            for k in new_snapshot:
+                if old_snapshot.get(k) != new_snapshot[k]:
+                    changes.append({"key": k, "old": old_snapshot.get(k), "new": new_snapshot[k]})
+        else:
+            parts = key.split(".")
+            if parts[0] in NON_EDITABLE_KEYS:
+                raise ValueError(f"Không thể reset khóa hệ thống '{key}'.")
+            default_cur: Any = DEFAULT_SETTINGS
+            runtime_cur: Any = RUNTIME_SETTINGS
+            for part in parts[:-1]:
+                if part not in default_cur or not isinstance(default_cur[part], dict):
+                    raise ValueError(f"Không tồn tại cấu hình '{key}'.")
+                default_cur = default_cur[part]
+                runtime_cur = runtime_cur[part]
+            leaf = parts[-1]
+            if leaf not in default_cur:
+                raise ValueError(f"Không tồn tại cấu hình '{key}'.")
+            old_val = deepcopy(runtime_cur[leaf])
+            new_val = deepcopy(default_cur[leaf])
+            if old_val != new_val:
+                runtime_cur[leaf] = new_val
+                changes.append({"key": key, "old": old_val, "new": new_val})
+
+        _sync_globals()
+        save_settings()
+        return changes
 
 
 load_settings()
