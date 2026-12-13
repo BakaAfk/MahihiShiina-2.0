@@ -127,7 +127,7 @@ class CooldownCommands(commands.Cog):
             f"**Bảo Hiểm Casino 1 Ván** *(Tự kích hoạt)*: `{counts.get('casino_insurance', 0)}`",
             f"**Bùa Đạo Chích (+20% /rob)** *(Tự kích hoạt)*: `{counts.get('rob_charm', 0)}`",
             f"**Cà Phê Tăng Ca (Reset /work)**: `{counts.get('work_reset', 0)}`",
-            f"**Vé Đổi Biệt Danh**: `{counts.get('nick_prank', 0)}` • **Vé Câm Nín 30p**: `{counts.get('mute_special_30m', 0)}`",
+            f"**Vé Đổi Biệt Danh**: `{counts.get('nick_prank', 0)}` • **Gô bồ ban**: `{counts.get('mute_special_30m', 0)}`",
         ]
         embed.add_field(
             name="Kho Power-Up dự trữ (/use & Tự động)",

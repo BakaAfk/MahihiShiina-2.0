@@ -629,23 +629,85 @@
       $("ecoKpiGames24h").textContent = `24h qua: ${fmtNum(s.matches_24h)} ván`;
       $("ecoKpiShop").textContent = fmtNum(s.shop_item_count);
 
-      // Shop Table
+      // Shop Table (inline editable name, description, price, stock, max_per_user)
       const items = data.shop_items || [];
       $("shopTableBody").innerHTML = items.length
         ? items
             .map(
               (it) => `
-            <tr>
+            <tr data-shop-row="${it.id}">
               <td>#${it.id}</td>
-              <td><strong>${esc(it.name)}</strong><div class="muted">${esc(it.description)}</div></td>
+              <td>
+                <input type="text" class="input-text shop-edit-name" value="${esc(it.name)}" maxlength="80" style="width:100%; min-width:170px; padding:5px 8px; margin-bottom:4px; font-weight:600;">
+                <input type="text" class="input-text shop-edit-desc" value="${esc(it.description || "")}" maxlength="300" placeholder="Mô tả vật phẩm..." style="width:100%; min-width:170px; padding:4px 8px; font-size:12px; opacity:0.88;">
+              </td>
               <td><span class="pill ${it.item_type === "role" ? "pill-blue" : "pill-gray"}">${esc(it.item_type)}</span></td>
-              <td><strong>${fmtNum(it.price)} ${esc(sym)}</strong></td>
-              <td>${it.stock < 0 ? "Vô hạn" : fmtNum(it.stock)}</td>
-              <td><button type="button" class="btn btn-danger-soft btn-sm shop-del-btn" data-id="${it.id}">Xóa</button></td>
+              <td>
+                <div style="display:flex; align-items:center; gap:6px;">
+                  <input type="number" class="input-text shop-edit-price" min="1" value="${it.price}" style="width:110px; padding:5px 8px; font-weight:600;">
+                  <span class="muted">${esc(sym)}</span>
+                </div>
+              </td>
+              <td>
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:nowrap;">
+                  <input type="number" class="input-text shop-edit-stock" min="-1" value="${it.stock}" title="Kho (-1 = vô hạn)" style="width:70px; padding:5px 6px;">
+                  <span class="muted">/</span>
+                  <input type="number" class="input-text shop-edit-max" min="1" max="99" value="${it.max_per_user || 1}" title="Tối đa mỗi người" style="width:58px; padding:5px 6px;">
+                </div>
+              </td>
+              <td>
+                <div style="display:flex; gap:6px; flex-wrap:nowrap;">
+                  <button type="button" class="btn btn-primary btn-sm shop-save-btn" data-id="${it.id}">Lưu</button>
+                  <button type="button" class="btn btn-danger-soft btn-sm shop-del-btn" data-id="${it.id}">Xóa</button>
+                </div>
+              </td>
             </tr>`
             )
             .join("")
         : '<tr><td colspan="6" class="empty-cell">Cửa hàng chưa có vật phẩm nào.</td></tr>';
+
+      document.querySelectorAll(".shop-save-btn").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const id = btn.dataset.id;
+          const row = btn.closest("tr");
+          if (!row) return;
+          const payload = {
+            name: row.querySelector(".shop-edit-name").value.trim(),
+            description: row.querySelector(".shop-edit-desc").value.trim(),
+            price: Number.parseInt(row.querySelector(".shop-edit-price").value || "0", 10),
+            stock: Number.parseInt(row.querySelector(".shop-edit-stock").value || "-1", 10),
+            max_per_user: Number.parseInt(row.querySelector(".shop-edit-max").value || "1", 10),
+          };
+          if (!payload.name || Number.isNaN(payload.price) || payload.price < 1) {
+            showToast("Tên vật phẩm không được trống và giá phải >= 1.", "error");
+            return;
+          }
+          btn.disabled = true;
+          try {
+            const res = await apiFetch(`/api/admin/economy/shop/${id}`, {
+              method: "PATCH",
+              body: payload,
+            });
+            showToast(`Đã lưu #${id} (${res.item.name} — ${fmtNum(res.item.price)} ${sym})!`, "success");
+            loadEconomyOverview();
+          } catch (err) {
+            showToast(`Lỗi lưu Shop: ${err.message}`, "error");
+          } finally {
+            btn.disabled = false;
+          }
+        });
+      });
+
+      document.querySelectorAll("#shopTableBody input").forEach((inp) => {
+        inp.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            const row = inp.closest("tr");
+            const saveBtn = row && row.querySelector(".shop-save-btn");
+            if (saveBtn) saveBtn.click();
+          }
+        });
+      });
 
       document.querySelectorAll(".shop-del-btn").forEach((btn) => {
         btn.addEventListener("click", async () => {

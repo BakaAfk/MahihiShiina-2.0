@@ -717,6 +717,61 @@ def register_admin_routes(
         )
         return web.json_response({"ok": True, "item": created}, status=201)
 
+    async def handle_shop_update(request: web.Request) -> web.Response:
+        session = await auth_mgr.require_admin(request, check_csrf=True)
+        item_id = _parse_optional_int(request.match_info.get("item_id"))
+        if not item_id:
+            return web.json_response({"error": "Item ID không hợp lệ."}, status=400)
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"error": "Payload JSON không hợp lệ."}, status=400)
+        if not isinstance(body, dict):
+            return web.json_response({"error": "Payload phải là JSON object."}, status=400)
+
+        gid = _guild_id()
+        try:
+            kwargs: dict[str, Any] = {}
+            if "name" in body and body["name"] is not None:
+                kwargs["name"] = str(body["name"])
+            if "description" in body and body["description"] is not None:
+                kwargs["description"] = str(body["description"])
+            if "price" in body and body["price"] is not None:
+                kwargs["price"] = int(body["price"])
+            if "stock" in body and body["stock"] is not None:
+                kwargs["stock"] = int(body["stock"])
+            if "max_per_user" in body and body["max_per_user"] is not None:
+                kwargs["max_per_user"] = int(body["max_per_user"])
+            if "enabled" in body and body["enabled"] is not None:
+                kwargs["enabled"] = bool(body["enabled"])
+
+            if not kwargs:
+                return web.json_response({"error": "Không có trường nào được gửi để cập nhật."}, status=400)
+
+            res = await asyncio.to_thread(e_db.update_shop_item, gid, item_id, **kwargs)
+        except (EconomyError, ValueError, TypeError) as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+
+        old = res["old"]
+        updated = res["item"]
+        await emit_log(
+            bot,
+            guild_id=gid,
+            category="economy",
+            action="shop_item_update_web",
+            level="info",
+            source="web",
+            actor_id=session["user_id"],
+            actor_name=session["display_name"],
+            title=f"Cập nhật vật phẩm Shop #{item_id} từ Web",
+            summary=f"{session['display_name']} sửa '{updated['name']}' (giá {old['price']:,} → {updated['price']:,}).",
+            details={"old": old, "new": updated},
+            send_to_discord=False,
+            respect_ignore_user=False,
+            db=l_db,
+        )
+        return web.json_response({"ok": True, "item": updated, "old": old})
+
     async def handle_shop_delete(request: web.Request) -> web.Response:
         session = await auth_mgr.require_admin(request, check_csrf=True)
         item_id = _parse_optional_int(request.match_info.get("item_id"))
@@ -795,4 +850,6 @@ def register_admin_routes(
     app.router.add_post("/api/admin/economy/adjust", handle_economy_adjust)
     app.router.add_post("/api/admin/economy/shop", handle_shop_create)
     app.router.add_post("/api/admin/economy/shop/seed", handle_shop_seed)
+    app.router.add_patch("/api/admin/economy/shop/{item_id}", handle_shop_update)
+    app.router.add_put("/api/admin/economy/shop/{item_id}", handle_shop_update)
     app.router.add_delete("/api/admin/economy/shop/{item_id}", handle_shop_delete)

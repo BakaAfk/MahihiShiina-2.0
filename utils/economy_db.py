@@ -84,7 +84,7 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
         "effect_code": "rob_shield",
         "name": "Khiên Chống Cướp",
         "description": "TỰ ĐỘNG kích hoạt khi có người /rob bạn: chặn cướp và phản phạt 1.5x cho bạn.",
-        "price": 1200,
+        "price": 500,
         "item_type": "powerup",
         "max_per_user": 3,
         "effect_meta": {},
@@ -93,7 +93,7 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
         "effect_code": "streak_freeze",
         "name": "Đóng Băng Streak Daily",
         "description": "TỰ ĐỘNG kích hoạt nếu bạn lỡ quên /daily 1 ngày, bảo toàn nguyên chuỗi streak.",
-        "price": 1200,
+        "price": 700,
         "item_type": "powerup",
         "max_per_user": 3,
         "effect_meta": {},
@@ -102,7 +102,7 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
         "effect_code": "activity_boost_2h",
         "name": "Bùa x2 Coin Activity (2 giờ)",
         "description": "Nhân đôi (2x) lượng coin nhận từ Chat, Voice và Reaction trong 2 giờ (/use).",
-        "price": 1000,
+        "price": 450,
         "item_type": "powerup",
         "max_per_user": 5,
         "effect_meta": {"duration_sec": 7200},
@@ -111,7 +111,7 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
         "effect_code": "activity_boost_24h",
         "name": "Bùa x2 Coin Activity (24 giờ)",
         "description": "Nhân đôi (2x) lượng coin nhận từ Chat, Voice và Reaction trong 24 giờ (/use).",
-        "price": 3500,
+        "price": 1500,
         "item_type": "powerup",
         "max_per_user": 3,
         "effect_meta": {"duration_sec": 86400},
@@ -120,7 +120,7 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
         "effect_code": "casino_insurance",
         "name": "Bảo Hiểm Casino 1 Ván",
         "description": "TỰ ĐỘNG hoàn 35% tiền cược (tối đa 5,000) cho ván Casino PvE thua kế tiếp.",
-        "price": 1500,
+        "price": 1000,
         "item_type": "powerup",
         "max_per_user": 5,
         "effect_meta": {"refund_pct": 35, "cap": 5000},
@@ -129,7 +129,7 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
         "effect_code": "casino_insurance_24h",
         "name": "Bảo Hiểm Casino 24 Giờ",
         "description": "Kích hoạt bằng /use: tự động hoàn 25% tiền cược (tối đa 5,000/ván) mọi ván PvE thua trong 24h.",
-        "price": 6000,
+        "price": 4000,
         "item_type": "powerup",
         "max_per_user": 3,
         "effect_meta": {"duration_sec": 86400, "refund_pct": 25, "cap": 5000},
@@ -138,7 +138,7 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
         "effect_code": "rob_charm",
         "name": "Bùa Đạo Chích (+20% /rob)",
         "description": "TỰ ĐỘNG tăng +20% tỉ lệ thành công cho lượt /rob kế tiếp của bạn.",
-        "price": 1000,
+        "price": 400,
         "item_type": "powerup",
         "max_per_user": 5,
         "effect_meta": {"bonus_pct": 20},
@@ -147,7 +147,7 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
         "effect_code": "work_reset",
         "name": "Cà Phê Tăng Ca (Reset /work)",
         "description": "Xóa ngay thời gian chờ /work để làm thêm ca tức thì (tối đa 3 lần/ngày, dùng /use).",
-        "price": 600,
+        "price": 250,
         "item_type": "powerup",
         "max_per_user": 5,
         "effect_meta": {"max_per_day": 3},
@@ -164,7 +164,7 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
     {
         "effect_code": "mystery_box",
         "name": "Hộp Quà Bí Ẩn (Gacha)",
-        "description": "Mở nhận ngẫu nhiên 1,000–6,000 coin hoặc 1 Power-up hiếm (dùng /use).",
+        "description": "Mở nhận ngẫu nhiên 800–5,500 coin hoặc 1 Power-up hiếm (dùng /use).",
         "price": 2500,
         "item_type": "powerup",
         "max_per_user": 10,
@@ -172,9 +172,9 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
     },
     {
         "effect_code": "mute_special_30m",
-        "name": "Vé Câm Nín 30 Phút",
+        "name": "Gô bồ ban",
         "description": f"Dùng /use để Mute đặc biệt <@{SPECIAL_MUTE_TARGET_ID}> trong 30 phút (tự gỡ sau 30p).",
-        "price": 5000,
+        "price": 20000,
         "item_type": "powerup",
         "max_per_user": 5,
         "effect_meta": {"target_user_id": SPECIAL_MUTE_TARGET_ID, "duration_sec": SPECIAL_MUTE_DURATION_SEC},
@@ -354,6 +354,14 @@ class EconomyDB:
                 conn.execute("ALTER TABLE shop_items ADD COLUMN effect_code TEXT")
             if "effect_meta" not in cols:
                 conn.execute("ALTER TABLE shop_items ADD COLUMN effect_meta TEXT")
+            # One-time rename/price sync for previously seeded mute_special_30m item
+            conn.execute(
+                """
+                UPDATE shop_items
+                SET name = 'Gô bồ ban', price = 20000
+                WHERE effect_code = 'mute_special_30m' AND name = 'Vé Câm Nín 30 Phút'
+                """
+            )
 
     def _ensure_wallet_row(self, conn: sqlite3.Connection, gid: str, uid: str, now: int) -> sqlite3.Row:
         row = conn.execute(
@@ -1920,6 +1928,103 @@ class EconomyDB:
                 )
                 added += 1
         return added
+
+    def update_shop_item(
+        self,
+        guild_id: int | str,
+        item_id: int,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        price: int | None = None,
+        stock: int | None = None,
+        max_per_user: int | None = None,
+        enabled: bool | None = None,
+    ) -> dict[str, Any]:
+        """Update editable fields of an existing shop item (returns old and updated item dicts)."""
+        gid = str(guild_id)
+        iid = int(item_id)
+        with self._lock, self._connect(write=True) as conn:
+            row = conn.execute(
+                "SELECT * FROM shop_items WHERE guild_id = ? AND id = ?",
+                (gid, iid),
+            ).fetchone()
+            if row is None:
+                raise ShopError(f"Không tìm thấy vật phẩm ID #{iid} trong cửa hàng.")
+
+            def _row_to_item(r: sqlite3.Row) -> dict[str, Any]:
+                meta = {}
+                if r["effect_meta"]:
+                    try:
+                        meta = json.loads(r["effect_meta"])
+                    except Exception:
+                        meta = {}
+                return {
+                    "id": int(r["id"]),
+                    "guild_id": r["guild_id"],
+                    "name": r["name"],
+                    "description": r["description"],
+                    "price": int(r["price"]),
+                    "item_type": r["item_type"],
+                    "role_id": r["role_id"],
+                    "effect_code": r["effect_code"],
+                    "effect_meta": meta,
+                    "stock": int(r["stock"]),
+                    "max_per_user": int(r["max_per_user"]),
+                    "enabled": bool(r["enabled"]),
+                    "created_at": int(r["created_at"]),
+                }
+
+            old_item = _row_to_item(row)
+            new_name = old_item["name"]
+            if name is not None:
+                clean_name = str(name).strip()[:80]
+                if not clean_name:
+                    raise ShopError("Tên vật phẩm không được để trống.")
+                new_name = clean_name
+
+            new_desc = old_item["description"]
+            if description is not None:
+                new_desc = str(description).strip()[:300]
+
+            new_price = old_item["price"]
+            if price is not None:
+                p = int(price)
+                if p < 1:
+                    raise ShopError("Giá vật phẩm phải >= 1.")
+                new_price = p
+
+            new_stock = old_item["stock"]
+            if stock is not None:
+                stk = int(stock)
+                if stk < -1:
+                    raise ShopError("Kho phải >= -1 (-1 là vô hạn).")
+                new_stock = stk
+
+            new_max = old_item["max_per_user"]
+            if max_per_user is not None:
+                mpu = int(max_per_user)
+                if mpu < 1 or mpu > 99:
+                    raise ShopError("Giới hạn sở hữu mỗi người phải từ 1 đến 99.")
+                new_max = mpu
+
+            new_enabled = 1 if old_item["enabled"] else 0
+            if enabled is not None:
+                new_enabled = 1 if bool(enabled) else 0
+
+            conn.execute(
+                """
+                UPDATE shop_items
+                SET name = ?, description = ?, price = ?, stock = ?, max_per_user = ?, enabled = ?
+                WHERE guild_id = ? AND id = ?
+                """,
+                (new_name, new_desc, new_price, new_stock, new_max, new_enabled, gid, iid),
+            )
+            updated_row = conn.execute(
+                "SELECT * FROM shop_items WHERE guild_id = ? AND id = ?",
+                (gid, iid),
+            ).fetchone()
+            return {"old": old_item, "item": _row_to_item(updated_row)}
 
     def delete_shop_item(self, guild_id: int | str, item_id: int) -> bool:
         with self._lock, self._connect(write=True) as conn:

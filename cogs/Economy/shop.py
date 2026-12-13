@@ -43,7 +43,7 @@ USABLE_ITEM_CHOICES = {
     "Cà Phê Tăng Ca (Reset /work)": "work_reset",
     "Vé Đổi Biệt Danh (12 giờ)": "nick_prank",
     "Hộp Quà Bí Ẩn (Gacha)": "mystery_box",
-    "Vé Câm Nín 30 Phút (Mục tiêu đặc biệt)": "mute_special_30m",
+    "Gô bồ ban (Mute 30 phút)": "mute_special_30m",
 }
 
 
@@ -524,6 +524,80 @@ class ShopCommands(commands.Cog):
             ephemeral=True,
         )
 
+    @shop_group.sub_command(name="edit", description="Chỉnh sửa giá, tên, kho hoặc mô tả vật phẩm trong cửa hàng (Admin)")
+    @commands.has_permissions(administrator=True)
+    async def shop_edit(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        item_id: int = commands.Param(ge=1, description="ID vật phẩm cần chỉnh sửa (xem trong /shop view)"),
+        price: int = commands.Param(default=None, ge=1, description="Giá bán mới (coin)"),
+        name: str = commands.Param(default=None, description="Tên hiển thị mới (1-80 ký tự)"),
+        stock: int = commands.Param(default=None, ge=-1, description="Số lượng kho mới (-1 = vô hạn)"),
+        max_per_user: int = commands.Param(default=None, ge=1, le=99, description="Giới hạn sở hữu mới mỗi người"),
+        description: str = commands.Param(default=None, description="Mô tả mới (tối đa 300 ký tự)"),
+    ):
+        if not await self._ensure_enabled(inter):
+            return
+        if all(v is None for v in (price, name, stock, max_per_user, description)):
+            await send_error(inter, "Bạn cần cung cấp ít nhất một thông số để chỉnh sửa (`price`, `name`, `stock`, `max_per_user` hoặc `description`).")
+            return
+
+        try:
+            res = await asyncio.to_thread(
+                self.db.update_shop_item,
+                inter.guild.id,
+                item_id,
+                name=name,
+                description=description,
+                price=price,
+                stock=stock,
+                max_per_user=max_per_user,
+            )
+        except EconomyError as exc:
+            await send_error(inter, str(exc))
+            return
+
+        old = res["old"]
+        updated = res["item"]
+        changes: list[str] = []
+        if old["name"] != updated["name"]:
+            changes.append(f"• Tên: `{old['name']}` → **`{updated['name']}`**")
+        if old["price"] != updated["price"]:
+            changes.append(f"• Giá: `{fmt_coins(old['price'])}` → **{fmt_coins(updated['price'])}**")
+        if old["stock"] != updated["stock"]:
+            o_stk = "Vô hạn" if old["stock"] < 0 else str(old["stock"])
+            n_stk = "Vô hạn" if updated["stock"] < 0 else str(updated["stock"])
+            changes.append(f"• Kho: `{o_stk}` → **{n_stk}**")
+        if old["max_per_user"] != updated["max_per_user"]:
+            changes.append(f"• Tối đa/người: `{old['max_per_user']}` → **{updated['max_per_user']}**")
+        if old["description"] != updated["description"]:
+            changes.append(f"• Mô tả mới: {updated['description'] or '(trống)'}")
+
+        body = "\n".join(changes) if changes else "Không có trường nào thay đổi."
+        await inter.response.send_message(
+            embed=success_embed(
+                f"Đã cập nhật vật phẩm #{updated['id']}",
+                f"**{updated['name']}** — Giá hiện tại: **{fmt_coins(updated['price'])}**\n{body}",
+                requester=inter.author,
+            ),
+            ephemeral=True,
+        )
+
+        if changes:
+            await emit_log(
+                self.bot,
+                guild_id=inter.guild.id,
+                category="economy",
+                action="shop_item_update",
+                level="info",
+                actor=inter.author,
+                title=f"Cập nhật vật phẩm Shop #{updated['id']}",
+                summary=f"{inter.author.display_name} đã chỉnh sửa '{updated['name']}' (giá {fmt_coins(old['price'])} → {fmt_coins(updated['price'])}).",
+                details={"old": old, "new": updated},
+                send_to_discord=False,
+                respect_ignore_user=False,
+            )
+
     @shop_group.sub_command(name="remove", description="Xóa vật phẩm khỏi cửa hàng (Admin)")
     @commands.has_permissions(administrator=True)
     async def shop_remove(
@@ -733,7 +807,7 @@ class ShopCommands(commands.Cog):
                 return
 
             try:
-                await target_member.add_roles(muted_role, reason=f"Vé Câm Nín 30 Phút sử dụng bởi {inter.author}")
+                await target_member.add_roles(muted_role, reason=f"Gô bồ ban sử dụng bởi {inter.author}")
             except (disnake.Forbidden, disnake.HTTPException) as exc:
                 await send_error(inter, f"Bot không đủ quyền gắn Role Mute cho {target_member.mention}: `{exc}`")
                 return
@@ -750,15 +824,15 @@ class ShopCommands(commands.Cog):
                 async def _fallback_unmute():
                     await asyncio.sleep(SPECIAL_MUTE_DURATION_SEC)
                     try:
-                        await target_member.remove_roles(muted_role, reason="Hết hạn Vé Câm Nín 30 Phút")
+                        await target_member.remove_roles(muted_role, reason="Hết hạn Gô bồ ban (30 phút)")
                     except (disnake.Forbidden, disnake.HTTPException):
                         pass
                 asyncio.create_task(_fallback_unmute())
 
             embed = make_embed(
-                title="Vé Câm Nín 30 Phút Đã Kích Hoạt!",
+                title="Gô bồ ban Đã Kích Hoạt!",
                 description=(
-                    f"{inter.author.mention} đã sử dụng **Vé Câm Nín** lên {target_member.mention}!\n"
+                    f"{inter.author.mention} đã sử dụng **Gô bồ ban** lên {target_member.mention}!\n"
                     f"Thời hạn im lặng: **30 phút** • Tự động gỡ Mute: <t:{int(unmute_at)}:R>."
                 ),
                 color=Theme.MODERATION,
@@ -776,8 +850,8 @@ class ShopCommands(commands.Cog):
                 actor=inter.author,
                 target=target_member,
                 channel=inter.channel,
-                title="Sử dụng Vé Câm Nín 30 Phút",
-                summary=f"{inter.author.display_name} dùng Vé Câm Nín mute {target_member.display_name} trong 30 phút.",
+                title="Sử dụng Gô bồ ban",
+                summary=f"{inter.author.display_name} dùng Gô bồ ban mute {target_member.display_name} trong 30 phút.",
                 details={"duration_sec": SPECIAL_MUTE_DURATION_SEC, "unmute_at": int(unmute_at)},
                 respect_ignore_user=False,
             )
@@ -792,14 +866,14 @@ class ShopCommands(commands.Cog):
 
             roll = random.randint(1, 100)
             if roll <= 45:
-                coin_amt = random.randint(1000, 3500)
+                coin_amt = random.randint(800, 2600)
                 w = await asyncio.to_thread(
                     self.db.credit, gid, uid, coin_amt, tx_type="mystery_box", source="mystery_box"
                 )
                 result_txt = f"Bạn nhận được **+{fmt_coins(coin_amt)}**!\nVí hiện tại: **{fmt_coins(w['balance'])}**"
                 color = Theme.SUCCESS
             elif roll <= 60:
-                coin_amt = random.randint(4000, 6500)
+                coin_amt = random.randint(3500, 5500)
                 w = await asyncio.to_thread(
                     self.db.credit, gid, uid, coin_amt, tx_type="mystery_box", source="mystery_box"
                 )

@@ -176,6 +176,18 @@ class TestAdminWebAPI(AioHTTPTestCase):
         self.assertEqual(shop_add.status, 201)
         item_id = (await shop_add.json())["item"]["id"]
 
+        shop_edit = await self.client.patch(
+            f"/api/admin/economy/shop/{item_id}",
+            json={"price": 20000, "name": "Gô bồ ban", "stock": 8, "max_per_user": 2},
+            headers={"X-CSRF-Token": csrf},
+        )
+        self.assertEqual(shop_edit.status, 200)
+        edit_data = await shop_edit.json()
+        self.assertEqual(edit_data["item"]["price"], 20000)
+        self.assertEqual(edit_data["item"]["name"], "Gô bồ ban")
+        self.assertEqual(edit_data["item"]["stock"], 8)
+        self.assertEqual(edit_data["item"]["max_per_user"], 2)
+
         shop_del = await self.client.delete(
             f"/api/admin/economy/shop/{item_id}",
             headers={"X-CSRF-Token": csrf},

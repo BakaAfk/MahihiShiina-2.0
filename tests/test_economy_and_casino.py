@@ -153,8 +153,40 @@ class TestEconomyDB(unittest.TestCase):
         self.assertIn("casino_insurance", codes)
         self.assertIn("casino_insurance_24h", codes)
         self.assertIn("mute_special_30m", codes)
+        self.assertEqual(codes["mute_special_30m"]["name"], "Gô bồ ban")
+        self.assertEqual(codes["mute_special_30m"]["price"], 20000)
         self.assertEqual(codes["mute_special_30m"]["effect_meta"]["target_user_id"], "1060201579631878204")
         self.assertEqual(codes["mute_special_30m"]["effect_meta"]["duration_sec"], 1800)
+        # Rebalanced pricing sanity checks
+        self.assertEqual(codes["rob_shield"]["price"], 500)
+        self.assertEqual(codes["rob_charm"]["price"], 400)
+        self.assertEqual(codes["work_reset"]["price"], 250)
+
+    def test_update_shop_item_price_name_and_validation(self):
+        self.db.seed_default_shop_items(self.gid)
+        items = self.db.list_shop_items(self.gid, include_disabled=True)
+        target = next(it for it in items if it["effect_code"] == "rob_shield")
+
+        res = self.db.update_shop_item(
+            self.gid,
+            target["id"],
+            price=650,
+            name="Khiên Bạc Chống Cướp",
+            stock=10,
+            max_per_user=4,
+            description="Mô tả mới",
+        )
+        self.assertEqual(res["old"]["price"], 500)
+        self.assertEqual(res["item"]["price"], 650)
+        self.assertEqual(res["item"]["name"], "Khiên Bạc Chống Cướp")
+        self.assertEqual(res["item"]["stock"], 10)
+        self.assertEqual(res["item"]["max_per_user"], 4)
+        self.assertEqual(res["item"]["description"], "Mô tả mới")
+
+        with self.assertRaises(ShopError):
+            self.db.update_shop_item(self.gid, target["id"], price=0)
+        with self.assertRaises(ShopError):
+            self.db.update_shop_item(self.gid, 999999, price=100)
 
     def test_rob_shield_auto_triggers_and_reflects_fine(self):
         self.db.seed_default_shop_items(self.gid)
