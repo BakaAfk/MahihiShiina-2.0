@@ -1,32 +1,75 @@
-# MahihiShiina 2.0 Discord Bot
+# MahihiShiina 2.0
 
-## Overview
-MahihiShiina 2.0 is a Discord bot built with Python and `disnake`. It provides moderation tools, utility commands, voice features, and a few automated event handlers for server management.
+Discord Bot đa năng viết bằng Python & `disnake`, chạy nhúng chung **Public Server Telemetry Dashboard (`/`)** và **maimai DX B50 Hub V2 (`/maimai`)** trên cùng một process Python (tối ưu cho host Wispbyte / Pterodactyl).
 
-## Main Modules
-- `cogs/`: slash commands grouped by feature
-- `events/`: automated listeners
-- `config.py`: runtime settings used by the bot
+---
 
-## Features
-- Moderation: `ban`, `kick`, `mute`, `unmute`, `clear`, `banlist`
-- Utility: `help`, `ping`, `info`, `serverinfo`, `userinfo`, `load`, `convert`, `setnick`, `random`, `comm`
-- Voice / Music: `voicejoin`, `voiceleave`, `tts`
-- Tracking / Fun: AFK system, member count tracking, `tok_gamble`, `count`, `top`
-- Events: message edit/delete logging, DM forwarding, Poketwo detection, hex decoding, member update logging, auto voice disconnect
+## Tài liệu dự án
 
-## Configuration
-The bot uses `config.py` to store runtime values such as channel IDs, role IDs, and member counter channels. Server configuration commands are available through the `config` cog.
+| Tài liệu | Mục đích |
+|---|---|
+| [`CONTEXT.md`](./CONTEXT.md) | Ngữ cảnh tổng thể, cây thư mục, quy ước code & ràng buộc vận hành |
+| [`ARCHITECTURE.md`](./ARCHITECTURE.md) | Kiến trúc chi tiết, sơ đồ hệ thống, danh sách HTTP API & lưu trữ |
+| [`CHANGELOG.md`](./CHANGELOG.md) | Lịch sử các phiên bản & thay đổi |
+| [`TODO.md`](./TODO.md) | Danh sách công việc ưu tiên (P0 / P1 / P2) & nợ kỹ thuật |
+| [`.env.example`](./.env.example) | Danh sách biến môi trường hỗ trợ |
 
-## Project Structure
-- `main.py`: bot entry point
-- `config.py`: runtime settings
-- `cogs/`: command modules
-- `events/`: event modules
-- `afks.json`: AFK data
-- `queue.txt`, `chuitruong.txt`: lightweight data files
+---
 
-## Notes
-- The bot currently serves a single server.
-- Important IDs are centralized to reduce hardcoding.
-- Some features still use simple text or JSON storage to keep the project lightweight.
+## Tính năng chính
+
+### 1. Discord Bot (`cogs/` & `events/`)
+- **Moderation & Modmail**: `/ban`, `/unban`, `/banlist`, `/kick`, `/mute`, `/unmute`, `/clear`, `/comm`, hệ thống **Threaded Modmail** (`/modmail` / `/mm`) có ghi chú nội bộ, ẩn danh, snippet, block/unblock và xuất transcript.
+- **Tiện ích & Cấu hình**: `/dashboard` (`/dash`, `/stats`), `/help`, `/ping`, `/load`, `/info`, `/serverinfo`, `/userinfo`, `/setnick`, `/hex2text`, `/random`, `/config`.
+- **Voice & TTS**: `/voicejoin`, `/voiceleave`, `/tts` (hỗ trợ giao thức DAVE và fallback `imageio-ffmpeg`), tự rời kênh khi không còn người nghe.
+- **Tracking & Minigame**: Hệ thống AFK (`/afk`, `/afklist`, `/removeafk`), minigame Tower of Karma (`/tok`), thống kê Karuta (`/record`), bộ đếm vui (`/count`, `/top`).
+- **Tự động hóa**: Backfill lịch sử tin nhắn an toàn rate-limit, đếm trạng thái thành viên, log sửa/xóa tin nhắn & cập nhật thành viên, giải mã hex, ping Poketwo spawn, nhắc check-in Wispbyte trước 14 ngày.
+
+### 2. Public Server Telemetry Dashboard (`/`)
+- Xem thống kê công khai thời gian thực của server: online/voice live, tổng tin nhắn & voice, streak, chronotype, biểu đồ ngày/tháng/giờ, top kênh, top emoji, cặp tương tác, tiến độ đồng bộ lịch sử và **Yearly Recap** (`/api/recap`).
+- **Không lưu nội dung tin nhắn hay full URL** — chỉ lưu số liệu đếm tổng hợp trong SQLite (`data/dashboard_stats.db`).
+
+### 3. maimai DX B50 Hub V2 (`/maimai`)
+- **B50 Recommender V2**: gợi ý chart chuẩn B35/B15 bằng Hybrid PopReg-EASE^R + Cold-Start Bridge cho 7.348 charts (hỗ trợ DXRating `dsht_...`, legacy `__dxrt__`, JSON/Diving-Fish, SEGA DX NET).
+- **Roulette & Dan Simulator**: quay random theo bộ lọc + mô phỏng thi Dan có LIFE gauge.
+- **Tournament 1v1**: tạo pool ABBA Snake Draft + kiểm tra điểm trực tiếp chống grind từ SEGA.
+- **Skillset Trainer**: phân tích điểm yếu 19 tag kỹ năng + lộ trình luyện 3 giai đoạn.
+- Tối ưu RAM cho Wispbyte Free Tier: `ease_B.npy` đọc `mmap_mode="r"` (`float16`), không cần `scikit-learn`/`pandas`/`scipy`.
+
+---
+
+## Cài đặt & Chạy local
+
+```bash
+# 1. Tạo môi trường ảo (khuyến nghị Python 3.11+)
+python -m venv .venv
+.venv\Scripts\activate          # Windows
+# source .venv/bin/activate     # Linux / macOS
+
+# 2. Cài dependencies
+python -m pip install -r requirements.txt
+
+# 3. Tạo file .env từ mẫu và điền DISCORD_TOKEN
+copy .env.example .env          # Windows
+# cp .env.example .env          # Linux / macOS
+
+# 4. Chạy bot (tự động mở cả web server ở http://localhost:14640)
+python main.py
+```
+
+Sau khi chạy:
+- Server Dashboard: `http://localhost:14640/`
+- maimai DX B50 Hub: `http://localhost:14640/maimai`
+
+---
+
+## Triển khai lên Wispbyte
+
+1. Push code lên GitHub / deploy như bình thường (dữ liệu trong `data/` và các file runtime đều nằm trong `.gitignore` nên không bị ghi đè).
+2. Cài đủ gói trong `requirements.txt` (lần đầu có `/maimai` sẽ cần `numpy`, `httpx`, `beautifulsoup4`).
+3. Upload 1 lần 4 file runtime của maimai vào thư mục `data/maimai/` trên host (tổng ~83.6 MB):
+   - `data/maimai/catalog.json`
+   - `data/maimai/ease_B.npy` *(nên dùng bản C-order `float16`)*
+   - `data/maimai/model_arrays.npz`
+   - `data/maimai/demo_b50.json` *(tùy chọn, dùng cho nút B50 mẫu)*
+4. Cấu hình `DISCORD_TOKEN` trong biến môi trường của Wispbyte (`SERVER_PORT` được Wispbyte tự cung cấp).
