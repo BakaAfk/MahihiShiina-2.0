@@ -18,15 +18,15 @@ import disnake
 from disnake.ext import commands
 
 import config
+from dashboard.admin_routes import register_admin_routes
 from dashboard.maimai.routes import register_maimai_routes
 from utils.activity_db import get_activity_db
+from utils.economy_db import get_economy_db
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
-@web.middleware
-async def security_headers_middleware(request: web.Request, handler):
-    response = await handler(request)
+def _apply_security_headers(request: web.Request, response: web.StreamResponse) -> None:
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -42,6 +42,16 @@ async def security_headers_middleware(request: web.Request, handler):
         "script-src 'self'; "
         "connect-src 'self';"
     )
+
+
+@web.middleware
+async def security_headers_middleware(request: web.Request, handler):
+    try:
+        response = await handler(request)
+    except web.HTTPException as exc:
+        _apply_security_headers(request, exc)
+        raise
+    _apply_security_headers(request, response)
     return response
 
 
@@ -51,6 +61,7 @@ class DashboardServer:
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.db = get_activity_db()
+        self.economy_db = get_economy_db()
         self.runner: web.AppRunner | None = None
         self.site: web.TCPSite | None = None
         self._cache_payload: dict[str, Any] | None = None
@@ -506,6 +517,30 @@ class DashboardServer:
 
         karuta_records = await asyncio.to_thread(self._load_karuta_server_records, guild)
         truong_top = await asyncio.to_thread(self._load_truong_leaderboard, guild, 10)
+        eco_summary, eco_richest_raw, eco_casino_raw = await asyncio.to_thread(
+            lambda: (
+                self.economy_db.get_economy_summary(guild.id),
+                self.economy_db.get_leaderboard(guild.id, sort_by="net_worth", limit=10),
+                self.economy_db.get_leaderboard(guild.id, sort_by="casino_profit", limit=10),
+            )
+        )
+
+        def _fmt_eco_row(w: dict[str, Any]) -> dict[str, Any]:
+            uid = int(w["user_id"])
+            m = guild.get_member(uid)
+            return {
+                "name": m.display_name if m else f"Member #{w['user_id'][-4:]}",
+                "avatar": m.display_avatar.url if m else None,
+                "balance": w["balance"],
+                "bank": w["bank"],
+                "net_worth": w["net_worth"],
+                "casino_net": w["casino_net"],
+                "games_played": w["games_played"],
+                "win_rate": w["win_rate"],
+            }
+
+        eco_richest = [_fmt_eco_row(w) for w in eco_richest_raw]
+        eco_casino_winners = [_fmt_eco_row(w) for w in eco_casino_raw]
 
         live_extra_total_voice = sum(live_voice_map.values())
         backfill_info = dict(totals.get("backfill") or {})
@@ -599,7 +634,10 @@ class DashboardServer:
                 "channels": top_channels,
                 "karuta": karuta_records,
                 "truong": truong_top,
+                "richest": eco_richest,
+                "casino_winners": eco_casino_winners,
             },
+            "economy": eco_summary,
             "voice_live": voice_live,
             "roles": role_dist,
         }
@@ -685,6 +723,7 @@ class DashboardServer:
         app.router.add_get("/api/recap", self.handle_recap)
         app.router.add_static("/static", STATIC_DIR, show_index=False)
         register_maimai_routes(app)
+        register_admin_routes(app, self.bot, self)
         return app
 
     async def start(self) -> tuple[str, int]:

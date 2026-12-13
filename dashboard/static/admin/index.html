@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Portal — MahihiShiina 2.0</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/admin/static/admin.css" />
+</head>
+<body>
+  <div class="toast-container" id="toastContainer"></div>
+
+  <!-- LOGIN VIEW -->
+  <div class="login-shell" id="loginView">
+    <div class="login-card">
+      <div class="login-head">
+        <div class="login-badge">ADMIN PORTAL</div>
+        <h1 id="loginServerName">MahihiShiina 2.0</h1>
+        <p class="muted">Đăng nhập quản trị viên để cấu hình bot trực tiếp, xem nhật ký hệ thống và quản lý Economy.</p>
+      </div>
+
+      <div class="alert-box" id="loginError" hidden></div>
+
+      <form id="otpForm" class="otp-form">
+        <label for="otpInput" class="field-label">Mã OTP 6 chữ số từ Discord</label>
+        <div class="otp-row">
+          <input
+            id="otpInput"
+            class="otp-input"
+            type="text"
+            inputmode="numeric"
+            maxlength="6"
+            autocomplete="one-time-code"
+            placeholder="000000"
+            required
+          />
+          <button type="submit" class="btn btn-primary" id="otpSubmitBtn">Đăng nhập</button>
+        </div>
+        <p class="field-hint">
+          Chạy lệnh <code>/admin login</code> trong Discord để lấy mã OTP 6 số hoặc bấm thẳng <strong>Magic Link</strong> 1 lần (hiệu lực 5 phút).
+        </p>
+      </form>
+
+      <div id="oauthSection" class="oauth-section" hidden>
+        <div class="divider"><span>hoặc</span></div>
+        <a href="/admin/auth/discord" class="btn btn-discord btn-block">Đăng nhập bằng tài khoản Discord</a>
+      </div>
+
+      <div class="login-footer">
+        <a href="/" class="link-subtle">← Quay lại Public Dashboard</a>
+        <a href="/maimai" class="link-subtle">maimai B50 Hub ↗</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- AUTHENTICATED ADMIN APP -->
+  <div class="app-shell" id="adminApp" hidden>
+    <header class="hero-card">
+      <div class="hero-top">
+        <div class="brand-wrap">
+          <img id="adminServerIcon" class="server-avatar" src="" alt="Server" hidden />
+          <div>
+            <div class="brand-row">
+              <h1 id="adminServerName">Admin Portal</h1>
+              <span class="pill pill-blue" id="adminRoleBadge">Admin</span>
+            </div>
+            <p class="muted" id="adminWelcome">Đang tải phiên quản trị...</p>
+          </div>
+        </div>
+
+        <div class="hero-actions">
+          <div class="user-chip">
+            <img id="adminUserAvatar" class="user-avatar" src="" alt="Admin" hidden />
+            <div class="user-chip-text">
+              <strong id="adminUserName">Admin</strong>
+              <span id="adminAuthMethod">OTP</span>
+            </div>
+          </div>
+          <a href="/" class="btn btn-secondary">Dashboard công khai</a>
+          <button type="button" class="btn btn-danger-soft" id="logoutBtn">Đăng xuất</button>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" role="tablist">
+        <button type="button" class="tab-btn active" data-tab="config">Cấu hình Bot</button>
+        <button type="button" class="tab-btn" data-tab="logs">Logs &amp; Audit</button>
+        <button type="button" class="tab-btn" data-tab="economy">Economy &amp; Shop</button>
+        <a class="tab-btn tab-link" href="/maimai">maimai B50 Hub ↗</a>
+      </nav>
+    </header>
+
+    <!-- TAB 1: CONFIG -->
+    <main class="tab-panel active" id="tab-config">
+      <div class="section-toolbar">
+        <div>
+          <h2>Cấu hình Runtime Server</h2>
+          <p class="muted">Mọi thay đổi được kiểm tra hợp lệ, lưu nguyên tử vào <code>server_config.json</code> và đồng bộ tức thì với lệnh <code>/config</code>.</p>
+        </div>
+        <div class="toolbar-actions">
+          <select id="resetSectionSelect" class="input-select">
+            <option value="ECONOMY_CONFIG">Reset: Economy</option>
+            <option value="CASINO_CONFIG">Reset: Casino</option>
+            <option value="LOGGING_CONFIG">Reset: Logging</option>
+            <option value="FEATURE_FLAGS">Reset: Feature Flags</option>
+            <option value="all">Reset: Toàn bộ cấu hình</option>
+          </select>
+          <button type="button" class="btn btn-danger-soft" id="resetConfigBtn">Khôi phục mặc định</button>
+        </div>
+      </div>
+
+      <div class="config-grid">
+        <!-- Channels & Roles -->
+        <section class="panel-card">
+          <div class="panel-head">
+            <h3>Kênh &amp; Vai trò cốt lõi</h3>
+            <p class="muted">Chọn trực tiếp kênh và role thật từ server Discord.</p>
+          </div>
+          <div class="form-grid-2">
+            <label class="field">
+              <span>Kênh Log chính (LOG_CHANNEL_ID)</span>
+              <select class="input-select cfg-field" data-path="LOG_CHANNEL_ID" data-kind="text_channel"></select>
+            </label>
+            <label class="field">
+              <span>Kênh Mod Log riêng (0 = dùng Log chính)</span>
+              <select class="input-select cfg-field" data-path="LOGGING_CONFIG.mod_log_channel_id" data-kind="text_channel_opt"></select>
+            </label>
+            <label class="field">
+              <span>Kênh Economy Log riêng (0 = dùng Log chính)</span>
+              <select class="input-select cfg-field" data-path="LOGGING_CONFIG.economy_log_channel_id" data-kind="text_channel_opt"></select>
+            </label>
+            <label class="field">
+              <span>Kênh Modmail / DM Dump</span>
+              <select class="input-select cfg-field" data-path="DM_DUMP_CHANNEL_ID" data-kind="text_channel"></select>
+            </label>
+            <label class="field">
+              <span>Kênh giải mã Hex</span>
+              <select class="input-select cfg-field" data-path="HEX_CHANNEL_ID" data-kind="text_channel"></select>
+            </label>
+            <label class="field">
+              <span>Kênh Poketwo Spawn</span>
+              <select class="input-select cfg-field" data-path="POKETWO_CHANNEL_ID" data-kind="text_channel"></select>
+            </label>
+            <label class="field">
+              <span>Role Muted</span>
+              <select class="input-select cfg-field" data-path="MUTED_ROLE_ID" data-kind="role"></select>
+            </label>
+            <label class="field">
+              <span>Role Poketwo Ping</span>
+              <select class="input-select cfg-field" data-path="POKETWO_PING_ROLE_ID" data-kind="role"></select>
+            </label>
+          </div>
+
+          <div class="sub-divider">Kênh đếm trạng thái thành viên (Voice)</div>
+          <div class="form-grid-2">
+            <label class="field">
+              <span>Online Counter</span>
+              <select class="input-select cfg-field" data-path="MEMBER_COUNTER_CHANNEL_IDS.online" data-kind="voice_channel"></select>
+            </label>
+            <label class="field">
+              <span>Offline Counter</span>
+              <select class="input-select cfg-field" data-path="MEMBER_COUNTER_CHANNEL_IDS.offline" data-kind="voice_channel"></select>
+            </label>
+            <label class="field">
+              <span>Idle Counter</span>
+              <select class="input-select cfg-field" data-path="MEMBER_COUNTER_CHANNEL_IDS.idle" data-kind="voice_channel"></select>
+            </label>
+            <label class="field">
+              <span>DND Counter</span>
+              <select class="input-select cfg-field" data-path="MEMBER_COUNTER_CHANNEL_IDS.dnd" data-kind="voice_channel"></select>
+            </label>
+          </div>
+
+          <div class="sub-divider">Role Admin được phép vào Web Dashboard (ngoài Owner &amp; Administrator)</div>
+          <div class="multi-check-grid" id="adminRolesPicker"></div>
+        </section>
+
+        <!-- Feature Flags -->
+        <section class="panel-card">
+          <div class="panel-head">
+            <h3>Bật / Tắt tính năng (Feature Flags)</h3>
+            <p class="muted">Có hiệu lực ngay lập tức mà không cần khởi động lại bot.</p>
+          </div>
+          <div class="toggle-list" id="featureFlagsList"></div>
+
+          <div class="sub-divider">Chung &amp; Bộ lọc từ khóa</div>
+          <div class="form-grid-2">
+            <label class="field">
+              <span>Dashboard Public URL</span>
+              <input type="text" class="input-text cfg-field" data-path="DASHBOARD_PUBLIC_URL" data-kind="str" />
+            </label>
+            <label class="field">
+              <span>Độ trễ Backfill (giây / 100 tin)</span>
+              <input type="number" step="0.05" min="0.5" max="10" class="input-text cfg-field" data-path="BACKFILL_PAGE_DELAY" data-kind="float" />
+            </label>
+          </div>
+          <label class="field" style="margin-top: 12px;">
+            <span>Từ khóa đếm "chửi trường" (mỗi dòng 1 từ khóa)</span>
+            <textarea rows="4" class="input-textarea cfg-field" data-path="TRUONG_WORDS" data-kind="str_list"></textarea>
+          </label>
+        </section>
+
+        <!-- Economy Settings -->
+        <section class="panel-card">
+          <div class="panel-head">
+            <h3>Hệ thống Economy (Activity Rewards)</h3>
+            <p class="muted">Điều chỉnh tốc độ kiếm coin từ Chat, Voice, Reaction, Daily, Work và Rob.</p>
+          </div>
+          <div class="form-grid-3">
+            <label class="field">
+              <span>Tên tiền tệ</span>
+              <input type="text" class="input-text cfg-field" data-path="ECONOMY_CONFIG.currency_name" data-kind="str" />
+            </label>
+            <label class="field">
+              <span>Ký hiệu</span>
+              <input type="text" class="input-text cfg-field" data-path="ECONOMY_CONFIG.currency_symbol" data-kind="str" />
+            </label>
+            <label class="field">
+              <span>Thuế chuyển /pay (%)</span>
+              <input type="number" min="0" max="30" class="input-text cfg-field" data-path="ECONOMY_CONFIG.transfer_tax_pct" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Thưởng Chat tối thiểu</span>
+              <input type="number" min="0" class="input-text cfg-field" data-path="ECONOMY_CONFIG.msg_reward_min" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Thưởng Chat tối đa</span>
+              <input type="number" min="0" class="input-text cfg-field" data-path="ECONOMY_CONFIG.msg_reward_max" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Cooldown Chat (giây)</span>
+              <input type="number" min="5" class="input-text cfg-field" data-path="ECONOMY_CONFIG.msg_cooldown_sec" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Độ dài tin tối thiểu</span>
+              <input type="number" min="0" class="input-text cfg-field" data-path="ECONOMY_CONFIG.msg_min_chars" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Thưởng Voice / phút</span>
+              <input type="number" min="0" class="input-text cfg-field" data-path="ECONOMY_CONFIG.voice_reward_per_min" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Số người tối thiểu trong Voice</span>
+              <input type="number" min="1" class="input-text cfg-field" data-path="ECONOMY_CONFIG.voice_min_humans" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Hệ số Livestream Voice</span>
+              <input type="number" step="0.1" min="1" max="5" class="input-text cfg-field" data-path="ECONOMY_CONFIG.voice_stream_multiplier" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Thưởng Reaction</span>
+              <input type="number" min="0" class="input-text cfg-field" data-path="ECONOMY_CONFIG.reaction_reward" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Cooldown Reaction (giây)</span>
+              <input type="number" min="5" class="input-text cfg-field" data-path="ECONOMY_CONFIG.reaction_cooldown_sec" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Daily cơ bản</span>
+              <input type="number" min="0" class="input-text cfg-field" data-path="ECONOMY_CONFIG.daily_base" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Daily thưởng thêm/streak</span>
+              <input type="number" min="0" class="input-text cfg-field" data-path="ECONOMY_CONFIG.daily_streak_bonus" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Trần thưởng Daily</span>
+              <input type="number" min="0" class="input-text cfg-field" data-path="ECONOMY_CONFIG.daily_streak_cap" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Work tối thiểu</span>
+              <input type="number" min="0" class="input-text cfg-field" data-path="ECONOMY_CONFIG.work_min" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Work tối đa</span>
+              <input type="number" min="0" class="input-text cfg-field" data-path="ECONOMY_CONFIG.work_max" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Cooldown Work (giây)</span>
+              <input type="number" min="60" class="input-text cfg-field" data-path="ECONOMY_CONFIG.work_cooldown_sec" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Tỉ lệ cướp /rob thành công (%)</span>
+              <input type="number" min="5" max="95" class="input-text cfg-field" data-path="ECONOMY_CONFIG.rob_success_chance" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Phạt cướp thất bại (%)</span>
+              <input type="number" min="1" max="80" class="input-text cfg-field" data-path="ECONOMY_CONFIG.rob_fine_pct" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Cooldown /rob (giây)</span>
+              <input type="number" min="60" class="input-text cfg-field" data-path="ECONOMY_CONFIG.rob_cooldown_sec" data-kind="int" />
+            </label>
+          </div>
+          <label class="switch-row" style="margin-top: 12px;">
+            <span>Cho phép lệnh <code>/rob</code></span>
+            <input type="checkbox" class="cfg-field" data-path="ECONOMY_CONFIG.rob_enabled" data-kind="bool" />
+          </label>
+        </section>
+
+        <!-- Casino & Logging Settings -->
+        <section class="panel-card">
+          <div class="panel-head">
+            <h3>Cấu hình Casino (PvE &amp; PvP)</h3>
+            <p class="muted">Giới hạn cược, phí sàn PvP và bật/tắt từng trò chơi.</p>
+          </div>
+          <div class="form-grid-3">
+            <label class="field">
+              <span>Cược tối thiểu</span>
+              <input type="number" min="1" class="input-text cfg-field" data-path="CASINO_CONFIG.min_bet" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Cược tối đa PvE</span>
+              <input type="number" min="1" class="input-text cfg-field" data-path="CASINO_CONFIG.max_bet" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Cược tối đa PvP</span>
+              <input type="number" min="1" class="input-text cfg-field" data-path="CASINO_CONFIG.pvp_max_bet" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Phí sàn PvP (Rake %)</span>
+              <input type="number" min="0" max="15" class="input-text cfg-field" data-path="CASINO_CONFIG.pvp_house_rake_pct" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Hệ số Natural Blackjack</span>
+              <input type="number" step="0.1" min="1" max="3" class="input-text cfg-field" data-path="CASINO_CONFIG.blackjack_natural_payout" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Ngưỡng ghi Log thắng lớn</span>
+              <input type="number" min="0" class="input-text cfg-field" data-path="CASINO_CONFIG.big_win_log_threshold" data-kind="int" />
+            </label>
+          </div>
+          <div class="sub-divider">Bật / Tắt từng trò chơi Casino</div>
+          <div class="toggle-grid-2" id="casinoGamesList"></div>
+
+          <div class="sub-divider">Cấu hình Logging &amp; Lưu trữ</div>
+          <div class="form-grid-3">
+            <label class="field">
+              <span>Lưu log trong DB (ngày)</span>
+              <input type="number" min="7" max="3650" class="input-text cfg-field" data-path="LOGGING_CONFIG.retention_days" data-kind="int" />
+            </label>
+            <label class="switch-row">
+              <span>Ghi SQLite Logs</span>
+              <input type="checkbox" class="cfg-field" data-path="LOGGING_CONFIG.db_enabled" data-kind="bool" />
+            </label>
+            <label class="switch-row">
+              <span>Gửi Discord Log</span>
+              <input type="checkbox" class="cfg-field" data-path="LOGGING_CONFIG.discord_enabled" data-kind="bool" />
+            </label>
+          </div>
+          <div class="sub-divider">Danh mục sự kiện ghi Log</div>
+          <div class="toggle-grid-2" id="logCategoriesList"></div>
+        </section>
+      </div>
+
+      <!-- Sticky Save Bar -->
+      <div class="save-bar" id="saveBar" hidden>
+        <span id="dirtyCountText">Có thay đổi chưa lưu</span>
+        <div class="save-bar-actions">
+          <button type="button" class="btn btn-secondary" id="discardConfigBtn">Hủy thay đổi</button>
+          <button type="button" class="btn btn-primary" id="saveConfigBtn">Lưu cấu hình</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- TAB 2: LOGS & AUDIT -->
+    <main class="tab-panel" id="tab-logs">
+      <section class="kpi-grid">
+        <article class="kpi-card">
+          <span class="kpi-label">Log 24 giờ qua</span>
+          <strong class="kpi-value" id="logKpi24h">--</strong>
+          <span class="muted" id="logKpiTotal">Tổng lưu trữ: --</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Moderation (24h)</span>
+          <strong class="kpi-value" id="logKpiMod">--</strong>
+          <span class="muted">Ban, Kick, Mute, Clear, Timeout</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Cảnh báo &amp; Lỗi (24h)</span>
+          <strong class="kpi-value text-danger" id="logKpiWarnErr">--</strong>
+          <span class="muted" id="logKpiErrSub">Errors: -- • Warnings: --</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Config &amp; Economy (24h)</span>
+          <strong class="kpi-value" id="logKpiAudit">--</strong>
+          <span class="muted">Thay đổi cấu hình &amp; giao dịch lớn</span>
+        </article>
+      </section>
+
+      <section class="panel-card">
+        <div class="logs-filter-head">
+          <div class="pill-group" id="logCategoryPills">
+            <button type="button" class="filter-pill active" data-cat="all">Tất cả</button>
+            <button type="button" class="filter-pill" data-cat="message">Message</button>
+            <button type="button" class="filter-pill" data-cat="member">Member</button>
+            <button type="button" class="filter-pill" data-cat="moderation">Moderation</button>
+            <button type="button" class="filter-pill" data-cat="voice">Voice</button>
+            <button type="button" class="filter-pill" data-cat="server">Server</button>
+            <button type="button" class="filter-pill" data-cat="economy">Economy</button>
+            <button type="button" class="filter-pill" data-cat="config">Config</button>
+            <button type="button" class="filter-pill" data-cat="system">System</button>
+          </div>
+          <div class="logs-toolbar-right">
+            <label class="inline-check">
+              <input type="checkbox" id="logsAutoRefresh" checked />
+              <span>Tự làm mới (15s)</span>
+            </label>
+            <button type="button" class="btn btn-secondary btn-sm" id="logsRefreshBtn">Làm mới</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="exportJsonBtn">Xuất JSON</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="exportCsvBtn">Xuất CSV</button>
+          </div>
+        </div>
+
+        <div class="logs-filter-row">
+          <input type="search" id="logSearchInput" class="input-text" placeholder="Tìm nội dung, tên thành viên, User ID, hành động..." />
+          <select id="logLevelSelect" class="input-select">
+            <option value="all">Mọi mức độ</option>
+            <option value="info">Info</option>
+            <option value="warn">Warning</option>
+            <option value="error">Error</option>
+          </select>
+          <select id="logSourceSelect" class="input-select">
+            <option value="all">Mọi nguồn</option>
+            <option value="discord">Discord</option>
+            <option value="web">Web Admin</option>
+            <option value="system">System</option>
+          </select>
+          <select id="logChannelSelect" class="input-select">
+            <option value="all">Mọi kênh</option>
+          </select>
+          <input type="date" id="logDateFrom" class="input-text" title="Từ ngày" />
+          <input type="date" id="logDateTo" class="input-text" title="Đến ngày" />
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Thời gian (GMT+7)</th>
+                <th>Danh mục</th>
+                <th>Mức</th>
+                <th>Thực hiện / Đối tượng</th>
+                <th>Kênh</th>
+                <th>Sự kiện &amp; Tóm tắt</th>
+              </tr>
+            </thead>
+            <tbody id="logsTableBody">
+              <tr><td colspan="6" class="empty-cell">Đang tải nhật ký...</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="pagination-bar">
+          <span class="muted" id="logsPageInfo">Trang 1 / 1</span>
+          <div class="pagination-btns">
+            <button type="button" class="btn btn-secondary btn-sm" id="logsPrevBtn">← Trước</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="logsNextBtn">Sau →</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- TAB 3: ECONOMY & SHOP -->
+    <main class="tab-panel" id="tab-economy">
+      <section class="kpi-grid">
+        <article class="kpi-card">
+          <span class="kpi-label">Tổng cung lưu thông</span>
+          <strong class="kpi-value" id="ecoKpiSupply">--</strong>
+          <span class="muted" id="ecoKpiSplit">Ví: -- • Ngân hàng: --</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Ví hoạt động</span>
+          <strong class="kpi-value" id="ecoKpiWallets">--</strong>
+          <span class="muted" id="ecoKpiActivity">Từ Activity: --</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Tổng ván Casino</span>
+          <strong class="kpi-value" id="ecoKpiGames">--</strong>
+          <span class="muted" id="ecoKpiGames24h">24h qua: -- ván</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Vật phẩm cửa hàng</span>
+          <strong class="kpi-value" id="ecoKpiShop">--</strong>
+          <span class="muted">Role thưởng &amp; vật phẩm</span>
+        </article>
+      </section>
+
+      <div class="config-grid">
+        <!-- Balance Adjust Form -->
+        <section class="panel-card">
+          <div class="panel-head">
+            <h3>Điều chỉnh số dư thành viên</h3>
+            <p class="muted">Thao tác sẽ ghi thẳng vào sổ cái và gửi Audit Log.</p>
+          </div>
+          <form id="ecoAdjustForm" class="stack-form">
+            <div class="form-grid-2">
+              <label class="field">
+                <span>Chọn thành viên</span>
+                <select id="ecoMemberSelect" class="input-select"></select>
+              </label>
+              <label class="field">
+                <span>Hoặc nhập User ID</span>
+                <input type="text" id="ecoUserIdInput" class="input-text" placeholder="123456789012345678" />
+              </label>
+              <label class="field">
+                <span>Thao tác</span>
+                <select id="ecoActionSelect" class="input-select">
+                  <option value="give">Cộng coin (Give)</option>
+                  <option value="take">Trừ coin (Take)</option>
+                  <option value="set">Đặt số dư ví (Set)</option>
+                  <option value="reset">Reset toàn bộ về 0</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Số lượng coin</span>
+                <input type="number" id="ecoAmountInput" min="0" value="100" class="input-text" />
+              </label>
+            </div>
+            <label class="field">
+              <span>Lý do (lưu trong Audit Log)</span>
+              <input type="text" id="ecoReasonInput" class="input-text" placeholder="Thưởng sự kiện cuối tuần..." required />
+            </label>
+            <button type="submit" class="btn btn-primary">Áp dụng điều chỉnh</button>
+          </form>
+        </section>
+
+        <!-- Shop Manager -->
+        <section class="panel-card">
+          <div class="panel-head">
+            <h3>Thêm vật phẩm / Role thưởng vào Shop</h3>
+            <p class="muted">Thành viên mua bằng <code>/shop buy &lt;id&gt;</code>; Role được tự động cấp ngay.</p>
+          </div>
+          <form id="shopCreateForm" class="stack-form">
+            <div class="form-grid-2">
+              <label class="field">
+                <span>Loại vật phẩm</span>
+                <select id="shopTypeSelect" class="input-select">
+                  <option value="role">Role Discord</option>
+                  <option value="custom">Vật phẩm tùy chỉnh</option>
+                </select>
+              </label>
+              <label class="field" id="shopRoleField">
+                <span>Chọn Role thưởng</span>
+                <select id="shopRoleSelect" class="input-select"></select>
+              </label>
+              <label class="field">
+                <span>Tên hiển thị</span>
+                <input type="text" id="shopNameInput" class="input-text" placeholder="VIP Thành Viên" required />
+              </label>
+              <label class="field">
+                <span>Giá bán (coin)</span>
+                <input type="number" id="shopPriceInput" min="1" value="1000" class="input-text" required />
+              </label>
+              <label class="field">
+                <span>Kho (-1 = vô hạn)</span>
+                <input type="number" id="shopStockInput" min="-1" value="-1" class="input-text" />
+              </label>
+              <label class="field">
+                <span>Tối đa / người</span>
+                <input type="number" id="shopMaxInput" min="1" max="99" value="1" class="input-text" />
+              </label>
+            </div>
+            <label class="field">
+              <span>Mô tả</span>
+              <input type="text" id="shopDescInput" class="input-text" placeholder="Mô tả quyền lợi khi sở hữu..." />
+            </label>
+            <button type="submit" class="btn btn-primary">Thêm vào Cửa hàng</button>
+          </form>
+        </section>
+      </div>
+
+      <section class="panel-card">
+        <div class="panel-head">
+          <h3>Danh sách vật phẩm Shop hiện tại</h3>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Tên</th>
+                <th>Loại</th>
+                <th>Giá</th>
+                <th>Kho</th>
+                <th>Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="shopTableBody">
+              <tr><td colspan="6" class="empty-cell">Đang tải...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="config-grid">
+        <section class="panel-card">
+          <div class="panel-head"><h3>Top 20 Đại gia Server</h3></div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th>#</th><th>Thành viên</th><th>Ví</th><th>Ngân hàng</th><th>Tổng</th><th>Lãi Casino</th></tr>
+              </thead>
+              <tbody id="ecoTopBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel-card">
+          <div class="panel-head"><h3>Giao dịch mới nhất</h3></div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th>Thời gian</th><th>Thành viên</th><th>Nguồn</th><th>Biến động</th><th>Số dư sau</th></tr>
+              </thead>
+              <tbody id="ecoTxBody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- LOG DETAIL MODAL -->
+  <div class="modal-backdrop" id="logModal" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="logModalTitle">Chi tiết Log</h3>
+        <button type="button" class="btn btn-secondary btn-sm" id="logModalClose">Đóng</button>
+      </div>
+      <div class="modal-body" id="logModalBody"></div>
+    </div>
+  </div>
+
+  <script src="/admin/static/admin.js"></script>
+</body>
+</html>

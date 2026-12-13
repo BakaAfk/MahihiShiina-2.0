@@ -62,12 +62,27 @@ class DashboardCommand(commands.Cog):
         )
         embed.add_field(name="Địa chỉ Web", value=f"`{url}`", inline=True)
 
+        base_url = url.rstrip("/")
         view = disnake.ui.View()
         view.add_item(
             disnake.ui.Button(
                 label="Mở Server Dashboard",
                 style=disnake.ButtonStyle.link,
-                url=url,
+                url=base_url,
+            )
+        )
+        view.add_item(
+            disnake.ui.Button(
+                label="maimai B50 Hub",
+                style=disnake.ButtonStyle.link,
+                url=f"{base_url}/maimai",
+            )
+        )
+        view.add_item(
+            disnake.ui.Button(
+                label="Admin Panel",
+                style=disnake.ButtonStyle.link,
+                url=f"{base_url}/admin",
             )
         )
         await inter.response.send_message(embed=embed, view=view)

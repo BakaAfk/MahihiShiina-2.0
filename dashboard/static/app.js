@@ -85,6 +85,9 @@
     topVoiceChannelsList: document.getElementById("topVoiceChannelsList"),
     karutaRecordsGrid: document.getElementById("karutaRecordsGrid"),
     lbTruong: document.getElementById("lbTruong"),
+    lbRichest: document.getElementById("lbRichest"),
+    lbCasinoWinners: document.getElementById("lbCasinoWinners"),
+    ecoBoardSub: document.getElementById("ecoBoardSub"),
     topChannelsList: document.getElementById("topChannelsList"),
     rolesDistList: document.getElementById("rolesDistList"),
     memberModal: document.getElementById("memberModal"),
@@ -1210,6 +1213,29 @@
 
     renderKaruta(data.leaderboards.karuta || []);
 
+    const ecoSym = (data.economy && data.economy.currency_symbol) || "SC";
+    if (els.ecoBoardSub && data.economy) {
+      els.ecoBoardSub.textContent = `Tổng cung: ${fmtNumber(data.economy.total_supply)} ${ecoSym} • ${fmtNumber(data.economy.total_games)} ván Casino`;
+    }
+    if (els.lbRichest) {
+      renderRankList(
+        els.lbRichest,
+        data.leaderboards.richest || [],
+        (item) => `${fmtNumber(item.net_worth)} ${ecoSym}`,
+        (item) => `Ví: ${fmtNumber(item.balance)} • Ngân hàng: ${fmtNumber(item.bank)}`,
+        "Chưa có dữ liệu Economy."
+      );
+    }
+    if (els.lbCasinoWinners) {
+      renderRankList(
+        els.lbCasinoWinners,
+        data.leaderboards.casino_winners || [],
+        (item) => `${item.casino_net >= 0 ? "+" : ""}${fmtNumber(item.casino_net)} ${ecoSym}`,
+        (item) => `${fmtNumber(item.games_played)} ván • Tỉ lệ thắng ${Number(item.win_rate || 0).toFixed(1)}%`,
+        "Chưa có dữ liệu Casino."
+      );
+    }
+
     renderRankList(
       els.lbTruong,
       data.leaderboards.truong || [],
@@ -1255,9 +1281,9 @@
   }
 
   // Tab Switching
-  document.querySelectorAll(".tab-btn").forEach((btn) => {
+  document.querySelectorAll(".tab-btn[data-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".tab-btn").forEach((b) => {
+      document.querySelectorAll(".tab-btn[data-tab]").forEach((b) => {
         b.classList.toggle("active", b === btn);
         b.setAttribute("aria-selected", String(b === btn));
       });
