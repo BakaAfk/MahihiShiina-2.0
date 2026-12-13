@@ -15,7 +15,6 @@ from cogs.Casino.game_logic import (
     check_casino_allowed,
     create_deck,
     highcard_winner,
-    roll_taixiu,
     rps_winner,
 )
 from utils.audit_logger import emit_log
@@ -269,83 +268,6 @@ class RRTriggerView(disnake.ui.View):
         self.stop()
 
 
-# --- Tài Xỉu PvP Shared Pot Lobby View ---
-
-class TaiXiuPvPLobbyView(disnake.ui.View):
-    def __init__(self, guild_id: int, host: disnake.Member, match_id: int, bet: int, deadline: int):
-        super().__init__(timeout=35.0)
-        self.guild_id = guild_id
-        self.host = host
-        self.match_id = match_id
-        self.bet = bet
-        self.deadline = deadline
-        self.tai_players: dict[int, disnake.Member] = {}
-        self.xiu_players: dict[int, disnake.Member] = {}
-
-    def all_player_ids(self) -> set[int]:
-        return set(self.tai_players.keys()) | set(self.xiu_players.keys())
-
-    def total_pot(self) -> int:
-        return len(self.all_player_ids()) * self.bet
-
-    def build_embed(self) -> disnake.Embed:
-        tai_list = ", ".join(m.display_name for m in self.tai_players.values()) or "*(Chưa có)*"
-        xiu_list = ", ".join(m.display_name for m in self.xiu_players.values()) or "*(Chưa có)*"
-        embed = make_embed(
-            title="Tài Xỉu PvP (Pot Chung) — Đang nhận cược",
-            description=(
-                f"Mức cược cố định: **{fmt_coins(self.bet)}**/người • Tổng Pot: **{fmt_coins(self.total_pot())}**\n"
-                f"Tự động mở bát <t:{self.deadline}:R> *(Cần ít nhất 1 người mỗi cửa, nếu không sẽ hoàn tiền 100%)*."
-            ),
-            color=Theme.GAME,
-            requester=self.host,
-        )
-        embed.add_field(
-            name=f"Phe TÀI (11–17) — {len(self.tai_players)} người",
-            value=tai_list[:1000],
-            inline=True,
-        )
-        embed.add_field(
-            name=f"Phe XỈU (4–10) — {len(self.xiu_players)} người",
-            value=xiu_list[:1000],
-            inline=True,
-        )
-        return embed
-
-    async def _join_side(self, side: str, interaction: disnake.MessageInteraction):
-        uid = interaction.author.id
-        if uid in self.tai_players or uid in self.xiu_players:
-            await interaction.response.send_message("Bạn đã đặt cược trong ván này rồi.", ephemeral=True)
-            return
-
-        try:
-            await asyncio.to_thread(
-                get_economy_db().escrow_add_player,
-                self.guild_id,
-                self.match_id,
-                "taixiu_pvp",
-                uid,
-                self.bet,
-            )
-        except EconomyError as exc:
-            await interaction.response.send_message(str(exc), ephemeral=True)
-            return
-
-        if side == "tai":
-            self.tai_players[uid] = interaction.author
-        else:
-            self.xiu_players[uid] = interaction.author
-        await interaction.response.edit_message(embed=self.build_embed(), view=self)
-
-    @disnake.ui.button(label="Đặt TÀI (11-17)", style=disnake.ButtonStyle.primary)
-    async def tai_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
-        await self._join_side("tai", interaction)
-
-    @disnake.ui.button(label="Đặt XỈU (4-10)", style=disnake.ButtonStyle.success)
-    async def xiu_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
-        await self._join_side("xiu", interaction)
-
-
 class CasinoPvP(commands.Cog):
     """PvP Casino games with atomic escrow and automatic refund safety."""
 
@@ -437,6 +359,18 @@ class CasinoPvP(commands.Cog):
             details_meta: dict = {"game": game}
 
             if game == "coinflip":
+                await msg.edit(
+                    embed=make_embed(
+                        title=f"PvP Duel — {GAME_LABELS[game]}",
+                        description=(
+                            f"Mặt **Ngửa** = {inter.author.mention} • Mặt **Sấp** = {member.mention}\n"
+                            f"Đang tung đồng xu quyết định Pot **{fmt_coins(bet * 2)}**..."
+                        ),
+                        color=Theme.GAME,
+                    ),
+                    view=None,
+                )
+                await asyncio.sleep(1.1)
                 rolled = random.choice([inter.author, member])
                 winner = rolled
                 face = "Ngửa" if rolled.id == inter.author.id else "Sấp"
@@ -449,6 +383,18 @@ class CasinoPvP(commands.Cog):
                     r1 = (random.randint(1, 6), random.randint(1, 6))
                     r2 = (random.randint(1, 6), random.randint(1, 6))
                     s1, s2 = sum(r1), sum(r2)
+                    await msg.edit(
+                        embed=make_embed(
+                            title=f"PvP Duel — {GAME_LABELS[game]} (Lượt {attempt})",
+                            description=(
+                                f"{inter.author.display_name} đổ được **`[{r1[0]}+{r1[1]}={s1}]`**\n"
+                                f"Đang chờ {member.display_name} đổ xí ngầu..."
+                            ),
+                            color=Theme.GAME,
+                        ),
+                        view=None,
+                    )
+                    await asyncio.sleep(0.95)
                     detail_lines.append(
                         f"Lượt {attempt}: {inter.author.display_name} `[{r1[0]}+{r1[1]}={s1}]` vs "
                         f"{member.display_name} `[{r2[0]}+{r2[1]}={s2}]`"
@@ -456,11 +402,29 @@ class CasinoPvP(commands.Cog):
                     if s1 != s2:
                         winner = inter.author if s1 > s2 else member
                         break
+                    await msg.edit(
+                        embed=make_embed(
+                            title=f"PvP Duel — {GAME_LABELS[game]} (Hòa lượt {attempt})",
+                            description="\n".join(detail_lines) + "\n\n*Bằng điểm! Chuẩn bị đổ lại...*",
+                            color=Theme.INFO,
+                        ),
+                        view=None,
+                    )
+                    await asyncio.sleep(0.95)
                 details_meta["rounds"] = detail_lines
 
             elif game == "highcard":
                 deck = create_deck()
                 c1, c2 = deck.pop(), deck.pop()
+                await msg.edit(
+                    embed=make_embed(
+                        title=f"PvP Duel — {GAME_LABELS[game]}",
+                        description=f"{inter.author.mention} rút được **`{c1}`**\n{member.mention} đang rút lá bài quyết định...",
+                        color=Theme.GAME,
+                    ),
+                    view=None,
+                )
+                await asyncio.sleep(1.05)
                 res = highcard_winner(c1, c2)
                 detail_lines.append(f"{inter.author.mention} rút được **`{c1}`**")
                 detail_lines.append(f"{member.mention} rút được **`{c2}`**")
@@ -642,6 +606,19 @@ class CasinoPvP(commands.Cog):
                 await msg.edit(embed=status_embed, view=trig_view)
                 await trig_view.wait()
 
+                await msg.edit(
+                    embed=make_embed(
+                        title="Russian Roulette PvP — Đang bóp cò...",
+                        description=(
+                            f"**{current.display_name}** đưa nòng súng lên và bóp cò...\n"
+                            f"*(1 viên thật / {bullets_left} nòng còn lại)*"
+                        ),
+                        color=Theme.WARNING,
+                    ),
+                    view=None,
+                )
+                await asyncio.sleep(1.1)
+
                 if trigger_idx == chamber_pos:
                     # BANG!
                     alive.remove(current)
@@ -658,11 +635,19 @@ class CasinoPvP(commands.Cog):
                             color=Theme.ERROR,
                         )
                     )
-                    await asyncio.sleep(1.5)
+                    await asyncio.sleep(1.3)
                 else:
                     trigger_idx += 1
                     turn_idx = (turn_idx + 1) % len(alive)
-                    await asyncio.sleep(0.6)
+                    await msg.edit(
+                        embed=make_embed(
+                            title="Russian Roulette PvP — TÁCH! Nòng trống",
+                            description=f"**{current.display_name}** thoát nạn trong gang tấc! Chuẩn bị chuyển lượt...",
+                            color=Theme.SUCCESS,
+                        ),
+                        view=None,
+                    )
+                    await asyncio.sleep(0.95)
 
             winner = alive[0]
             net_pot, rake = apply_house_rake(total_pot)
@@ -728,125 +713,6 @@ class CasinoPvP(commands.Cog):
         max_players: int = commands.Param(default=6, ge=2, le=6, description="Số người tối đa (2-6)"),
     ):
         await self._run_russian_roulette(inter, bet, max_players)
-
-    @commands.slash_command(name="taixiu_pvp", description="Mở bàn Tài Xỉu PvP Pot Chung (phe thắng chia toàn bộ pot phe thua)")
-    async def taixiu_pvp(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        bet: int = commands.Param(ge=1, description="Mức cược cố định mỗi người tham gia"),
-        side: str = commands.Param(choices={"Phe Tài (11-17)": "tai", "Phe Xỉu (4-10)": "xiu"}, description="Phe bạn mở kèo"),
-    ):
-        err = check_casino_allowed(inter, mode="pvp", game_key="taixiu_pvp", bet=bet)
-        if err:
-            await send_error(inter, err)
-            return
-        if inter.channel.id in self.active_channels:
-            await send_error(inter, "Đang có một sảnh PvP khác diễn ra trong kênh này.")
-            return
-
-        try:
-            match_id = await asyncio.to_thread(
-                self.db.escrow_lock, inter.guild.id, "taixiu_pvp", bet, [inter.author.id]
-            )
-        except EconomyError as exc:
-            await send_error(inter, str(exc))
-            return
-
-        self.active_channels.add(inter.channel.id)
-        settled = False
-        try:
-            deadline = int(time.time() + 35)
-            lobby = TaiXiuPvPLobbyView(inter.guild.id, inter.author, match_id, bet, deadline)
-            if side == "tai":
-                lobby.tai_players[inter.author.id] = inter.author
-            else:
-                lobby.xiu_players[inter.author.id] = inter.author
-
-            await inter.response.send_message(embed=lobby.build_embed(), view=lobby)
-            msg = await inter.original_message()
-
-            await lobby.wait()
-            for child in lobby.children:
-                if isinstance(child, disnake.ui.Button):
-                    child.disabled = True
-
-            if not lobby.tai_players or not lobby.xiu_players:
-                await asyncio.to_thread(
-                    self.db.escrow_refund, inter.guild.id, match_id, "taixiu_pvp", reason="single_side"
-                )
-                settled = True
-                await msg.edit(
-                    embed=make_embed(
-                        title="Tài Xỉu PvP — Hoàn tiền",
-                        description="Chỉ có 1 phe đặt cược nên bàn bị hủy. Đã hoàn 100% tiền cược cho mọi người.",
-                        color=Theme.WARNING,
-                    ),
-                    view=lobby,
-                )
-                return
-
-            dice = roll_taixiu()
-            total = sum(dice)
-            is_triple = dice[0] == dice[1] == dice[2]
-            d_str = " • ".join(f"[{d}]" for d in dice)
-
-            if is_triple:
-                await asyncio.to_thread(
-                    self.db.escrow_refund, inter.guild.id, match_id, "taixiu_pvp", reason="triple_draw"
-                )
-                settled = True
-                await msg.edit(
-                    embed=make_embed(
-                        title="Tài Xỉu PvP — Ra Bộ Ba (Hòa)",
-                        description=f"Kết quả: **{d_str}** (Bộ ba đồng nhất!). Hoàn 100% tiền cược cho cả hai phe.",
-                        color=Theme.INFO,
-                    ),
-                    view=lobby,
-                )
-                return
-
-            winning_side = "tai" if total >= 11 else "xiu"
-            winners_map = lobby.tai_players if winning_side == "tai" else lobby.xiu_players
-            total_pot = lobby.total_pot()
-            net_pot, rake = apply_house_rake(total_pot)
-
-            share = net_pot // len(winners_map)
-            remainder = net_pot - (share * len(winners_map))
-            payouts: dict[int, int] = {}
-            for idx, uid in enumerate(winners_map.keys()):
-                payouts[uid] = share + (1 if idx < remainder else 0)
-
-            await asyncio.to_thread(
-                self.db.escrow_settle,
-                inter.guild.id,
-                match_id,
-                "taixiu_pvp",
-                payouts=payouts,
-                winner_ids=list(winners_map.keys()),
-                house_rake=rake,
-                details={"dice": list(dice), "total": total, "winning_side": winning_side},
-            )
-            settled = True
-
-            win_label = "TÀI" if winning_side == "tai" else "XỈU"
-            winner_mentions = ", ".join(m.mention for m in winners_map.values())
-            rake_note = f" *(phí sàn {fmt_coins(rake)})*" if rake > 0 else ""
-            result_embed = make_embed(
-                title=f"Tài Xỉu PvP — Kết quả: {win_label} ({total} điểm)",
-                description=(
-                    f"Xí ngầu: **{d_str}** • Tổng Pot: **{fmt_coins(total_pot)}**{rake_note}\n"
-                    f"Phe **{win_label}** chiến thắng! Mỗi người nhận khoảng **{fmt_coins(share)}**.\n\n"
-                    f"**Người thắng:** {winner_mentions}"
-                ),
-                color=Theme.GOLD,
-            )
-            await msg.edit(embed=result_embed, view=lobby)
-        finally:
-            self.active_channels.discard(inter.channel.id)
-            if not settled:
-                await asyncio.to_thread(
-                    self.db.escrow_refund, inter.guild.id, match_id, "taixiu_pvp", reason="error_refund"
-                )
 
 
 def setup(bot: commands.Bot):

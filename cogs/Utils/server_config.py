@@ -62,6 +62,7 @@ CASINO_SETTING_CHOICES = [
     "pvp_house_rake_pct",
     "blackjack_natural_payout",
     "big_win_log_threshold",
+    "taixiu_round_seconds",
     "games.blackjack",
     "games.slots",
     "games.taixiu",
@@ -71,7 +72,6 @@ CASINO_SETTING_CHOICES = [
     "games.tok",
     "games.duel",
     "games.russian_roulette",
-    "games.taixiu_pvp",
 ]
 
 

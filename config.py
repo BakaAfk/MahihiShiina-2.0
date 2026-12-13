@@ -95,6 +95,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "pvp_house_rake_pct": 0,
         "blackjack_natural_payout": 1.5,
         "big_win_log_threshold": 5000,
+        "taixiu_round_seconds": 60,
         "allowed_channel_ids": [],
         "games": {
             "blackjack": True,
@@ -106,7 +107,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
             "tok": True,
             "duel": True,
             "russian_roulette": True,
-            "taixiu_pvp": True,
         },
     },
     "LOGGING_CONFIG": {
@@ -213,6 +213,7 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "CASINO_CONFIG.pvp_house_rake_pct": {"type": "int", "min": 0, "max": 15},
     "CASINO_CONFIG.blackjack_natural_payout": {"type": "float", "min": 1.0, "max": 3.0},
     "CASINO_CONFIG.big_win_log_threshold": {"type": "int", "min": 0, "max": 100000000},
+    "CASINO_CONFIG.taixiu_round_seconds": {"type": "int", "min": 30, "max": 180},
     "CASINO_CONFIG.allowed_channel_ids": {"type": "id_list"},
     "CASINO_CONFIG.games.blackjack": {"type": "bool"},
     "CASINO_CONFIG.games.slots": {"type": "bool"},
@@ -223,7 +224,6 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "CASINO_CONFIG.games.tok": {"type": "bool"},
     "CASINO_CONFIG.games.duel": {"type": "bool"},
     "CASINO_CONFIG.games.russian_roulette": {"type": "bool"},
-    "CASINO_CONFIG.games.taixiu_pvp": {"type": "bool"},
     # Logging
     "LOGGING_CONFIG.discord_enabled": {"type": "bool"},
     "LOGGING_CONFIG.db_enabled": {"type": "bool"},
@@ -529,6 +529,39 @@ def get_editable_config() -> dict[str, Any]:
             for key, val in RUNTIME_SETTINGS.items()
             if key not in NON_EDITABLE_KEYS
         }
+
+
+def get_web_safe_config(source: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Return editable config with 64-bit Snowflake IDs serialized as strings for lossless JS JSON."""
+    data = (
+        {
+            key: deepcopy(val)
+            for key, val in source.items()
+            if key not in NON_EDITABLE_KEYS
+        }
+        if source is not None
+        else get_editable_config()
+    )
+    for dotted_key, rule in CONFIG_VALIDATION_RULES.items():
+        kind = rule.get("type")
+        if kind not in ("id", "id_list"):
+            continue
+        parts = dotted_key.split(".")
+        cur: Any = data
+        for part in parts[:-1]:
+            if not isinstance(cur, dict) or part not in cur:
+                cur = None
+                break
+            cur = cur[part]
+        if cur is None or not isinstance(cur, dict) or parts[-1] not in cur:
+            continue
+        leaf = parts[-1]
+        val = cur[leaf]
+        if kind == "id":
+            cur[leaf] = str(val or 0)
+        else:
+            cur[leaf] = [str(x) for x in (val or []) if x]
+    return data
 
 
 def reset_setting(key: str | None = None) -> list[dict[str, Any]]:
