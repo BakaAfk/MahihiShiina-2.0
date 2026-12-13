@@ -210,6 +210,49 @@ class TestAdminWebAPI(AioHTTPTestCase):
         blocked = await self.client.post("/api/admin/auth/otp", json={"code": "000000"})
         self.assertEqual(blocked.status, 429)
 
+    async def test_snowflake_ids_preserve_64bit_precision_across_web_json(self):
+        challenge = self.auth.issue_login_challenge(self.admin_member, is_owner=False)
+        login = await self.client.post("/api/admin/auth/otp", json={"code": challenge["otp_code"]})
+        self.assertEqual(login.status, 200)
+        csrf = (await login.json())["csrf_token"]
+
+        # 19-digit Snowflake IDs that exceed JS Number.MAX_SAFE_INTEGER (9007199254740991)
+        ch_id_a = "1508191540529467402"
+        ch_id_b = "1367502522482294794"
+        role_id = "1508191540529467999"
+
+        get_res = await self.client.get("/api/admin/config")
+        self.assertEqual(get_res.status, 200)
+        get_data = await get_res.json()
+        # IDs in GET /api/admin/config must be exact strings, never lossy JS numbers
+        self.assertIsInstance(get_data["config"]["LOG_CHANNEL_ID"], str)
+        self.assertEqual(get_data["config"]["POKETWO_PING_ROLE_ID"], "1508191540529467402")
+
+        put_res = await self.client.put(
+            "/api/admin/config",
+            json={
+                "LOG_CHANNEL_ID": ch_id_a,
+                "LOGGING_CONFIG.mod_log_channel_id": ch_id_b,
+                "ADMIN_ROLE_IDS": [role_id],
+                "CASINO_CONFIG.allowed_channel_ids": [ch_id_a, ch_id_b],
+                "LOGGING_CONFIG.ignored_channel_ids": [ch_id_b],
+            },
+            headers={"X-CSRF-Token": csrf},
+        )
+        self.assertEqual(put_res.status, 200)
+        put_data = await put_res.json()
+        self.assertEqual(put_data["config"]["LOG_CHANNEL_ID"], ch_id_a)
+        self.assertEqual(put_data["config"]["LOGGING_CONFIG"]["mod_log_channel_id"], ch_id_b)
+        self.assertEqual(put_data["config"]["ADMIN_ROLE_IDS"], [role_id])
+        self.assertEqual(put_data["config"]["CASINO_CONFIG"]["allowed_channel_ids"], [ch_id_a, ch_id_b])
+        self.assertEqual(put_data["config"]["LOGGING_CONFIG"]["ignored_channel_ids"], [ch_id_b])
+
+        # Verify runtime Python config keeps exact 64-bit ints
+        self.assertEqual(config.LOG_CHANNEL_ID, int(ch_id_a))
+        self.assertEqual(config.get_nested("LOGGING_CONFIG.mod_log_channel_id"), int(ch_id_b))
+        self.assertEqual(config.get_setting("ADMIN_ROLE_IDS"), [int(role_id)])
+        self.assertEqual(config.get_nested("CASINO_CONFIG.allowed_channel_ids"), [int(ch_id_a), int(ch_id_b)])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -18,6 +18,7 @@ from cogs.Casino.game_logic import (
     mines_multiplier,
     rps_winner,
 )
+from cogs.Casino.taixiu_live import analyze_taixiu_cau
 from utils.economy_db import CooldownError, EconomyDB, InsufficientFundsError, ShopError
 
 
@@ -138,6 +139,118 @@ class TestEconomyDB(unittest.TestCase):
         self.db.refund_shop_purchase(self.gid, 5, item["id"], 800)
         self.assertEqual(self.db.get_wallet(self.gid, 5)["balance"], 2000)
         self.assertEqual(len(self.db.get_user_inventory(self.gid, 5)), 0)
+
+    def test_seed_default_shop_items_custom_adjustments(self):
+        added = self.db.seed_default_shop_items(self.gid)
+        self.assertEqual(added, 13)
+        # Idempotent on second call
+        self.assertEqual(self.db.seed_default_shop_items(self.gid), 0)
+
+        items = self.db.list_shop_items(self.gid, include_disabled=True)
+        codes = {it["effect_code"]: it for it in items}
+        self.assertNotIn("megaphone", codes)
+        self.assertIn("rob_shield", codes)
+        self.assertIn("casino_insurance", codes)
+        self.assertIn("casino_insurance_24h", codes)
+        self.assertIn("mute_special_30m", codes)
+        self.assertEqual(codes["mute_special_30m"]["effect_meta"]["target_user_id"], "1060201579631878204")
+        self.assertEqual(codes["mute_special_30m"]["effect_meta"]["duration_sec"], 1800)
+
+    def test_rob_shield_auto_triggers_and_reflects_fine(self):
+        self.db.seed_default_shop_items(self.gid)
+        self.db.credit(self.gid, 10, 2000)  # robber
+        self.db.credit(self.gid, 20, 1000)  # target
+        self.assertTrue(self.db.grant_inventory_by_effect(self.gid, 20, "rob_shield", 1))
+
+        res = self.db.execute_rob(
+            self.gid,
+            10,
+            20,
+            success=True,  # even if RNG rolled success, shield blocks it!
+            steal_pct=20,
+            fine_pct=20,
+            min_target_wallet=200,
+            cooldown_sec=3600,
+        )
+        self.assertFalse(res["success"])
+        self.assertTrue(res["shield_triggered"])
+        self.assertEqual(res["shield_remaining"], 0)
+        # eff_fine_pct = 20 * 1.5 = 30% of robber's 2000 = 600
+        self.assertEqual(res["amount"], 600)
+        self.assertEqual(self.db.get_wallet(self.gid, 10)["balance"], 1400)
+        self.assertEqual(self.db.get_wallet(self.gid, 20)["balance"], 1600)
+        self.assertEqual(self.db.count_inventory_by_effect(self.gid, 20, "rob_shield"), 0)
+
+    def test_streak_freeze_auto_preserves_daily_streak(self):
+        self.db.seed_default_shop_items(self.gid)
+        self.assertTrue(self.db.grant_inventory_by_effect(self.gid, 30, "streak_freeze", 1))
+
+        d1 = self.db.claim_daily(
+            self.gid, 30, base=100, streak_bonus=20, streak_cap=500, today_override="2026-12-01"
+        )
+        self.assertEqual(d1["streak"], 1)
+        self.assertFalse(d1["freeze_used"])
+
+        # Skip 2026-12-02, claim on 2026-12-03 -> streak freeze saves streak!
+        d2 = self.db.claim_daily(
+            self.gid, 30, base=100, streak_bonus=20, streak_cap=500, today_override="2026-12-03"
+        )
+        self.assertEqual(d2["streak"], 2)
+        self.assertTrue(d2["freeze_used"])
+        self.assertEqual(self.db.count_inventory_by_effect(self.gid, 30, "streak_freeze"), 0)
+
+    def test_pve_insurance_single_and_24h(self):
+        self.db.seed_default_shop_items(self.gid)
+        self.db.credit(self.gid, 40, 5000)
+
+        # Single-use insurance (35% cashback)
+        self.assertTrue(self.db.grant_inventory_by_effect(self.gid, 40, "casino_insurance", 1))
+        loss1 = self.db.play_instant_pve(self.gid, 40, "coinflip", bet=1000, payout=0, won=False)
+        self.assertEqual(loss1["insurance_refund"], 350)
+        self.assertEqual(self.db.get_wallet(self.gid, 40)["balance"], 4350)
+        self.assertEqual(self.db.count_inventory_by_effect(self.gid, 40, "casino_insurance"), 0)
+
+        # 24h insurance buff (25% cashback repeatedly without consuming buff)
+        self.db.set_timed_buff(self.gid, 40, "casino_insurance_24h", 86400, stack=True)
+        loss2 = self.db.play_instant_pve(self.gid, 40, "dice", bet=1000, payout=0, won=False)
+        loss3 = self.db.play_instant_pve(self.gid, 40, "slots", bet=800, payout=0, won=False)
+        self.assertEqual(loss2["insurance_refund"], 250)
+        self.assertEqual(loss3["insurance_refund"], 200)
+        # 4350 - 1000 + 250 - 800 + 200 = 3000
+        self.assertEqual(self.db.get_wallet(self.gid, 40)["balance"], 3000)
+        self.assertIsNotNone(self.db.get_active_buff(self.gid, 40, "casino_insurance_24h"))
+
+    def test_buffs_and_dashboard_badges(self):
+        self.db.set_timed_buff(self.gid, 50, "activity_boost", 3600)
+        self.db.set_persistent_buff(self.gid, 50, "dashboard_badge", meta={"label": "VIP", "color": "#f59e0b"})
+        buffs = self.db.get_all_user_buffs(self.gid, 50)
+        self.assertIn("activity_boost", buffs)
+        badges = self.db.get_all_dashboard_badges(self.gid)
+        self.assertEqual(badges["50"]["label"], "VIP")
+        self.assertEqual(badges["50"]["color"], "#f59e0b")
+
+    def test_taixiu_rounds_history_and_soi_cau(self):
+        # 4 consecutive Tai rounds (oldest -> newest)
+        for idx in range(1, 5):
+            self.db.record_taixiu_round(
+                self.gid,
+                idx,
+                4,
+                4,
+                5,
+                pvp_tai_total=500,
+                pvp_xiu_total=300,
+                pve_total=200,
+            )
+        hist = self.db.get_taixiu_history(self.gid, limit=20)
+        self.assertEqual(len(hist), 4)
+        self.assertEqual(hist[0]["round_no"], 4)
+
+        cau = analyze_taixiu_cau(hist)
+        self.assertEqual(cau["total_rounds"], 4)
+        self.assertEqual(cau["stats_20"]["tai"], 4)
+        self.assertIn("cầu bệt", cau["pattern"].lower())
+        self.assertIn("4 tay", cau["pattern"])
 
 
 class TestCasinoGameLogic(unittest.TestCase):
