@@ -81,17 +81,20 @@ class EconomyActivityEngine(commands.Cog):
         if amount <= 0:
             return
 
-        try:
-            await asyncio.to_thread(
-                self.db.credit,
+        def _credit_chat():
+            mult = 2 if self.db.get_active_buff(message.guild.id, message.author.id, "activity_boost") else 1
+            self.db.credit(
                 message.guild.id,
                 message.author.id,
-                amount,
+                amount * mult,
                 tx_type="activity_chat",
                 source="chat",
                 is_activity=True,
-                record_tx=False,  # Keep transactions table lean; totals tracked in wallets.total_earned_activity
+                record_tx=False,
             )
+
+        try:
+            await asyncio.to_thread(_credit_chat)
         except Exception as exc:
             print(f"[EconomyActivity] Lỗi cộng coin chat: {exc}")
 
@@ -119,17 +122,20 @@ class EconomyActivityEngine(commands.Cog):
             return
         self._react_cooldowns[key] = now
 
-        try:
-            await asyncio.to_thread(
-                self.db.credit,
+        def _credit_react():
+            mult = 2 if self.db.get_active_buff(payload.guild_id, payload.user_id, "activity_boost") else 1
+            self.db.credit(
                 payload.guild_id,
                 payload.user_id,
-                reward,
+                reward * mult,
                 tx_type="activity_reaction",
                 source="reaction",
                 is_activity=True,
                 record_tx=False,
             )
+
+        try:
+            await asyncio.to_thread(_credit_react)
         except Exception as exc:
             print(f"[EconomyActivity] Lỗi cộng coin reaction: {exc}")
 
@@ -178,10 +184,11 @@ class EconomyActivityEngine(commands.Cog):
 
         def _apply_batch():
             for g_id, u_id, amt in awards:
+                mult = 2 if self.db.get_active_buff(g_id, u_id, "activity_boost") else 1
                 self.db.credit(
                     g_id,
                     u_id,
-                    amt,
+                    amt * mult,
                     tx_type="activity_voice",
                     source="voice",
                     is_activity=True,

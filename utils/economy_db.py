@@ -58,6 +58,130 @@ def fmt_coins(amount: int) -> str:
     return f"{int(amount):,} {currency_symbol()}"
 
 
+SPECIAL_MUTE_TARGET_ID = "1060201579631878204"
+SPECIAL_MUTE_DURATION_SEC = 1800
+
+DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
+    {
+        "effect_code": "custom_role",
+        "name": "Role Màu Tùy Chỉnh",
+        "description": "Tự tạo hoặc đổi tên & mã màu Hex cho Role riêng của bạn (dùng bằng /use).",
+        "price": 15000,
+        "item_type": "powerup",
+        "max_per_user": 1,
+        "effect_meta": {},
+    },
+    {
+        "effect_code": "dashboard_badge",
+        "name": "Huy hiệu Web Dashboard",
+        "description": "Gắn nhãn/danh hiệu màu riêng cạnh tên bạn trên Public Dashboard / (dùng bằng /use).",
+        "price": 8000,
+        "item_type": "powerup",
+        "max_per_user": 1,
+        "effect_meta": {},
+    },
+    {
+        "effect_code": "rob_shield",
+        "name": "Khiên Chống Cướp",
+        "description": "TỰ ĐỘNG kích hoạt khi có người /rob bạn: chặn cướp và phản phạt 1.5x cho bạn.",
+        "price": 1200,
+        "item_type": "powerup",
+        "max_per_user": 3,
+        "effect_meta": {},
+    },
+    {
+        "effect_code": "streak_freeze",
+        "name": "Đóng Băng Streak Daily",
+        "description": "TỰ ĐỘNG kích hoạt nếu bạn lỡ quên /daily 1 ngày, bảo toàn nguyên chuỗi streak.",
+        "price": 1200,
+        "item_type": "powerup",
+        "max_per_user": 3,
+        "effect_meta": {},
+    },
+    {
+        "effect_code": "activity_boost_2h",
+        "name": "Bùa x2 Coin Activity (2 giờ)",
+        "description": "Nhân đôi (2x) lượng coin nhận từ Chat, Voice và Reaction trong 2 giờ (/use).",
+        "price": 1000,
+        "item_type": "powerup",
+        "max_per_user": 5,
+        "effect_meta": {"duration_sec": 7200},
+    },
+    {
+        "effect_code": "activity_boost_24h",
+        "name": "Bùa x2 Coin Activity (24 giờ)",
+        "description": "Nhân đôi (2x) lượng coin nhận từ Chat, Voice và Reaction trong 24 giờ (/use).",
+        "price": 3500,
+        "item_type": "powerup",
+        "max_per_user": 3,
+        "effect_meta": {"duration_sec": 86400},
+    },
+    {
+        "effect_code": "casino_insurance",
+        "name": "Bảo Hiểm Casino 1 Ván",
+        "description": "TỰ ĐỘNG hoàn 35% tiền cược (tối đa 5,000) cho ván Casino PvE thua kế tiếp.",
+        "price": 1500,
+        "item_type": "powerup",
+        "max_per_user": 5,
+        "effect_meta": {"refund_pct": 35, "cap": 5000},
+    },
+    {
+        "effect_code": "casino_insurance_24h",
+        "name": "Bảo Hiểm Casino 24 Giờ",
+        "description": "Kích hoạt bằng /use: tự động hoàn 25% tiền cược (tối đa 5,000/ván) mọi ván PvE thua trong 24h.",
+        "price": 6000,
+        "item_type": "powerup",
+        "max_per_user": 3,
+        "effect_meta": {"duration_sec": 86400, "refund_pct": 25, "cap": 5000},
+    },
+    {
+        "effect_code": "rob_charm",
+        "name": "Bùa Đạo Chích (+20% /rob)",
+        "description": "TỰ ĐỘNG tăng +20% tỉ lệ thành công cho lượt /rob kế tiếp của bạn.",
+        "price": 1000,
+        "item_type": "powerup",
+        "max_per_user": 5,
+        "effect_meta": {"bonus_pct": 20},
+    },
+    {
+        "effect_code": "work_reset",
+        "name": "Cà Phê Tăng Ca (Reset /work)",
+        "description": "Xóa ngay thời gian chờ /work để làm thêm ca tức thì (tối đa 3 lần/ngày, dùng /use).",
+        "price": 600,
+        "item_type": "powerup",
+        "max_per_user": 5,
+        "effect_meta": {"max_per_day": 3},
+    },
+    {
+        "effect_code": "nick_prank",
+        "name": "Vé Đổi Biệt Danh (12 giờ)",
+        "description": "Đổi nickname của 1 thành viên bất kỳ trong 12 giờ, hết giờ bot tự trả tên cũ (/use).",
+        "price": 3000,
+        "item_type": "powerup",
+        "max_per_user": 3,
+        "effect_meta": {"duration_sec": 43200, "immunity_sec": 86400},
+    },
+    {
+        "effect_code": "mystery_box",
+        "name": "Hộp Quà Bí Ẩn (Gacha)",
+        "description": "Mở nhận ngẫu nhiên 1,000–6,000 coin hoặc 1 Power-up hiếm (dùng /use).",
+        "price": 2500,
+        "item_type": "powerup",
+        "max_per_user": 10,
+        "effect_meta": {},
+    },
+    {
+        "effect_code": "mute_special_30m",
+        "name": "Vé Câm Nín 30 Phút",
+        "description": f"Dùng /use để Mute đặc biệt <@{SPECIAL_MUTE_TARGET_ID}> trong 30 phút (tự gỡ sau 30p).",
+        "price": 5000,
+        "item_type": "powerup",
+        "max_per_user": 5,
+        "effect_meta": {"target_user_id": SPECIAL_MUTE_TARGET_ID, "duration_sec": SPECIAL_MUTE_DURATION_SEC},
+    },
+]
+
+
 class EconomyDB:
     def __init__(self, db_path: str | Path | None = None):
         self.db_path = Path(db_path or getattr(config, "ECONOMY_DB_FILE", "data/economy.db"))
@@ -142,6 +266,8 @@ class EconomyDB:
                     price INTEGER NOT NULL,
                     item_type TEXT NOT NULL DEFAULT 'custom',
                     role_id TEXT,
+                    effect_code TEXT,
+                    effect_meta TEXT,
                     stock INTEGER NOT NULL DEFAULT -1,
                     max_per_user INTEGER NOT NULL DEFAULT 1,
                     enabled INTEGER NOT NULL DEFAULT 1,
@@ -160,6 +286,47 @@ class EconomyDB:
                     PRIMARY KEY (guild_id, user_id, item_id),
                     FOREIGN KEY (item_id) REFERENCES shop_items(id) ON DELETE CASCADE
                 );
+
+                CREATE TABLE IF NOT EXISTS user_buffs (
+                    guild_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    buff_type TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL DEFAULT 0,
+                    charges INTEGER NOT NULL DEFAULT 0,
+                    meta_json TEXT,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (guild_id, user_id, buff_type)
+                );
+
+                CREATE TABLE IF NOT EXISTS active_nick_pranks (
+                    guild_id TEXT NOT NULL,
+                    target_user_id TEXT NOT NULL,
+                    actor_user_id TEXT NOT NULL,
+                    original_nick TEXT,
+                    prank_nick TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    PRIMARY KEY (guild_id, target_user_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS taixiu_rounds (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    guild_id TEXT NOT NULL,
+                    round_no INTEGER NOT NULL,
+                    d1 INTEGER NOT NULL,
+                    d2 INTEGER NOT NULL,
+                    d3 INTEGER NOT NULL,
+                    total INTEGER NOT NULL,
+                    result_tx TEXT NOT NULL,
+                    result_oe TEXT NOT NULL,
+                    is_triple INTEGER NOT NULL DEFAULT 0,
+                    pvp_tai_total INTEGER NOT NULL DEFAULT 0,
+                    pvp_xiu_total INTEGER NOT NULL DEFAULT 0,
+                    pve_total INTEGER NOT NULL DEFAULT 0,
+                    created_at INTEGER NOT NULL
+                );
+
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_rounds_guild_no
+                    ON taixiu_rounds (guild_id, round_no);
 
                 CREATE TABLE IF NOT EXISTS casino_matches (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -181,6 +348,12 @@ class EconomyDB:
                     ON casino_matches (guild_id, created_at DESC);
                 """
             )
+            # Safe schema migration for existing DBs
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(shop_items)").fetchall()}
+            if "effect_code" not in cols:
+                conn.execute("ALTER TABLE shop_items ADD COLUMN effect_code TEXT")
+            if "effect_meta" not in cols:
+                conn.execute("ALTER TABLE shop_items ADD COLUMN effect_meta TEXT")
 
     def _ensure_wallet_row(self, conn: sqlite3.Connection, gid: str, uid: str, now: int) -> sqlite3.Row:
         row = conn.execute(
@@ -608,6 +781,109 @@ class EconomyDB:
             ).fetchone()
             return self._row_to_wallet(updated, gid, uid)
 
+    # --- Internal Locked Buff & Effect Helpers ---
+
+    def _consume_inventory_by_effect_locked(
+        self,
+        conn: sqlite3.Connection,
+        gid: str,
+        uid: str,
+        effect_code: str,
+    ) -> dict[str, Any] | None:
+        row = conn.execute(
+            """
+            SELECT ui.item_id, ui.quantity, si.name, si.effect_code, si.effect_meta
+            FROM user_inventory ui
+            JOIN shop_items si ON si.id = ui.item_id
+            WHERE ui.guild_id = ? AND ui.user_id = ? AND ui.quantity > 0 AND si.effect_code = ?
+            ORDER BY ui.item_id ASC
+            LIMIT 1
+            """,
+            (gid, uid, effect_code),
+        ).fetchone()
+        if row is None:
+            return None
+        item_id = int(row["item_id"])
+        qty = int(row["quantity"])
+        if qty <= 1:
+            conn.execute(
+                "DELETE FROM user_inventory WHERE guild_id = ? AND user_id = ? AND item_id = ?",
+                (gid, uid, item_id),
+            )
+        else:
+            conn.execute(
+                "UPDATE user_inventory SET quantity = quantity - 1 WHERE guild_id = ? AND user_id = ? AND item_id = ?",
+                (gid, uid, item_id),
+            )
+        meta = {}
+        if row["effect_meta"]:
+            try:
+                meta = json.loads(row["effect_meta"])
+            except Exception:
+                meta = {}
+        return {
+            "item_id": item_id,
+            "name": row["name"],
+            "effect_code": row["effect_code"],
+            "effect_meta": meta,
+            "remaining_qty": max(0, qty - 1),
+        }
+
+    def _apply_pve_insurance_locked(
+        self,
+        conn: sqlite3.Connection,
+        gid: str,
+        uid: str,
+        wager: int,
+        payout: int,
+        game_type: str,
+        now: int,
+    ) -> tuple[int, str | None]:
+        """Auto-apply 24h Casino Insurance (25%) or single-use Insurance (35%) on a PvE loss."""
+        loss = max(0, int(wager) - int(payout))
+        if loss <= 0 or wager <= 0:
+            return 0, None
+
+        buff = conn.execute(
+            "SELECT expires_at, meta_json FROM user_buffs WHERE guild_id = ? AND user_id = ? AND buff_type = 'casino_insurance_24h'",
+            (gid, uid),
+        ).fetchone()
+        refund = 0
+        label = None
+        if buff is not None and int(buff["expires_at"]) > now:
+            refund = min(5000, max(1, (loss * 25) // 100))
+            label = "Bảo Hiểm Casino 24h (25%)"
+        else:
+            consumed = self._consume_inventory_by_effect_locked(conn, gid, uid, "casino_insurance")
+            if consumed is not None:
+                meta = consumed.get("effect_meta") or {}
+                pct = int(meta.get("refund_pct", 35))
+                cap = int(meta.get("cap", 5000))
+                refund = min(cap, max(1, (loss * pct) // 100))
+                label = f"Bảo Hiểm Casino 1 ván ({pct}%)"
+
+        if refund <= 0:
+            return 0, None
+
+        wallet = self._ensure_wallet_row(conn, gid, uid, now)
+        new_bal = int(wallet["balance"]) + refund
+        conn.execute(
+            "UPDATE wallets SET balance = ?, total_won = total_won + ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+            (new_bal, refund, now, gid, uid),
+        )
+        self._insert_tx(
+            conn,
+            gid=gid,
+            uid=uid,
+            delta=refund,
+            balance_after=new_bal,
+            tx_type="casino_insurance",
+            source=game_type,
+            meta={"loss": loss, "refund": refund, "label": label},
+            now=now,
+        )
+        return refund, label
+
     # --- Daily / Work / Rob ---
 
     def claim_daily(
@@ -624,19 +900,31 @@ class EconomyDB:
         now = int(time.time())
         now_vn = datetime.now(VN_TZ)
         today_str = today_override or now_vn.strftime("%Y-%m-%d")
-        yesterday_str = (date.fromisoformat(today_str) - timedelta(days=1)).isoformat()
+        today_d = date.fromisoformat(today_str)
+        yesterday_str = (today_d - timedelta(days=1)).isoformat()
+        two_days_ago_str = (today_d - timedelta(days=2)).isoformat()
 
         with self._lock, self._connect(write=True) as conn:
             row = self._ensure_wallet_row(conn, gid, uid, now)
             last_date = row["last_daily_date"]
             if last_date == today_str:
-                # Seconds until next midnight GMT+7
                 tomorrow_vn = (now_vn + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
                 rem = max(60, int((tomorrow_vn - now_vn).total_seconds()))
                 raise CooldownError(rem, "Bạn đã nhận thưởng `/daily` hôm nay rồi! Hãy quay lại vào ngày mai.")
 
             prev_streak = int(row["daily_streak"])
-            new_streak = (prev_streak + 1) if last_date == yesterday_str else 1
+            freeze_used = False
+            if last_date == yesterday_str:
+                new_streak = prev_streak + 1
+            elif last_date == two_days_ago_str and prev_streak > 0:
+                if self._consume_inventory_by_effect_locked(conn, gid, uid, "streak_freeze") is not None:
+                    new_streak = prev_streak + 1
+                    freeze_used = True
+                else:
+                    new_streak = 1
+            else:
+                new_streak = 1
+
             raw_reward = int(base) + (new_streak - 1) * int(streak_bonus)
             reward = min(int(streak_cap), raw_reward) if int(streak_cap) > 0 else raw_reward
             reward = max(1, reward)
@@ -659,7 +947,7 @@ class EconomyDB:
                 balance_after=new_bal,
                 tx_type="daily",
                 source="daily",
-                meta={"streak": new_streak, "date": today_str},
+                meta={"streak": new_streak, "date": today_str, "freeze_used": freeze_used},
                 now=now,
             )
             return {
@@ -667,7 +955,18 @@ class EconomyDB:
                 "streak": new_streak,
                 "balance": new_bal,
                 "date": today_str,
+                "freeze_used": freeze_used,
             }
+
+    def reset_work_cooldown(self, guild_id: int | str, user_id: int | str) -> None:
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            self._ensure_wallet_row(conn, gid, uid, now)
+            conn.execute(
+                "UPDATE wallets SET last_work_ts = 0, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (now, gid, uid),
+            )
 
     def claim_work(
         self,
@@ -747,6 +1046,56 @@ class EconomyDB:
                     "Tiền trong ngân hàng không thể bị cướp!"
                 )
 
+            # Auto-trigger Rob Shield if target owns one
+            shield_item = self._consume_inventory_by_effect_locked(conn, gid, tid, "rob_shield")
+            if shield_item is not None:
+                eff_fine_pct = min(90, max(1, int(round(int(fine_pct) * 1.5))))
+                fine = max(1, (r_bal * eff_fine_pct) // 100) if r_bal > 0 else 0
+                fine = min(fine, r_bal)
+                new_r_bal = r_bal - fine
+                new_t_bal = t_bal + fine
+                conn.execute(
+                    "UPDATE wallets SET balance = ?, last_rob_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (new_r_bal, now, now, gid, rid),
+                )
+                conn.execute(
+                    "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (new_t_bal, now, gid, tid),
+                )
+                if fine > 0:
+                    self._insert_tx(
+                        conn,
+                        gid=gid,
+                        uid=rid,
+                        delta=-fine,
+                        balance_after=new_r_bal,
+                        tx_type="rob_shield_penalty",
+                        source="rob",
+                        counterparty_id=tid,
+                        meta={"fine_pct": eff_fine_pct},
+                        now=now,
+                    )
+                    self._insert_tx(
+                        conn,
+                        gid=gid,
+                        uid=tid,
+                        delta=fine,
+                        balance_after=new_t_bal,
+                        tx_type="rob_shield_reflect",
+                        source="rob",
+                        counterparty_id=rid,
+                        meta={"fine_pct": eff_fine_pct},
+                        now=now,
+                    )
+                return {
+                    "success": False,
+                    "shield_triggered": True,
+                    "shield_remaining": shield_item["remaining_qty"],
+                    "amount": fine,
+                    "robber_balance": new_r_bal,
+                    "target_balance": new_t_bal,
+                }
+
             if success:
                 stolen = max(1, (t_bal * int(steal_pct)) // 100)
                 stolen = min(stolen, t_bal)
@@ -786,6 +1135,7 @@ class EconomyDB:
                 )
                 return {
                     "success": True,
+                    "shield_triggered": False,
                     "amount": stolen,
                     "robber_balance": new_r_bal,
                     "target_balance": new_t_bal,
@@ -830,6 +1180,7 @@ class EconomyDB:
                     )
                 return {
                     "success": False,
+                    "shield_triggered": False,
                     "amount": fine,
                     "robber_balance": new_r_bal,
                     "target_balance": new_t_bal,
@@ -1007,11 +1358,17 @@ class EconomyDB:
                     meta={"match_id": int(match_id), "wager": wager, "won": won},
                     now=now,
                 )
+            ins_refund, ins_label = (0, None)
+            if not won and pay < wager:
+                ins_refund, ins_label = self._apply_pve_insurance_locked(conn, gid, uid, wager, pay, game_type, now)
             updated = conn.execute(
                 "SELECT * FROM wallets WHERE guild_id = ? AND user_id = ?",
                 (gid, uid),
             ).fetchone()
-            return self._row_to_wallet(updated, gid, uid)
+            wallet_dict = self._row_to_wallet(updated, gid, uid)
+            wallet_dict["insurance_refund"] = ins_refund
+            wallet_dict["insurance_label"] = ins_label
+            return wallet_dict
 
     def play_instant_pve(
         self,
@@ -1089,12 +1446,18 @@ class EconomyDB:
                 meta={"match_id": match_id, "bet": amt, "payout": pay},
                 now=now,
             )
+            ins_refund, ins_label = (0, None)
+            if not won and pay < amt:
+                ins_refund, ins_label = self._apply_pve_insurance_locked(conn, gid, uid, amt, pay, game_type, now)
+                new_bal += ins_refund
             return {
                 "match_id": match_id,
                 "bet": amt,
                 "payout": pay,
                 "net": net,
                 "balance": new_bal,
+                "insurance_refund": ins_refund,
+                "insurance_label": ins_label,
             }
 
     # --- Casino PvP Escrow ---
@@ -1429,22 +1792,32 @@ class EconomyDB:
                 f"SELECT * FROM shop_items WHERE {where} ORDER BY price ASC, id ASC",
                 (gid,),
             ).fetchall()
-        return [
-            {
-                "id": int(r["id"]),
-                "guild_id": r["guild_id"],
-                "name": r["name"],
-                "description": r["description"],
-                "price": int(r["price"]),
-                "item_type": r["item_type"],
-                "role_id": r["role_id"],
-                "stock": int(r["stock"]),
-                "max_per_user": int(r["max_per_user"]),
-                "enabled": bool(r["enabled"]),
-                "created_at": int(r["created_at"]),
-            }
-            for r in rows
-        ]
+        items: list[dict[str, Any]] = []
+        for r in rows:
+            meta = {}
+            if r["effect_meta"]:
+                try:
+                    meta = json.loads(r["effect_meta"])
+                except Exception:
+                    meta = {}
+            items.append(
+                {
+                    "id": int(r["id"]),
+                    "guild_id": r["guild_id"],
+                    "name": r["name"],
+                    "description": r["description"],
+                    "price": int(r["price"]),
+                    "item_type": r["item_type"],
+                    "role_id": r["role_id"],
+                    "effect_code": r["effect_code"],
+                    "effect_meta": meta,
+                    "stock": int(r["stock"]),
+                    "max_per_user": int(r["max_per_user"]),
+                    "enabled": bool(r["enabled"]),
+                    "created_at": int(r["created_at"]),
+                }
+            )
+        return items
 
     def create_shop_item(
         self,
@@ -1455,6 +1828,8 @@ class EconomyDB:
         description: str = "",
         item_type: str = "custom",
         role_id: int | str | None = None,
+        effect_code: str | None = None,
+        effect_meta: dict[str, Any] | None = None,
         stock: int = -1,
         max_per_user: int = 1,
     ) -> dict[str, Any]:
@@ -1465,10 +1840,15 @@ class EconomyDB:
         p = int(price)
         if p < 1:
             raise ShopError("Giá vật phẩm phải >= 1.")
-        itype = "role" if item_type == "role" else "custom"
+        if item_type in ("role", "powerup", "custom"):
+            itype = item_type
+        else:
+            itype = "custom"
         rid = str(role_id) if (itype == "role" and role_id) else None
         if itype == "role" and not rid:
             raise ShopError("Vật phẩm loại Role bắt buộc phải có role_id.")
+        ecode = str(effect_code).strip()[:64] if effect_code else None
+        emeta_str = json.dumps(effect_meta or {}, ensure_ascii=False) if effect_meta else None
         stk = int(stock)
         if stk < -1:
             stk = -1
@@ -1479,10 +1859,11 @@ class EconomyDB:
             cur = conn.execute(
                 """
                 INSERT INTO shop_items (
-                    guild_id, name, description, price, item_type, role_id, stock, max_per_user, enabled, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                    guild_id, name, description, price, item_type, role_id,
+                    effect_code, effect_meta, stock, max_per_user, enabled, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
                 """,
-                (gid, clean_name, str(description or "").strip()[:300], p, itype, rid, stk, mpu, now),
+                (gid, clean_name, str(description or "").strip()[:300], p, itype, rid, ecode, emeta_str, stk, mpu, now),
             )
             item_id = int(cur.lastrowid or 0)
         return {
@@ -1493,11 +1874,52 @@ class EconomyDB:
             "price": p,
             "item_type": itype,
             "role_id": rid,
+            "effect_code": ecode,
+            "effect_meta": effect_meta or {},
             "stock": stk,
             "max_per_user": mpu,
             "enabled": True,
             "created_at": now,
         }
+
+    def seed_default_shop_items(self, guild_id: int | str) -> int:
+        """Idempotently populate DEFAULT_SHOP_CATALOG for a guild (returns number of new items added)."""
+        gid = str(guild_id)
+        now = int(time.time())
+        added = 0
+        with self._lock, self._connect(write=True) as conn:
+            existing_codes = {
+                r["effect_code"]
+                for r in conn.execute(
+                    "SELECT effect_code FROM shop_items WHERE guild_id = ? AND effect_code IS NOT NULL",
+                    (gid,),
+                ).fetchall()
+            }
+            for entry in DEFAULT_SHOP_CATALOG:
+                code = entry["effect_code"]
+                if code in existing_codes:
+                    continue
+                conn.execute(
+                    """
+                    INSERT INTO shop_items (
+                        guild_id, name, description, price, item_type, role_id,
+                        effect_code, effect_meta, stock, max_per_user, enabled, created_at
+                    ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, -1, ?, 1, ?)
+                    """,
+                    (
+                        gid,
+                        entry["name"],
+                        entry["description"],
+                        int(entry["price"]),
+                        entry["item_type"],
+                        code,
+                        json.dumps(entry.get("effect_meta") or {}, ensure_ascii=False),
+                        int(entry.get("max_per_user", 1)),
+                        now,
+                    ),
+                )
+                added += 1
+        return added
 
     def delete_shop_item(self, guild_id: int | str, item_id: int) -> bool:
         with self._lock, self._connect(write=True) as conn:
@@ -1576,6 +1998,7 @@ class EconomyDB:
                     "price": price,
                     "item_type": item["item_type"],
                     "role_id": item["role_id"],
+                    "effect_code": item["effect_code"],
                 },
                 "balance_after": new_bal,
                 "owned_after": owned + 1,
@@ -1625,7 +2048,8 @@ class EconomyDB:
             rows = conn.execute(
                 """
                 SELECT ui.item_id, ui.quantity, ui.acquired_at,
-                       si.name, si.description, si.price, si.item_type, si.role_id
+                       si.name, si.description, si.price, si.item_type, si.role_id,
+                       si.effect_code, si.effect_meta
                 FROM user_inventory ui
                 JOIN shop_items si ON si.id = ui.item_id
                 WHERE ui.guild_id = ? AND ui.user_id = ? AND ui.quantity > 0
@@ -1633,19 +2057,424 @@ class EconomyDB:
                 """,
                 (gid, uid),
             ).fetchall()
+        results: list[dict[str, Any]] = []
+        for r in rows:
+            meta = {}
+            if r["effect_meta"]:
+                try:
+                    meta = json.loads(r["effect_meta"])
+                except Exception:
+                    meta = {}
+            results.append(
+                {
+                    "item_id": int(r["item_id"]),
+                    "name": r["name"],
+                    "description": r["description"],
+                    "price": int(r["price"]),
+                    "item_type": r["item_type"],
+                    "role_id": r["role_id"],
+                    "effect_code": r["effect_code"],
+                    "effect_meta": meta,
+                    "quantity": int(r["quantity"]),
+                    "acquired_at": int(r["acquired_at"]),
+                }
+            )
+        return results
+
+    def consume_inventory_by_effect(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        effect_code: str,
+    ) -> dict[str, Any] | None:
+        with self._lock, self._connect(write=True) as conn:
+            return self._consume_inventory_by_effect_locked(conn, str(guild_id), str(user_id), effect_code)
+
+    def grant_inventory_by_effect(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        effect_code: str,
+        qty: int = 1,
+    ) -> bool:
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            item = conn.execute(
+                "SELECT id FROM shop_items WHERE guild_id = ? AND effect_code = ? LIMIT 1",
+                (gid, effect_code),
+            ).fetchone()
+            if item is None:
+                return False
+            conn.execute(
+                """
+                INSERT INTO user_inventory (guild_id, user_id, item_id, quantity, acquired_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(guild_id, user_id, item_id)
+                DO UPDATE SET quantity = quantity + excluded.quantity, acquired_at = excluded.acquired_at
+                """,
+                (gid, uid, int(item["id"]), max(1, int(qty)), now),
+            )
+            return True
+
+    def count_inventory_by_effect(self, guild_id: int | str, user_id: int | str, effect_code: str) -> int:
+        gid, uid = str(guild_id), str(user_id)
+        with self._lock, self._connect(write=False) as conn:
+            row = conn.execute(
+                """
+                SELECT COALESCE(SUM(ui.quantity), 0) AS total
+                FROM user_inventory ui
+                JOIN shop_items si ON si.id = ui.item_id
+                WHERE ui.guild_id = ? AND ui.user_id = ? AND si.effect_code = ?
+                """,
+                (gid, uid, effect_code),
+            ).fetchone()
+            return int(row["total"]) if row else 0
+
+    def get_all_passive_item_counts(self, guild_id: int | str, user_id: int | str) -> dict[str, int]:
+        gid, uid = str(guild_id), str(user_id)
+        with self._lock, self._connect(write=False) as conn:
+            rows = conn.execute(
+                """
+                SELECT si.effect_code, SUM(ui.quantity) AS qty
+                FROM user_inventory ui
+                JOIN shop_items si ON si.id = ui.item_id
+                WHERE ui.guild_id = ? AND ui.user_id = ? AND ui.quantity > 0 AND si.effect_code IS NOT NULL
+                GROUP BY si.effect_code
+                """,
+                (gid, uid),
+            ).fetchall()
+        return {r["effect_code"]: int(r["qty"]) for r in rows}
+
+    # --- Buffs, Badges, Nick Pranks ---
+
+    def set_timed_buff(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        buff_type: str,
+        duration_sec: int,
+        *,
+        meta: dict[str, Any] | None = None,
+        stack: bool = True,
+    ) -> dict[str, Any]:
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            row = conn.execute(
+                "SELECT expires_at, meta_json FROM user_buffs WHERE guild_id = ? AND user_id = ? AND buff_type = ?",
+                (gid, uid, buff_type),
+            ).fetchone()
+            base_ts = max(now, int(row["expires_at"])) if (stack and row is not None) else now
+            new_exp = base_ts + max(1, int(duration_sec))
+            meta_str = json.dumps(meta or {}, ensure_ascii=False)
+            conn.execute(
+                """
+                INSERT INTO user_buffs (guild_id, user_id, buff_type, expires_at, charges, meta_json, updated_at)
+                VALUES (?, ?, ?, ?, 0, ?, ?)
+                ON CONFLICT(guild_id, user_id, buff_type)
+                DO UPDATE SET expires_at = excluded.expires_at, meta_json = excluded.meta_json, updated_at = excluded.updated_at
+                """,
+                (gid, uid, buff_type, new_exp, meta_str, now),
+            )
+        return {"buff_type": buff_type, "expires_at": new_exp, "meta": meta or {}}
+
+    def set_persistent_buff(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        buff_type: str,
+        meta: dict[str, Any],
+    ) -> dict[str, Any]:
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        meta_str = json.dumps(meta, ensure_ascii=False)
+        with self._lock, self._connect(write=True) as conn:
+            conn.execute(
+                """
+                INSERT INTO user_buffs (guild_id, user_id, buff_type, expires_at, charges, meta_json, updated_at)
+                VALUES (?, ?, ?, 0, 0, ?, ?)
+                ON CONFLICT(guild_id, user_id, buff_type)
+                DO UPDATE SET meta_json = excluded.meta_json, updated_at = excluded.updated_at
+                """,
+                (gid, uid, buff_type, meta_str, now),
+            )
+        return {"buff_type": buff_type, "expires_at": 0, "meta": meta}
+
+    def get_active_buff(self, guild_id: int | str, user_id: int | str, buff_type: str) -> dict[str, Any] | None:
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=False) as conn:
+            row = conn.execute(
+                "SELECT * FROM user_buffs WHERE guild_id = ? AND user_id = ? AND buff_type = ?",
+                (gid, uid, buff_type),
+            ).fetchone()
+        if row is None:
+            return None
+        exp = int(row["expires_at"])
+        if exp > 0 and exp <= now:
+            return None
+        meta = {}
+        if row["meta_json"]:
+            try:
+                meta = json.loads(row["meta_json"])
+            except Exception:
+                meta = {}
+        return {
+            "buff_type": row["buff_type"],
+            "expires_at": exp,
+            "charges": int(row["charges"]),
+            "meta": meta,
+            "updated_at": int(row["updated_at"]),
+        }
+
+    def get_all_user_buffs(self, guild_id: int | str, user_id: int | str) -> dict[str, dict[str, Any]]:
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=False) as conn:
+            rows = conn.execute(
+                "SELECT * FROM user_buffs WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchall()
+        out: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            exp = int(r["expires_at"])
+            if exp > 0 and exp <= now:
+                continue
+            meta = {}
+            if r["meta_json"]:
+                try:
+                    meta = json.loads(r["meta_json"])
+                except Exception:
+                    meta = {}
+            out[r["buff_type"]] = {
+                "buff_type": r["buff_type"],
+                "expires_at": exp,
+                "charges": int(r["charges"]),
+                "meta": meta,
+            }
+        return out
+
+    def get_all_dashboard_badges(self, guild_id: int | str) -> dict[str, dict[str, str]]:
+        gid = str(guild_id)
+        with self._lock, self._connect(write=False) as conn:
+            rows = conn.execute(
+                "SELECT user_id, meta_json FROM user_buffs WHERE guild_id = ? AND buff_type = 'dashboard_badge'",
+                (gid,),
+            ).fetchall()
+        badges: dict[str, dict[str, str]] = {}
+        for r in rows:
+            try:
+                meta = json.loads(r["meta_json"] or "{}")
+            except Exception:
+                continue
+            label = str(meta.get("label") or "").strip()
+            if label:
+                badges[r["user_id"]] = {
+                    "label": label[:24],
+                    "color": str(meta.get("color") or "#7aa7ce"),
+                }
+        return badges
+
+    def save_nick_prank(
+        self,
+        guild_id: int | str,
+        target_user_id: int | str,
+        actor_user_id: int | str,
+        original_nick: str | None,
+        prank_nick: str,
+        expires_at: int,
+    ) -> None:
+        with self._lock, self._connect(write=True) as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO active_nick_pranks (
+                    guild_id, target_user_id, actor_user_id, original_nick, prank_nick, expires_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (str(guild_id), str(target_user_id), str(actor_user_id), original_nick, prank_nick, int(expires_at)),
+            )
+
+    def get_nick_prank(self, guild_id: int | str, target_user_id: int | str) -> dict[str, Any] | None:
+        now = int(time.time())
+        with self._lock, self._connect(write=False) as conn:
+            row = conn.execute(
+                "SELECT * FROM active_nick_pranks WHERE guild_id = ? AND target_user_id = ? AND expires_at > ?",
+                (str(guild_id), str(target_user_id), now),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def get_expired_nick_pranks(self) -> list[dict[str, Any]]:
+        now = int(time.time())
+        with self._lock, self._connect(write=False) as conn:
+            rows = conn.execute(
+                "SELECT * FROM active_nick_pranks WHERE expires_at <= ?",
+                (now,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_nick_prank(self, guild_id: int | str, target_user_id: int | str) -> None:
+        with self._lock, self._connect(write=True) as conn:
+            conn.execute(
+                "DELETE FROM active_nick_pranks WHERE guild_id = ? AND target_user_id = ?",
+                (str(guild_id), str(target_user_id)),
+            )
+
+    # --- Tài Xỉu 24/7 Rounds & History ---
+
+    def get_latest_taixiu_round_no(self, guild_id: int | str) -> int:
+        with self._lock, self._connect(write=False) as conn:
+            row = conn.execute(
+                "SELECT COALESCE(MAX(round_no), 0) AS max_no FROM taixiu_rounds WHERE guild_id = ?",
+                (str(guild_id),),
+            ).fetchone()
+            return int(row["max_no"]) if row else 0
+
+    def record_taixiu_round(
+        self,
+        guild_id: int | str,
+        round_no: int,
+        d1: int,
+        d2: int,
+        d3: int,
+        *,
+        pvp_tai_total: int = 0,
+        pvp_xiu_total: int = 0,
+        pve_total: int = 0,
+    ) -> dict[str, Any]:
+        gid = str(guild_id)
+        total = int(d1) + int(d2) + int(d3)
+        is_triple = 1 if (d1 == d2 == d3) else 0
+        if is_triple:
+            result_tx = "triple"
+            result_oe = "triple"
+        else:
+            result_tx = "tai" if total >= 11 else "xiu"
+            result_oe = "chan" if (total % 2 == 0) else "le"
+        now = int(time.time())
+
+        with self._lock, self._connect(write=True) as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO taixiu_rounds (
+                    guild_id, round_no, d1, d2, d3, total, result_tx, result_oe, is_triple,
+                    pvp_tai_total, pvp_xiu_total, pve_total, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    gid,
+                    int(round_no),
+                    int(d1),
+                    int(d2),
+                    int(d3),
+                    total,
+                    result_tx,
+                    result_oe,
+                    is_triple,
+                    int(pvp_tai_total),
+                    int(pvp_xiu_total),
+                    int(pve_total),
+                    now,
+                ),
+            )
+        return {
+            "round_no": int(round_no),
+            "d1": int(d1),
+            "d2": int(d2),
+            "d3": int(d3),
+            "total": total,
+            "result_tx": result_tx,
+            "result_oe": result_oe,
+            "is_triple": bool(is_triple),
+            "created_at": now,
+        }
+
+    def get_taixiu_history(self, guild_id: int | str, limit: int = 100) -> list[dict[str, Any]]:
+        lim = max(1, min(200, int(limit)))
+        with self._lock, self._connect(write=False) as conn:
+            rows = conn.execute(
+                "SELECT * FROM taixiu_rounds WHERE guild_id = ? ORDER BY round_no DESC LIMIT ?",
+                (str(guild_id), lim),
+            ).fetchall()
         return [
             {
-                "item_id": int(r["item_id"]),
-                "name": r["name"],
-                "description": r["description"],
-                "price": int(r["price"]),
-                "item_type": r["item_type"],
-                "role_id": r["role_id"],
-                "quantity": int(r["quantity"]),
-                "acquired_at": int(r["acquired_at"]),
+                "round_no": int(r["round_no"]),
+                "d1": int(r["d1"]),
+                "d2": int(r["d2"]),
+                "d3": int(r["d3"]),
+                "total": int(r["total"]),
+                "result_tx": r["result_tx"],
+                "result_oe": r["result_oe"],
+                "is_triple": bool(r["is_triple"]),
+                "pvp_tai_total": int(r["pvp_tai_total"]),
+                "pvp_xiu_total": int(r["pvp_xiu_total"]),
+                "pve_total": int(r["pve_total"]),
+                "created_at": int(r["created_at"]),
             }
             for r in rows
         ]
+
+    def settle_taixiu_user_bet(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        *,
+        stake: int,
+        payout: int,
+        won: bool,
+        is_pve: bool,
+        source: str,
+        round_no: int,
+    ) -> dict[str, Any]:
+        """Settle a single user's bet on the 24/7 Tài Xỉu table (updates casino stats & auto-applies PvE insurance)."""
+        gid, uid = str(guild_id), str(user_id)
+        amt = max(0, int(stake))
+        pay = max(0, int(payout))
+        now = int(time.time())
+
+        with self._lock, self._connect(write=True) as conn:
+            row = self._ensure_wallet_row(conn, gid, uid, now)
+            new_bal = int(row["balance"]) + pay
+            net_profit = max(0, pay - amt)
+            net_loss = max(0, amt - pay)
+
+            conn.execute(
+                """
+                UPDATE wallets
+                SET balance = ?,
+                    total_wagered = total_wagered + ?,
+                    total_won = total_won + ?,
+                    total_lost = total_lost + ?,
+                    total_earned_games = total_earned_games + ?,
+                    games_played = games_played + 1,
+                    games_won = games_won + ?,
+                    updated_at = ?
+                WHERE guild_id = ? AND user_id = ?
+                """,
+                (new_bal, amt, pay, net_loss, net_profit, 1 if won else 0, now, gid, uid),
+            )
+            if pay > 0:
+                self._insert_tx(
+                    conn,
+                    gid=gid,
+                    uid=uid,
+                    delta=pay,
+                    balance_after=new_bal,
+                    tx_type="taixiu_win" if won else "taixiu_refund",
+                    source=source,
+                    meta={"round_no": int(round_no), "stake": amt, "payout": pay},
+                    now=now,
+                )
+            ins_refund, ins_label = (0, None)
+            if is_pve and not won and pay < amt:
+                ins_refund, ins_label = self._apply_pve_insurance_locked(conn, gid, uid, amt, pay, source, now)
+                new_bal += ins_refund
+            return {
+                "balance": new_bal,
+                "payout": pay,
+                "insurance_refund": ins_refund,
+                "insurance_label": ins_label,
+            }
 
     # --- Queries, Leaderboards & Summaries ---
 

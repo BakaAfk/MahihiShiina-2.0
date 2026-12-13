@@ -33,16 +33,26 @@ from utils.ui import (
 )
 
 WORK_SCENARIOS = [
-    "bảo trì máy chủ Wispbyte",
-    "dọn dẹp sảnh casino",
-    "pha cà phê cho thành viên trong voice",
-    "kéo hạng maimai giúp bạn bè",
-    "kiểm tra sổ sách ngân hàng server",
-    "ship trà sữa xuyên đêm",
-    "phát bài ở bàn Blackjack",
-    "sửa lỗi bot lúc 2 giờ sáng",
-    "canh gác kênh chat khỏi spam",
-    "tổ chức giải đấu mini cuối tuần",
+    "đánh 10 quả lọ liên tiếp",
+    "ngồi đếm từng hạt gạo trong nồi cơm",
+    "đi bán nước mía nhưng tự uống hết 8 ly",
+    "dắt cá đi dạo quanh công viên",
+    "xin cô Diệp nghỉ học nhưng 'em không học thì để cho các bạn khác học'",
+    "quay lại với nyc",
+    "làm thuê cho Thái tử Trọng Loan",
+    "thua tài xỉu và đi làm côn ti bắt nin bắt gian",
+    "nặn 6 3 ra 1",
+    "x10 ra 9 xanh 1 hồng",
+    "gánh 4 thằng ngu trong rank",
+    "đập tdv như cái đb",
+    "cuối tháng eco 3 bữa mì tôm",
+    "bị thiểu năng trí tuệ",
+    "làm diễn viên đóng vai ông chồng bất lực",
+    "đẹp trai có j sai",
+    "all in navi -2.5",
+    "gian thương ssd đểu",
+    "cướp ngân hàng",
+    "code web tài xỉu",
 ]
 
 
@@ -169,9 +179,14 @@ class EconomyCommands(commands.Cog):
             )
             return
 
+        freeze_note = (
+            "\n*(Đã tự động dùng **1x Đóng Băng Streak Daily** để giữ nguyên chuỗi của bạn!)*"
+            if res.get("freeze_used")
+            else ""
+        )
         embed = success_embed(
             "Điểm danh thành công",
-            f"Bạn nhận được **+{fmt_coins(res['reward'])}** vào ví tiền mặt!",
+            f"Bạn nhận được **+{fmt_coins(res['reward'])}** vào ví tiền mặt!{freeze_note}",
             author=inter.author,
             requester=inter.author,
         )
@@ -358,6 +373,16 @@ class EconomyCommands(commands.Cog):
         min_wallet = int(eco_cfg.get("rob_min_target_wallet", 100))
         cd = int(eco_cfg.get("rob_cooldown_sec", 7200))
 
+        # Check rob_charm (+20% chance) only when not on cooldown & target eligible
+        charm_used = False
+        robber_w = await asyncio.to_thread(self.db.get_wallet, inter.guild.id, inter.author.id)
+        target_w = await asyncio.to_thread(self.db.get_wallet, inter.guild.id, member.id)
+        now_ts = int(time.time())
+        if (robber_w["last_rob_ts"] <= 0 or (now_ts - robber_w["last_rob_ts"]) >= max(60, cd)) and target_w["balance"] >= min_wallet:
+            if await asyncio.to_thread(self.db.consume_inventory_by_effect, inter.guild.id, inter.author.id, "rob_charm"):
+                chance = min(95, chance + 20)
+                charm_used = True
+
         success = random.randint(1, 100) <= chance
         steal_pct = random.randint(min(min_pct, max_pct), max(min_pct, max_pct))
 
@@ -387,10 +412,23 @@ class EconomyCommands(commands.Cog):
             await send_error(inter, str(exc))
             return
 
-        if res["success"]:
+        charm_note = "\n*(Đã dùng **Bùa Đạo Chích** +20% tỉ lệ thành công)*" if charm_used else ""
+        if res.get("shield_triggered"):
+            embed = make_embed(
+                title="Bị Chặn Bởi Khiên Chống Cướp!",
+                description=(
+                    f"{member.mention} đã **tự động kích hoạt Khiên Chống Cướp**!\n"
+                    f"{inter.author.mention} bị phản phạt gấp 1.5x: mất **{fmt_coins(res['amount'])}** bồi thường thẳng cho nạn nhân.{charm_note}"
+                ),
+                color=Theme.PRIMARY,
+                requester=inter.author,
+            )
+            embed.add_field(name="Ví của bạn", value=f"**{fmt_coins(res['robber_balance'])}**", inline=True)
+            embed.add_field(name=f"Ví của {member.display_name}", value=f"**{fmt_coins(res['target_balance'])}**", inline=True)
+        elif res["success"]:
             embed = make_embed(
                 title="Phi vụ thành công",
-                description=f"{inter.author.mention} đã lấy gọn **{fmt_coins(res['amount'])}** từ ví của {member.mention}!",
+                description=f"{inter.author.mention} đã lấy gọn **{fmt_coins(res['amount'])}** từ ví của {member.mention}!{charm_note}",
                 color=Theme.WARNING,
                 requester=inter.author,
             )
@@ -404,7 +442,7 @@ class EconomyCommands(commands.Cog):
             )
             embed = make_embed(
                 title="Phi vụ thất bại",
-                description=f"{inter.author.mention} bị bắt quả tang khi định cướp {member.mention} và {fine_text}.",
+                description=f"{inter.author.mention} bị bắt quả tang khi định cướp {member.mention} và {fine_text}.{charm_note}",
                 color=Theme.ERROR,
                 requester=inter.author,
             )

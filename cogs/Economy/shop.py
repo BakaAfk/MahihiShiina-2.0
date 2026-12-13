@@ -1,15 +1,26 @@
-"""Server Shop & Inventory commands (Role rewards and custom items)."""
+"""Server Shop, Inventory & Power-Up /use Engine (Custom Role, Dashboard Badge, Mute Special, Nick Prank, Boosters)."""
 
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
+import random
+import re
+import time
 
 import disnake
-from disnake.ext import commands
+from disnake.ext import commands, tasks
 
 import config
 from utils.audit_logger import emit_log
-from utils.economy_db import EconomyError, fmt_coins, get_economy_db
+from utils.economy_db import (
+    SPECIAL_MUTE_DURATION_SEC,
+    SPECIAL_MUTE_TARGET_ID,
+    VN_TZ,
+    EconomyError,
+    fmt_coins,
+    get_economy_db,
+)
 from utils.ui import (
     EmbedPaginatorView,
     Theme,
@@ -18,15 +29,268 @@ from utils.ui import (
     make_embed,
     send_error,
     success_embed,
+    warning_embed,
 )
+
+HEX_COLOR_RE = re.compile(r"^#?([0-9a-fA-F]{6})$")
+
+USABLE_ITEM_CHOICES = {
+    "Role Màu Tùy Chỉnh": "custom_role",
+    "Huy hiệu Web Dashboard": "dashboard_badge",
+    "Bùa x2 Activity (2 giờ)": "activity_boost_2h",
+    "Bùa x2 Activity (24 giờ)": "activity_boost_24h",
+    "Bảo Hiểm Casino 24 giờ": "casino_insurance_24h",
+    "Cà Phê Tăng Ca (Reset /work)": "work_reset",
+    "Vé Đổi Biệt Danh (12 giờ)": "nick_prank",
+    "Hộp Quà Bí Ẩn (Gacha)": "mystery_box",
+    "Vé Câm Nín 30 Phút (Mục tiêu đặc biệt)": "mute_special_30m",
+}
+
+
+def _parse_hex_color(raw: str, default_hex: str = "#7AA7CE") -> tuple[int, str]:
+    text = (raw or "").strip()
+    if not text:
+        text = default_hex
+    m = HEX_COLOR_RE.match(text)
+    if not m:
+        raise ValueError("Mã màu Hex phải có dạng `#RRGGBB` (ví dụ `#7AA7CE` hoặc `#E06C75`).")
+    hex_str = f"#{m.group(1).upper()}"
+    return int(m.group(1), 16), hex_str
+
+
+class CustomRoleModal(disnake.ui.Modal):
+    def __init__(self, cog: "ShopCommands", guild_id: int, existing_meta: dict | None):
+        self.cog = cog
+        self.guild_id = guild_id
+        self.existing_meta = existing_meta or {}
+        components = [
+            disnake.ui.TextInput(
+                label="Tên Role tùy chỉnh",
+                custom_id="role_name",
+                style=disnake.TextInputStyle.short,
+                placeholder="Ví dụ: Thần Bài Server",
+                value=str(self.existing_meta.get("name") or "")[:32] or None,
+                min_length=2,
+                max_length=32,
+                required=True,
+            ),
+            disnake.ui.TextInput(
+                label="Mã màu Hex (#RRGGBB)",
+                custom_id="role_color",
+                style=disnake.TextInputStyle.short,
+                placeholder="#7AA7CE",
+                value=str(self.existing_meta.get("color") or "#7AA7CE"),
+                min_length=6,
+                max_length=7,
+                required=True,
+            ),
+        ]
+        super().__init__(title="Tùy chỉnh Role Màu Riêng", components=components)
+
+    async def callback(self, interaction: disnake.ModalInteraction):
+        guild = interaction.guild
+        if guild is None or not isinstance(interaction.author, disnake.Member):
+            await interaction.response.send_message("Lệnh chỉ hoạt động trong server.", ephemeral=True)
+            return
+
+        role_name = (interaction.text_values.get("role_name") or "").strip()
+        raw_color = (interaction.text_values.get("role_color") or "").strip()
+        try:
+            color_int, hex_str = _parse_hex_color(raw_color)
+        except ValueError as exc:
+            await interaction.response.send_message(embed=warning_embed("Mã màu không hợp lệ", str(exc), use_now=False), ephemeral=True)
+            return
+
+        if len(role_name) < 2 or "@" in role_name:
+            await interaction.response.send_message(
+                embed=warning_embed("Tên Role không hợp lệ", "Tên Role phải dài từ 2–32 ký tự và không chứa `@`.", use_now=False),
+                ephemeral=True,
+            )
+            return
+
+        # Verify ownership (either existing custom_role buff OR unused custom_role in inventory)
+        existing_buff = await asyncio.to_thread(self.cog.db.get_active_buff, guild.id, interaction.author.id, "custom_role")
+        has_inv = (await asyncio.to_thread(self.cog.db.count_inventory_by_effect, guild.id, interaction.author.id, "custom_role")) > 0
+        if existing_buff is None and not has_inv:
+            await interaction.response.send_message(
+                embed=warning_embed("Chưa sở hữu", "Bạn cần mua **Role Màu Tùy Chỉnh** trong `/shop view` trước.", use_now=False),
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        role_id = (existing_buff or {}).get("meta", {}).get("role_id")
+        role_obj = guild.get_role(int(role_id)) if role_id else None
+
+        try:
+            if role_obj is not None:
+                await role_obj.edit(
+                    name=role_name,
+                    colour=disnake.Colour(color_int),
+                    reason=f"Custom role edit by {interaction.author}",
+                )
+            else:
+                role_obj = await guild.create_role(
+                    name=role_name,
+                    colour=disnake.Colour(color_int),
+                    reason=f"Custom role created by {interaction.author}",
+                )
+                # Position just below bot's highest role for visibility if permitted
+                me = guild.me
+                if me and me.top_role and me.top_role.position > 1:
+                    try:
+                        await role_obj.edit(position=max(1, me.top_role.position - 1))
+                    except (disnake.Forbidden, disnake.HTTPException):
+                        pass
+
+            if role_obj not in interaction.author.roles:
+                await interaction.author.add_roles(role_obj, reason="Equip custom shop role")
+        except (disnake.Forbidden, disnake.HTTPException) as exc:
+            await interaction.edit_original_message(
+                embed=warning_embed("Không đủ quyền Discord", f"Bot không thể tạo/chỉnh Role: `{exc}`", use_now=False)
+            )
+            return
+
+        if existing_buff is None and has_inv:
+            await asyncio.to_thread(self.cog.db.consume_inventory_by_effect, guild.id, interaction.author.id, "custom_role")
+        await asyncio.to_thread(
+            self.cog.db.set_persistent_buff,
+            guild.id,
+            interaction.author.id,
+            "custom_role",
+            {"role_id": str(role_obj.id), "name": role_name, "color": hex_str},
+        )
+
+        embed = success_embed(
+            "Đã cập nhật Role Màu Tùy Chỉnh",
+            f"Role riêng của bạn: {role_obj.mention} (`{hex_str}`)\n*Bạn có thể dùng lại `/use custom_role` bất cứ lúc nào để đổi tên hoặc màu!*",
+            requester=interaction.author,
+        )
+        await interaction.edit_original_message(embed=embed)
+
+
+class DashboardBadgeModal(disnake.ui.Modal):
+    def __init__(self, cog: "ShopCommands", guild_id: int, existing_meta: dict | None):
+        self.cog = cog
+        self.guild_id = guild_id
+        self.existing_meta = existing_meta or {}
+        components = [
+            disnake.ui.TextInput(
+                label="Nội dung Huy hiệu Web (tối đa 20 ký tự)",
+                custom_id="badge_label",
+                style=disnake.TextInputStyle.short,
+                placeholder="Ví dụ: Thần Tài • VIP",
+                value=str(self.existing_meta.get("label") or "")[:20] or None,
+                min_length=2,
+                max_length=20,
+                required=True,
+            ),
+            disnake.ui.TextInput(
+                label="Mã màu nền Hex (#RRGGBB)",
+                custom_id="badge_color",
+                style=disnake.TextInputStyle.short,
+                placeholder="#7AA7CE",
+                value=str(self.existing_meta.get("color") or "#7AA7CE"),
+                min_length=6,
+                max_length=7,
+                required=True,
+            ),
+        ]
+        super().__init__(title="Tùy chỉnh Huy hiệu Web Dashboard", components=components)
+
+    async def callback(self, interaction: disnake.ModalInteraction):
+        if interaction.guild is None:
+            return
+        label = (interaction.text_values.get("badge_label") or "").strip()
+        raw_color = (interaction.text_values.get("badge_color") or "").strip()
+        try:
+            _, hex_str = _parse_hex_color(raw_color)
+        except ValueError as exc:
+            await interaction.response.send_message(embed=warning_embed("Mã màu không hợp lệ", str(exc), use_now=False), ephemeral=True)
+            return
+
+        if len(label) < 2 or len(label) > 20:
+            await interaction.response.send_message(
+                embed=warning_embed("Nội dung không hợp lệ", "Huy hiệu phải dài 2–20 ký tự.", use_now=False),
+                ephemeral=True,
+            )
+            return
+
+        existing_buff = await asyncio.to_thread(self.cog.db.get_active_buff, interaction.guild.id, interaction.author.id, "dashboard_badge")
+        has_inv = (await asyncio.to_thread(self.cog.db.count_inventory_by_effect, interaction.guild.id, interaction.author.id, "dashboard_badge")) > 0
+        if existing_buff is None and not has_inv:
+            await interaction.response.send_message(
+                embed=warning_embed("Chưa sở hữu", "Bạn cần mua **Huy hiệu Web Dashboard** trong `/shop view` trước.", use_now=False),
+                ephemeral=True,
+            )
+            return
+
+        if existing_buff is None and has_inv:
+            await asyncio.to_thread(self.cog.db.consume_inventory_by_effect, interaction.guild.id, interaction.author.id, "dashboard_badge")
+
+        await asyncio.to_thread(
+            self.cog.db.set_persistent_buff,
+            interaction.guild.id,
+            interaction.author.id,
+            "dashboard_badge",
+            {"label": label, "color": hex_str},
+        )
+        embed = success_embed(
+            "Đã cập nhật Huy hiệu Web Dashboard",
+            f"Huy hiệu **`{label}`** (`{hex_str}`) sẽ hiển thị cạnh tên bạn trên trang `/` (cập nhật sau tối đa 5 giây).\n*Bạn có thể dùng lại `/use dashboard_badge` bất cứ lúc nào để chỉnh sửa!*",
+            requester=interaction.author,
+        )
+        await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
 class ShopCommands(commands.Cog):
-    """Shop and Inventory commands for spending economy coins."""
+    """Shop, Inventory, and Power-Up /use commands."""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.db = get_economy_db()
+        self._seeded_guilds: set[int] = set()
+        self.restore_expired_nicks.start()
+
+    def cog_unload(self):
+        self.restore_expired_nicks.cancel()
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        for guild in self.bot.guilds:
+            if guild.id in self._seeded_guilds:
+                continue
+            self._seeded_guilds.add(guild.id)
+            try:
+                added = await asyncio.to_thread(self.db.seed_default_shop_items, guild.id)
+                if added > 0:
+                    print(f"[Shop] Đã khởi tạo {added} vật phẩm mặc định cho server {guild.name}.")
+            except Exception as exc:
+                print(f"[Shop] Lỗi auto-seed cho {guild.id}: {exc}")
+
+    @tasks.loop(minutes=1)
+    async def restore_expired_nicks(self):
+        try:
+            expired = await asyncio.to_thread(self.db.get_expired_nick_pranks)
+        except Exception:
+            return
+        for rec in expired:
+            gid = int(rec["guild_id"])
+            uid = int(rec["target_user_id"])
+            orig = rec.get("original_nick")
+            guild = self.bot.get_guild(gid)
+            if guild:
+                member = guild.get_member(uid)
+                if member:
+                    try:
+                        await member.edit(nick=orig, reason="Hết hạn Vé Đổi Biệt Danh (12h)")
+                    except (disnake.Forbidden, disnake.HTTPException):
+                        pass
+            await asyncio.to_thread(self.db.delete_nick_prank, gid, uid)
+
+    @restore_expired_nicks.before_loop
+    async def before_restore_expired_nicks(self):
+        await self.bot.wait_until_ready()
 
     async def _ensure_enabled(self, inter: disnake.ApplicationCommandInteraction) -> bool:
         if inter.guild is None:
@@ -37,7 +301,7 @@ class ShopCommands(commands.Cog):
             return False
         return True
 
-    @commands.slash_command(name="shop", description="Cửa hàng vật phẩm & Role thưởng của server")
+    @commands.slash_command(name="shop", description="Cửa hàng vật phẩm, Power-up & Role thưởng của server")
     async def shop_group(self, inter: disnake.ApplicationCommandInteraction):
         pass
 
@@ -47,31 +311,39 @@ class ShopCommands(commands.Cog):
             return
         items = await asyncio.to_thread(self.db.list_shop_items, inter.guild.id)
         if not items:
+            await asyncio.to_thread(self.db.seed_default_shop_items, inter.guild.id)
+            items = await asyncio.to_thread(self.db.list_shop_items, inter.guild.id)
+
+        if not items:
             await inter.response.send_message(
-                embed=info_embed(
-                    "Cửa hàng đang trống",
-                    "Chưa có vật phẩm nào được mở bán. Admin có thể thêm qua `/shop add_role`, `/shop add_item` hoặc Web Dashboard `/admin`.",
-                )
+                embed=info_embed("Cửa hàng đang trống", "Chưa có vật phẩm nào được mở bán.")
             )
             return
 
-        pages = chunk_items(items, 8)
+        pages = chunk_items(items, 7)
         embeds: list[disnake.Embed] = []
+        passive_codes = {"rob_shield", "streak_freeze", "casino_insurance", "rob_charm"}
         for idx, chunk in enumerate(pages, start=1):
             embed = make_embed(
                 title=f"Cửa hàng Server — {inter.guild.name}",
-                description="Dùng `/shop buy <id>` để mua vật phẩm bằng số dư ví tiền mặt.",
+                description="Mua bằng `/shop buy <id>` • Kích hoạt Power-up bằng `/use` • Xem hiệu ứng tại `/cooldowns`.",
                 color=Theme.GOLD,
                 requester=inter.author,
                 footer=f"Trang {idx}/{len(pages)} • {len(items)} vật phẩm",
             )
             for item in chunk:
-                tag = f"Role <@&{item['role_id']}>" if item["item_type"] == "role" and item["role_id"] else "Vật phẩm"
+                if item["item_type"] == "role" and item["role_id"]:
+                    tag = f"Role <@&{item['role_id']}>"
+                elif item["item_type"] == "powerup":
+                    ecode = item.get("effect_code") or ""
+                    tag = "Tự động kích hoạt" if ecode in passive_codes else "Dùng bằng /use"
+                else:
+                    tag = "Vật phẩm"
                 stock_txt = "Vô hạn" if item["stock"] < 0 else f"Còn {item['stock']}"
                 desc = item["description"] or "Không có mô tả."
                 embed.add_field(
                     name=f"[ID #{item['id']}] {item['name']} — {fmt_coins(item['price'])}",
-                    value=f"{desc}\n`Loại: {tag}` • `Kho: {stock_txt}` • `Tối đa/người: {item['max_per_user']}`",
+                    value=f"{desc}\n`{tag}` • `Kho: {stock_txt}` • `Tối đa/người: {item['max_per_user']}`",
                     inline=False,
                 )
             embeds.append(embed)
@@ -81,7 +353,7 @@ class ShopCommands(commands.Cog):
         else:
             await inter.response.send_message(embed=embeds[0], view=EmbedPaginatorView(embeds, author_id=inter.author.id))
 
-    @shop_group.sub_command(name="buy", description="Mua vật phẩm hoặc Role từ cửa hàng")
+    @shop_group.sub_command(name="buy", description="Mua vật phẩm, Power-up hoặc Role từ cửa hàng")
     async def shop_buy(
         self,
         inter: disnake.ApplicationCommandInteraction,
@@ -115,6 +387,12 @@ class ShopCommands(commands.Cog):
                     title="Lỗi cấp Role",
                 )
                 return
+        elif item["item_type"] == "powerup":
+            ecode = item.get("effect_code") or ""
+            if ecode in ("rob_shield", "streak_freeze", "casino_insurance", "rob_charm"):
+                extra_note = "\n*Vật phẩm này sẽ **tự động kích hoạt** khi đủ điều kiện (xem trạng thái tại `/cooldowns`).*"
+            else:
+                extra_note = f"\n*Dùng lệnh `/use` để kích hoạt **{item['name']}** bất cứ lúc nào!*"
 
         embed = success_embed(
             "Mua hàng thành công",
@@ -138,6 +416,21 @@ class ShopCommands(commands.Cog):
             details=purchase,
             send_to_discord=False,
             respect_ignore_user=False,
+        )
+
+    @shop_group.sub_command(name="seed", description="Khởi tạo lại các vật phẩm Power-up mặc định còn thiếu vào Shop (Admin)")
+    @commands.has_permissions(administrator=True)
+    async def shop_seed(self, inter: disnake.ApplicationCommandInteraction):
+        if not await self._ensure_enabled(inter):
+            return
+        added = await asyncio.to_thread(self.db.seed_default_shop_items, inter.guild.id)
+        await inter.response.send_message(
+            embed=success_embed(
+                "Đã đồng bộ Shop mặc định",
+                f"Đã thêm **{added}** vật phẩm Power-up/Custom mặc định còn thiếu vào cửa hàng.",
+                requester=inter.author,
+            ),
+            ephemeral=True,
         )
 
     @shop_group.sub_command(name="add_role", description="Thêm Role thưởng vào cửa hàng (Admin)")
@@ -249,33 +542,351 @@ class ShopCommands(commands.Cog):
             ephemeral=True,
         )
 
+    # --- /use Power-up Engine ---
+
+    @commands.slash_command(name="use", description="Sử dụng vật phẩm / Power-up trong túi đồ của bạn")
+    async def use_item(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        item: str = commands.Param(choices=USABLE_ITEM_CHOICES, description="Chọn vật phẩm muốn sử dụng"),
+        member: disnake.Member = commands.Param(default=None, description="Thành viên mục tiêu (dùng cho Vé Đổi Biệt Danh)"),
+        nickname: str = commands.Param(default="", description="Biệt danh mới (dùng cho Vé Đổi Biệt Danh, tối đa 32 ký tự)"),
+    ):
+        if not await self._ensure_enabled(inter):
+            return
+        gid = inter.guild.id
+        uid = inter.author.id
+
+        # 1. Modal-based permanent unlock items (allow re-editing anytime after first buy)
+        if item == "custom_role":
+            existing_buff = await asyncio.to_thread(self.db.get_active_buff, gid, uid, "custom_role")
+            has_inv = (await asyncio.to_thread(self.db.count_inventory_by_effect, gid, uid, "custom_role")) > 0
+            if existing_buff is None and not has_inv:
+                await send_error(inter, "Bạn chưa sở hữu **Role Màu Tùy Chỉnh**. Hãy mua trong `/shop view` trước.")
+                return
+            await inter.response.send_modal(CustomRoleModal(self, gid, (existing_buff or {}).get("meta")))
+            return
+
+        if item == "dashboard_badge":
+            existing_buff = await asyncio.to_thread(self.db.get_active_buff, gid, uid, "dashboard_badge")
+            has_inv = (await asyncio.to_thread(self.db.count_inventory_by_effect, gid, uid, "dashboard_badge")) > 0
+            if existing_buff is None and not has_inv:
+                await send_error(inter, "Bạn chưa sở hữu **Huy hiệu Web Dashboard**. Hãy mua trong `/shop view` trước.")
+                return
+            await inter.response.send_modal(DashboardBadgeModal(self, gid, (existing_buff or {}).get("meta")))
+            return
+
+        # 2. Check inventory ownership first for consumable items
+        owned_count = await asyncio.to_thread(self.db.count_inventory_by_effect, gid, uid, item)
+        if owned_count <= 0:
+            await send_error(inter, "Bạn chưa có vật phẩm này trong túi đồ. Hãy xem `/shop view` để mua.")
+            return
+
+        # 3. Timed Boosters
+        if item in ("activity_boost_2h", "activity_boost_24h"):
+            duration = 7200 if item == "activity_boost_2h" else 86400
+            consumed = await asyncio.to_thread(self.db.consume_inventory_by_effect, gid, uid, item)
+            if not consumed:
+                await send_error(inter, "Bạn chưa có vật phẩm này trong túi đồ.")
+                return
+            buff = await asyncio.to_thread(
+                self.db.set_timed_buff, gid, uid, "activity_boost", duration, meta={"multiplier": 2}, stack=True
+            )
+            await inter.response.send_message(
+                embed=success_embed(
+                    "Đã kích hoạt Bùa x2 Activity!",
+                    f"Mọi coin kiếm từ **Chat, Voice và Reaction** của bạn được **nhân đôi (2x)**!\n"
+                    f"Hết hạn: <t:{buff['expires_at']}:R> (<t:{buff['expires_at']}:F>).",
+                    requester=inter.author,
+                )
+            )
+            return
+
+        if item == "casino_insurance_24h":
+            consumed = await asyncio.to_thread(self.db.consume_inventory_by_effect, gid, uid, item)
+            if not consumed:
+                await send_error(inter, "Bạn chưa có vật phẩm này trong túi đồ.")
+                return
+            buff = await asyncio.to_thread(
+                self.db.set_timed_buff,
+                gid,
+                uid,
+                "casino_insurance_24h",
+                86400,
+                meta={"refund_pct": 25, "cap": 5000},
+                stack=True,
+            )
+            await inter.response.send_message(
+                embed=success_embed(
+                    "Đã kích hoạt Bảo Hiểm Casino 24 Giờ!",
+                    f"Tự động hoàn **25% tiền cược** (tối đa `5,000`/ván) cho mọi ván Casino PvE thua!\n"
+                    f"Hết hạn: <t:{buff['expires_at']}:R>.",
+                    requester=inter.author,
+                )
+            )
+            return
+
+        # 4. Work Reset (max 3/day)
+        if item == "work_reset":
+            wallet = await asyncio.to_thread(self.db.get_wallet, gid, uid)
+            work_cd = int(config.get_nested("ECONOMY_CONFIG.work_cooldown_sec", 1800) or 1800)
+            now_ts = int(time.time())
+            if wallet["last_work_ts"] <= 0 or (now_ts - wallet["last_work_ts"]) >= work_cd:
+                await send_error(inter, "Lệnh `/work` của bạn hiện đang **sẵn sàng** rồi, không cần tốn Cà Phê Tăng Ca!")
+                return
+
+            today_str = datetime.now(VN_TZ).strftime("%Y-%m-%d")
+            usage_buff = await asyncio.to_thread(self.db.get_active_buff, gid, uid, "work_reset_daily")
+            u_meta = (usage_buff or {}).get("meta") or {}
+            used_today = int(u_meta.get("count", 0)) if u_meta.get("date") == today_str else 0
+            if used_today >= 3:
+                await send_error(inter, "Bạn đã dùng tối đa **3 lần** Cà Phê Tăng Ca trong hôm nay. Hãy quay lại vào ngày mai!")
+                return
+
+            consumed = await asyncio.to_thread(self.db.consume_inventory_by_effect, gid, uid, "work_reset")
+            if not consumed:
+                await send_error(inter, "Bạn chưa có Cà Phê Tăng Ca trong túi đồ.")
+                return
+            await asyncio.to_thread(self.db.reset_work_cooldown, gid, uid)
+            await asyncio.to_thread(
+                self.db.set_persistent_buff, gid, uid, "work_reset_daily", {"date": today_str, "count": used_today + 1}
+            )
+            await inter.response.send_message(
+                embed=success_embed(
+                    "Đã xóa Cooldown /work!",
+                    f"Bạn đã uống **Cà Phê Tăng Ca** và có thể gõ `/work` ngay lập tức!\n"
+                    f"Lượt dùng hôm nay: **{used_today + 1}/3**.",
+                    requester=inter.author,
+                )
+            )
+            return
+
+        # 5. Nick Prank (12h)
+        if item == "nick_prank":
+            if member is None or not nickname.strip():
+                await send_error(inter, "Khi dùng **Vé Đổi Biệt Danh**, bạn cần chọn `member` và nhập `nickname` mới!")
+                return
+            new_nick = nickname.strip()[:32]
+            if member.bot or member.id == uid:
+                await send_error(inter, "Hãy chọn một thành viên thật khác trong server.")
+                return
+            if member.id == config.OWNER_ID or member.guild_permissions.administrator:
+                await send_error(inter, "Không thể đổi biệt danh của Owner hoặc Administrator.")
+                return
+            existing_prank = await asyncio.to_thread(self.db.get_nick_prank, gid, member.id)
+            if existing_prank:
+                await send_error(inter, f"{member.mention} đang bị đổi biệt danh đến <t:{existing_prank['expires_at']}:R>.")
+                return
+            immunity = await asyncio.to_thread(self.db.get_active_buff, gid, member.id, "nick_prank_immunity")
+            if immunity:
+                await send_error(inter, f"{member.mention} đang có miễn nhiễm đổi biệt danh đến <t:{immunity['expires_at']}:R>.")
+                return
+
+            target_shields = await asyncio.to_thread(self.db.count_inventory_by_effect, gid, member.id, "rob_shield")
+            if target_shields > 0:
+                await send_error(inter, f"{member.mention} đang mang **Khiên Chống Cướp** nên miễn nhiễm Vé Đổi Biệt Danh!")
+                return
+
+            original_nick = member.nick
+            try:
+                await member.edit(nick=new_nick, reason=f"Nick Prank by {inter.author} (12h)")
+            except (disnake.Forbidden, disnake.HTTPException) as exc:
+                await send_error(inter, f"Bot không đủ quyền đổi biệt danh của {member.mention}: `{exc}`")
+                return
+
+            consumed = await asyncio.to_thread(self.db.consume_inventory_by_effect, gid, uid, "nick_prank")
+            if not consumed:
+                return
+            exp_ts = int(time.time()) + 43200
+            await asyncio.to_thread(self.db.save_nick_prank, gid, member.id, uid, original_nick, new_nick, exp_ts)
+            await asyncio.to_thread(self.db.set_timed_buff, gid, member.id, "nick_prank_immunity", 86400, stack=False)
+
+            await inter.response.send_message(
+                embed=success_embed(
+                    "Đổi Biệt Danh Thành Công!",
+                    f"{inter.author.mention} đã đổi biệt danh của {member.mention} thành **`{new_nick}`**!\n"
+                    f"Bot sẽ tự động trả lại tên cũ sau 12 giờ (<t:{exp_ts}:R>).",
+                    requester=inter.author,
+                )
+            )
+            return
+
+        # 6. Special Mute 30m for target 1060201579631878204
+        if item == "mute_special_30m":
+            target_id = int(SPECIAL_MUTE_TARGET_ID)
+            target_member = inter.guild.get_member(target_id)
+            if target_member is None:
+                try:
+                    target_member = await inter.guild.fetch_member(target_id)
+                except (disnake.NotFound, disnake.HTTPException):
+                    target_member = None
+            if target_member is None:
+                await send_error(inter, f"Không tìm thấy thành viên <@{target_id}> trong server này.")
+                return
+
+            muted_role = inter.guild.get_role(config.MUTED_ROLE_ID)
+            if muted_role is None:
+                await send_error(inter, "Chưa cấu hình Role Mute (`MUTED_ROLE_ID`). Hãy thiết lập qua `/config role` hoặc `/admin`.")
+                return
+            if muted_role in target_member.roles:
+                await send_error(inter, f"{target_member.mention} hiện đang bị Mute rồi! Đừng lãng phí vé nhé.")
+                return
+
+            try:
+                await target_member.add_roles(muted_role, reason=f"Vé Câm Nín 30 Phút sử dụng bởi {inter.author}")
+            except (disnake.Forbidden, disnake.HTTPException) as exc:
+                await send_error(inter, f"Bot không đủ quyền gắn Role Mute cho {target_member.mention}: `{exc}`")
+                return
+
+            consumed = await asyncio.to_thread(self.db.consume_inventory_by_effect, gid, uid, "mute_special_30m")
+            if not consumed:
+                return
+
+            unmute_at = time.time() + SPECIAL_MUTE_DURATION_SEC
+            mute_cog = self.bot.get_cog("MuteCommands")
+            if mute_cog is not None and hasattr(mute_cog, "_record_mute"):
+                mute_cog._record_mute(gid, target_member.id, unmute_at)
+            else:
+                async def _fallback_unmute():
+                    await asyncio.sleep(SPECIAL_MUTE_DURATION_SEC)
+                    try:
+                        await target_member.remove_roles(muted_role, reason="Hết hạn Vé Câm Nín 30 Phút")
+                    except (disnake.Forbidden, disnake.HTTPException):
+                        pass
+                asyncio.create_task(_fallback_unmute())
+
+            embed = make_embed(
+                title="Vé Câm Nín 30 Phút Đã Kích Hoạt!",
+                description=(
+                    f"{inter.author.mention} đã sử dụng **Vé Câm Nín** lên {target_member.mention}!\n"
+                    f"Thời hạn im lặng: **30 phút** • Tự động gỡ Mute: <t:{int(unmute_at)}:R>."
+                ),
+                color=Theme.MODERATION,
+                thumbnail=target_member.display_avatar.url,
+                requester=inter.author,
+            )
+            await inter.response.send_message(embed=embed)
+
+            await emit_log(
+                self.bot,
+                guild_id=gid,
+                category="moderation",
+                action="shop_special_mute",
+                level="warn",
+                actor=inter.author,
+                target=target_member,
+                channel=inter.channel,
+                title="Sử dụng Vé Câm Nín 30 Phút",
+                summary=f"{inter.author.display_name} dùng Vé Câm Nín mute {target_member.display_name} trong 30 phút.",
+                details={"duration_sec": SPECIAL_MUTE_DURATION_SEC, "unmute_at": int(unmute_at)},
+                respect_ignore_user=False,
+            )
+            return
+
+        # 7. Mystery Box (Gacha with dramatic suspense reveal)
+        if item == "mystery_box":
+            consumed = await asyncio.to_thread(self.db.consume_inventory_by_effect, gid, uid, "mystery_box")
+            if not consumed:
+                await send_error(inter, "Bạn chưa có Hộp Quà Bí Ẩn trong túi đồ.")
+                return
+
+            roll = random.randint(1, 100)
+            if roll <= 45:
+                coin_amt = random.randint(1000, 3500)
+                w = await asyncio.to_thread(
+                    self.db.credit, gid, uid, coin_amt, tx_type="mystery_box", source="mystery_box"
+                )
+                result_txt = f"Bạn nhận được **+{fmt_coins(coin_amt)}**!\nVí hiện tại: **{fmt_coins(w['balance'])}**"
+                color = Theme.SUCCESS
+            elif roll <= 60:
+                coin_amt = random.randint(4000, 6500)
+                w = await asyncio.to_thread(
+                    self.db.credit, gid, uid, coin_amt, tx_type="mystery_box", source="mystery_box"
+                )
+                result_txt = f"**TRÚNG LỚN!** Bạn nhận được **+{fmt_coins(coin_amt)}**!\nVí hiện tại: **{fmt_coins(w['balance'])}**"
+                color = Theme.GOLD
+            else:
+                drop_pool = [
+                    ("rob_shield", "Khiên Chống Cướp"),
+                    ("activity_boost_24h", "Bùa x2 Coin Activity (24 giờ)"),
+                    ("casino_insurance_24h", "Bảo Hiểm Casino 24 Giờ"),
+                    ("nick_prank", "Vé Đổi Biệt Danh (12 giờ)"),
+                    ("rob_charm", "Bùa Đạo Chích (+20% /rob)"),
+                    ("streak_freeze", "Đóng Băng Streak Daily"),
+                ]
+                drop_code, drop_name = random.choice(drop_pool)
+                granted = await asyncio.to_thread(self.db.grant_inventory_by_effect, gid, uid, drop_code, 1)
+                if granted:
+                    result_txt = f"Bạn mở trúng vật phẩm hiếm: **{drop_name}** (đã thêm vào `/inventory`)!"
+                    color = Theme.GOLD
+                else:
+                    w = await asyncio.to_thread(self.db.credit, gid, uid, 3000, tx_type="mystery_box", source="mystery_box")
+                    result_txt = f"Bạn nhận được **+{fmt_coins(3000)}**!\nVí hiện tại: **{fmt_coins(w['balance'])}**"
+                    color = Theme.SUCCESS
+
+            tease = make_embed(
+                title="Hộp Quà Bí Ẩn",
+                description="Đang mở hộp quà bí ẩn... Hồi hộp chờ kết quả...",
+                color=Theme.GAME,
+                author=inter.author,
+            )
+            await inter.response.send_message(embed=tease)
+            msg = await inter.original_message()
+
+            await asyncio.sleep(1.0)
+            final = make_embed(
+                title="Hộp Quà Bí Ẩn — Phần Thưởng!",
+                description=result_txt,
+                color=color,
+                author=inter.author,
+                requester=inter.author,
+            )
+            await msg.edit(embed=final)
+            return
+
     async def _run_inventory(self, inter: disnake.ApplicationCommandInteraction, member: disnake.Member | None):
         if not await self._ensure_enabled(inter):
             return
         target = member or inter.author
         items = await asyncio.to_thread(self.db.get_user_inventory, inter.guild.id, target.id)
-        if not items:
+        buffs = await asyncio.to_thread(self.db.get_all_user_buffs, inter.guild.id, target.id)
+
+        if not items and not buffs:
             await inter.response.send_message(
-                embed=info_embed("Túi đồ trống", f"{target.display_name} chưa sở hữu vật phẩm nào từ cửa hàng."),
+                embed=info_embed("Túi đồ trống", f"{target.display_name} chưa sở hữu vật phẩm hay hiệu ứng nào."),
                 ephemeral=True,
             )
             return
 
         lines = []
         for item in items:
-            tag = f"<@&{item['role_id']}>" if item["item_type"] == "role" and item["role_id"] else "Vật phẩm"
-            lines.append(f"**{item['name']}** `x{item['quantity']}` • {tag}\n> {item['description'] or 'Không có mô tả.'}")
+            tag = f"<@&{item['role_id']}>" if item["item_type"] == "role" and item["role_id"] else ("Power-Up" if item["item_type"] == "powerup" else "Vật phẩm")
+            lines.append(f"**{item['name']}** `x{item['quantity']}` • `{tag}`\n> {item['description'] or 'Không có mô tả.'}")
 
         embed = make_embed(
             title=f"Túi đồ của {target.display_name}",
-            description="\n".join(lines),
+            description="\n".join(lines) if lines else "*(Chưa có vật phẩm tiêu hao nào trong túi)*",
             color=Theme.PRIMARY,
             author=target,
             requester=inter.author,
         )
+        active_lines = []
+        if "custom_role" in buffs:
+            cr = buffs["custom_role"]["meta"]
+            active_lines.append(f"Role Tùy Chỉnh: <@&{cr.get('role_id')}> (`{cr.get('color')}`)")
+        if "dashboard_badge" in buffs:
+            db_meta = buffs["dashboard_badge"]["meta"]
+            active_lines.append(f"Huy hiệu Web: **`{db_meta.get('label')}`** (`{db_meta.get('color')}`)")
+        if "activity_boost" in buffs:
+            active_lines.append(f"Bùa x2 Activity: hết hạn <t:{buffs['activity_boost']['expires_at']}:R>")
+        if "casino_insurance_24h" in buffs:
+            active_lines.append(f"Bảo Hiểm Casino 24h: hết hạn <t:{buffs['casino_insurance_24h']['expires_at']}:R>")
+        if active_lines:
+            embed.add_field(name="Hiệu ứng đang kích hoạt", value="\n".join(active_lines), inline=False)
+
         await inter.response.send_message(embed=embed)
 
-    @commands.slash_command(name="inventory", description="Xem các vật phẩm và Role đã mua từ cửa hàng")
+    @commands.slash_command(name="inventory", description="Xem các vật phẩm, Power-up và Role đã mua từ cửa hàng")
     async def inventory(
         self,
         inter: disnake.ApplicationCommandInteraction,
@@ -291,6 +902,7 @@ class ShopCommands(commands.Cog):
     ):
         await self._run_inventory(inter, member)
 
+    @shop_seed.error
     @shop_add_role.error
     @shop_add_item.error
     @shop_remove.error
