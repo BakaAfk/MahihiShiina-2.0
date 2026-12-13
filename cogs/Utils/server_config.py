@@ -1,12 +1,19 @@
+"""Server configuration slash commands (/config) synced with server_config.json and Audit Logs."""
+
+from __future__ import annotations
+
 import disnake
 from disnake.ext import commands
 
 import config
-from utils.ui import Theme, make_embed, send_error, success_embed
+from utils.audit_logger import emit_log
+from utils.ui import Theme, info_embed, make_embed, send_error, success_embed, truncate
 
 
 CHANNEL_SETTINGS = {
     "log_channel": "LOG_CHANNEL_ID",
+    "mod_log_channel": "LOGGING_CONFIG.mod_log_channel_id",
+    "economy_log_channel": "LOGGING_CONFIG.economy_log_channel_id",
     "dm_dump_channel": "DM_DUMP_CHANNEL_ID",
     "hex_channel": "HEX_CHANNEL_ID",
     "poketwo_channel": "POKETWO_CHANNEL_ID",
@@ -21,27 +28,108 @@ ROLE_SETTINGS = {
     "poketwo_ping_role": "POKETWO_PING_ROLE_ID",
 }
 
+FEATURE_CHOICES = list(config.DEFAULT_SETTINGS["FEATURE_FLAGS"].keys())
+LOG_CATEGORY_CHOICES = list(config.DEFAULT_SETTINGS["LOGGING_CONFIG"]["categories"].keys())
+
+ECONOMY_SETTING_CHOICES = [
+    "currency_name",
+    "currency_symbol",
+    "msg_reward_min",
+    "msg_reward_max",
+    "msg_cooldown_sec",
+    "msg_min_chars",
+    "voice_reward_per_min",
+    "voice_min_humans",
+    "voice_stream_multiplier",
+    "reaction_reward",
+    "daily_base",
+    "daily_streak_bonus",
+    "daily_streak_cap",
+    "work_min",
+    "work_max",
+    "work_cooldown_sec",
+    "rob_enabled",
+    "rob_success_chance",
+    "rob_fine_pct",
+    "rob_cooldown_sec",
+    "transfer_tax_pct",
+]
+
+CASINO_SETTING_CHOICES = [
+    "min_bet",
+    "max_bet",
+    "pvp_max_bet",
+    "pvp_house_rake_pct",
+    "blackjack_natural_payout",
+    "big_win_log_threshold",
+    "games.blackjack",
+    "games.slots",
+    "games.taixiu",
+    "games.coinflip",
+    "games.dice",
+    "games.mines",
+    "games.tok",
+    "games.duel",
+    "games.russian_roulette",
+    "games.taixiu_pvp",
+]
+
 
 class ServerConfig(commands.Cog):
-    """Server config commands"""
+    """Server config commands synced with Admin Web Dashboard."""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
     def _fmt_channel(self, guild: disnake.Guild | None, channel_id: int) -> str:
-        ch = guild.get_channel(channel_id) if guild else None
+        if not channel_id:
+            return "`[Mặc định/Chưa đặt]`"
+        ch = guild.get_channel(int(channel_id)) if guild else None
         status = "[OK]" if ch else "[Chưa thấy]"
         return f"`{status}` <#{channel_id}>"
 
     def _fmt_role(self, guild: disnake.Guild | None, role_id: int) -> str:
-        role = guild.get_role(role_id) if guild else None
+        if not role_id:
+            return "`[Chưa đặt]`"
+        role = guild.get_role(int(role_id)) if guild else None
         status = "[OK]" if role else "[Chưa thấy]"
         return f"`{status}` <@&{role_id}>"
 
+    async def _log_config_change(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        key: str,
+        old_val,
+        new_val,
+    ) -> None:
+        await emit_log(
+            self.bot,
+            guild_id=inter.guild.id if inter.guild else config.GUILD_ID,
+            category="config",
+            action="config_update",
+            level="info",
+            source="discord",
+            actor=inter.author,
+            channel=inter.channel,
+            title=f"Cập nhật cấu hình ({key})",
+            summary=f"{inter.author.display_name} đổi `{key}` từ `{old_val}` -> `{new_val}`.",
+            details={"key": key, "before": old_val, "after": new_val},
+            send_to_discord=False,
+            respect_ignore_user=False,
+        )
+
     def _current_config_embed(self, guild: disnake.Guild | None, requester: disnake.abc.User) -> disnake.Embed:
+        eco = config.get_setting("ECONOMY_CONFIG", {}) or {}
+        cas = config.get_setting("CASINO_CONFIG", {}) or {}
+        log_cfg = config.get_setting("LOGGING_CONFIG", {}) or {}
+        flags = config.get_setting("FEATURE_FLAGS", {}) or {}
+        admin_roles = config.get_setting("ADMIN_ROLE_IDS", []) or []
+
         embed = make_embed(
             title="Cấu hình Bot cho Server",
-            description="Trạng thái cấu hình hiện tại (`[OK]` hợp lệ • `[Chưa thấy]` không tồn tại trong server).",
+            description=(
+                "Cấu hình hiện tại được đồng bộ hai chiều giữa Discord `/config` và **Admin Web Dashboard (`/admin`)**."
+            ),
             color=Theme.PRIMARY,
             thumbnail=guild.icon.url if guild and guild.icon else None,
             requester=requester,
@@ -49,79 +137,72 @@ class ServerConfig(commands.Cog):
         embed.add_field(
             name="Kênh chức năng",
             value=(
-                f"**Log:** {self._fmt_channel(guild, config.LOG_CHANNEL_ID)}\n"
-                f"**Modmail / DM Dump:** {self._fmt_channel(guild, config.DM_DUMP_CHANNEL_ID)}\n"
-                f"**Hex Decode:** {self._fmt_channel(guild, config.HEX_CHANNEL_ID)}\n"
+                f"**Log chính:** {self._fmt_channel(guild, config.LOG_CHANNEL_ID)}\n"
+                f"**Mod Log:** {self._fmt_channel(guild, log_cfg.get('mod_log_channel_id', 0))}\n"
+                f"**Economy Log:** {self._fmt_channel(guild, log_cfg.get('economy_log_channel_id', 0))}\n"
+                f"**Modmail:** {self._fmt_channel(guild, config.DM_DUMP_CHANNEL_ID)}\n"
+                f"**Hex Decode:** {self._fmt_channel(guild, config.HEX_CHANNEL_ID)} • "
                 f"**Poketwo:** {self._fmt_channel(guild, config.POKETWO_CHANNEL_ID)}"
             ),
             inline=False,
         )
+        admin_roles_txt = ", ".join(f"<@&{rid}>" for rid in admin_roles) if admin_roles else "*(Chỉ Owner & Administrator)*"
         embed.add_field(
             name="Vai trò (Roles)",
             value=(
-                f"**Muted Role:** {self._fmt_role(guild, config.MUTED_ROLE_ID)}\n"
-                f"**Poketwo Ping:** {self._fmt_role(guild, config.POKETWO_PING_ROLE_ID)}"
+                f"**Muted:** {self._fmt_role(guild, config.MUTED_ROLE_ID)}\n"
+                f"**Poketwo Ping:** {self._fmt_role(guild, config.POKETWO_PING_ROLE_ID)}\n"
+                f"**Dashboard Admin:** {admin_roles_txt}"
             ),
             inline=True,
         )
+        enabled_flags = [k for k, v in flags.items() if v]
+        disabled_flags = [k for k, v in flags.items() if not v]
         embed.add_field(
-            name="Kênh đếm thành viên",
+            name="Tính năng (Feature Flags)",
             value=(
-                f"Online: {self._fmt_channel(guild, config.MEMBER_COUNTER_CHANNEL_IDS['online'])}\n"
-                f"Offline: {self._fmt_channel(guild, config.MEMBER_COUNTER_CHANNEL_IDS['offline'])}\n"
-                f"Idle: {self._fmt_channel(guild, config.MEMBER_COUNTER_CHANNEL_IDS['idle'])}\n"
-                f"DND: {self._fmt_channel(guild, config.MEMBER_COUNTER_CHANNEL_IDS['dnd'])}"
+                f"Đang bật ({len(enabled_flags)}): `{', '.join(enabled_flags[:8])}`\n"
+                + (f"Đang tắt ({len(disabled_flags)}): `{', '.join(disabled_flags)}`" if disabled_flags else "Tất cả đều đang bật")
             ),
             inline=True,
         )
-        dash_state = "Đang bật" if getattr(config, "DASHBOARD_ENABLED", True) else "Đang tắt"
-        dash_url = getattr(config, "DASHBOARD_PUBLIC_URL", "")
         embed.add_field(
-            name="Web Dashboard",
-            value=f"Trạng thái: **{dash_state}**\nPort: `{getattr(config, 'DASHBOARD_PORT', 14640)}` • URL: `{dash_url}`",
+            name="Economy & Casino",
+            value=(
+                f"Tiền tệ: **{eco.get('currency_name', 'Shiina Coin')} (`{eco.get('currency_symbol', 'SC')}`)**\n"
+                f"Chat: `{eco.get('msg_reward_min')}–{eco.get('msg_reward_max')}` / `{eco.get('msg_cooldown_sec')}s` • "
+                f"Voice: `{eco.get('voice_reward_per_min')}/phút` (tối thiểu `{eco.get('voice_min_humans')}` người)\n"
+                f"Daily: `{eco.get('daily_base')}` (+`{eco.get('daily_streak_bonus')}`/ngày) • "
+                f"Cược PvE: `{cas.get('min_bet'):,}–{cas.get('max_bet'):,}` • PvP Max: `{cas.get('pvp_max_bet'):,}` (Rake `{cas.get('pvp_house_rake_pct')}%`)"
+            ),
+            inline=False,
+        )
+        active_log_cats = [k for k, v in (log_cfg.get("categories") or {}).items() if v]
+        dash_url = str(getattr(config, "DASHBOARD_PUBLIC_URL", "")).rstrip("/")
+        embed.add_field(
+            name="Logging & Web Admin",
+            value=(
+                f"DB Log: **{'Bật' if log_cfg.get('db_enabled', True) else 'Tắt'}** • "
+                f"Discord Log: **{'Bật' if log_cfg.get('discord_enabled', True) else 'Tắt'}** • "
+                f"Lưu trữ: `{log_cfg.get('retention_days', 90)} ngày`\n"
+                f"Danh mục log bật: `{', '.join(active_log_cats) or 'Không có'}`\n"
+                f"Admin Panel: `{dash_url}/admin` *(dùng `/admin login` để đăng nhập)*"
+            ),
             inline=False,
         )
         return embed
 
-    def _set_channel_setting(self, setting: str, channel: disnake.abc.GuildChannel):
-        if setting == "log_channel":
-            config.set_setting("LOG_CHANNEL_ID", channel.id)
-        elif setting == "dm_dump_channel":
-            config.set_setting("DM_DUMP_CHANNEL_ID", channel.id)
-        elif setting == "hex_channel":
-            config.set_setting("HEX_CHANNEL_ID", channel.id)
-        elif setting == "poketwo_channel":
-            config.set_setting("POKETWO_CHANNEL_ID", channel.id)
-        elif setting == "online_channel":
-            config.MEMBER_COUNTER_CHANNEL_IDS["online"] = channel.id
-            config.set_setting("MEMBER_COUNTER_CHANNEL_IDS", config.MEMBER_COUNTER_CHANNEL_IDS)
-        elif setting == "offline_channel":
-            config.MEMBER_COUNTER_CHANNEL_IDS["offline"] = channel.id
-            config.set_setting("MEMBER_COUNTER_CHANNEL_IDS", config.MEMBER_COUNTER_CHANNEL_IDS)
-        elif setting == "idle_channel":
-            config.MEMBER_COUNTER_CHANNEL_IDS["idle"] = channel.id
-            config.set_setting("MEMBER_COUNTER_CHANNEL_IDS", config.MEMBER_COUNTER_CHANNEL_IDS)
-        elif setting == "dnd_channel":
-            config.MEMBER_COUNTER_CHANNEL_IDS["dnd"] = channel.id
-            config.set_setting("MEMBER_COUNTER_CHANNEL_IDS", config.MEMBER_COUNTER_CHANNEL_IDS)
-
-    def _set_role_setting(self, setting: str, role: disnake.Role):
-        if setting == "muted_role":
-            config.set_setting("MUTED_ROLE_ID", role.id)
-        elif setting == "poketwo_ping_role":
-            config.set_setting("POKETWO_PING_ROLE_ID", role.id)
-
-    @commands.slash_command(name="config", description="Cấu hình bot cho server")
+    @commands.slash_command(name="config", description="Cấu hình toàn bộ hệ thống bot cho server (Admin)")
     @commands.has_permissions(administrator=True)
     async def config_command(self, inter: disnake.ApplicationCommandInteraction):
         await inter.response.send_message(embed=self._current_config_embed(inter.guild, inter.author), ephemeral=True)
 
-    @config_command.sub_command(name="show", description="Xem cấu hình hiện tại")
+    @config_command.sub_command(name="show", description="Xem tổng quan cấu hình hiện tại")
     @commands.has_permissions(administrator=True)
     async def config_show(self, inter: disnake.ApplicationCommandInteraction):
         await inter.response.send_message(embed=self._current_config_embed(inter.guild, inter.author), ephemeral=True)
 
-    @config_command.sub_command(name="channel", description="Đặt channel cho setting")
+    @config_command.sub_command(name="channel", description="Gán kênh cho một chức năng")
     @commands.has_permissions(administrator=True)
     async def config_channel(
         self,
@@ -132,7 +213,9 @@ class ServerConfig(commands.Cog):
             description="Chọn kênh text hoặc voice",
         ),
     ):
-        self._set_channel_setting(setting, channel)
+        dotted = CHANNEL_SETTINGS[setting]
+        old_val, new_val = config.set_nested(dotted, channel.id)
+        await self._log_config_change(inter, dotted, old_val, new_val)
         embed = success_embed(
             "Đã cập nhật Channel Config",
             f"Thiết lập **`{setting}`** đã được gán cho {channel.mention}.",
@@ -140,7 +223,7 @@ class ServerConfig(commands.Cog):
         )
         await inter.response.send_message(embed=embed, ephemeral=True)
 
-    @config_command.sub_command(name="role", description="Đặt role cho setting")
+    @config_command.sub_command(name="role", description="Gán role cho một chức năng")
     @commands.has_permissions(administrator=True)
     async def config_role(
         self,
@@ -148,7 +231,9 @@ class ServerConfig(commands.Cog):
         setting: str = commands.Param(choices=list(ROLE_SETTINGS.keys())),
         role: disnake.Role = commands.Param(),
     ):
-        self._set_role_setting(setting, role)
+        dotted = ROLE_SETTINGS[setting]
+        old_val, new_val = config.set_nested(dotted, role.id)
+        await self._log_config_change(inter, dotted, old_val, new_val)
         embed = success_embed(
             "Đã cập nhật Role Config",
             f"Thiết lập **`{setting}`** đã được gán cho {role.mention}.",
@@ -156,13 +241,201 @@ class ServerConfig(commands.Cog):
         )
         await inter.response.send_message(embed=embed, ephemeral=True)
 
-    @config_command.sub_command(name="reset", description="Reset toàn bộ config về mặc định")
+    @config_command.sub_command(name="toggle", description="Bật hoặc tắt nhanh một module/tính năng")
     @commands.has_permissions(administrator=True)
-    async def config_reset(self, inter: disnake.ApplicationCommandInteraction):
-        config.reset_setting()
+    async def config_toggle(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        feature: str = commands.Param(choices=FEATURE_CHOICES, description="Tên tính năng"),
+        enabled: bool = commands.Param(description="True = Bật, False = Tắt"),
+    ):
+        dotted = f"FEATURE_FLAGS.{feature}"
+        old_val, new_val = config.set_nested(dotted, enabled)
+        await self._log_config_change(inter, dotted, old_val, new_val)
+        state = "ĐÃ BẬT" if new_val else "ĐÃ TẮT"
+        await inter.response.send_message(
+            embed=success_embed("Đã cập nhật Feature Flag", f"Tính năng **`{feature}`** hiện **{state}**.", requester=inter.author),
+            ephemeral=True,
+        )
+
+    @config_command.sub_command(name="economy", description="Chỉnh thông số hệ thống Economy")
+    @commands.has_permissions(administrator=True)
+    async def config_economy(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        setting: str = commands.Param(choices=ECONOMY_SETTING_CHOICES, description="Tham số Economy"),
+        value: str = commands.Param(description="Giá trị mới"),
+    ):
+        dotted = f"ECONOMY_CONFIG.{setting}"
+        try:
+            old_val, new_val = config.set_nested(dotted, value)
+        except ValueError as exc:
+            await send_error(inter, str(exc), title="Giá trị không hợp lệ")
+            return
+        await self._log_config_change(inter, dotted, old_val, new_val)
+        await inter.response.send_message(
+            embed=success_embed(
+                "Đã cập nhật Economy Config",
+                f"**`{setting}`**: `{old_val}` -> **`{new_val}`**",
+                requester=inter.author,
+            ),
+            ephemeral=True,
+        )
+
+    @config_command.sub_command(name="casino", description="Chỉnh thông số hoặc bật/tắt trò chơi Casino")
+    @commands.has_permissions(administrator=True)
+    async def config_casino(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        setting: str = commands.Param(choices=CASINO_SETTING_CHOICES, description="Tham số Casino hoặc games.<tên>"),
+        value: str = commands.Param(description="Giá trị mới (số hoặc true/false)"),
+    ):
+        dotted = f"CASINO_CONFIG.{setting}"
+        try:
+            old_val, new_val = config.set_nested(dotted, value)
+        except ValueError as exc:
+            await send_error(inter, str(exc), title="Giá trị không hợp lệ")
+            return
+        await self._log_config_change(inter, dotted, old_val, new_val)
+        await inter.response.send_message(
+            embed=success_embed(
+                "Đã cập nhật Casino Config",
+                f"**`{setting}`**: `{old_val}` -> **`{new_val}`**",
+                requester=inter.author,
+            ),
+            ephemeral=True,
+        )
+
+    @config_command.sub_command(name="logging", description="Bật/tắt một danh mục Log (message, member, moderation, voice, ...)")
+    @commands.has_permissions(administrator=True)
+    async def config_logging(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        category: str = commands.Param(choices=LOG_CATEGORY_CHOICES, description="Danh mục Log"),
+        enabled: bool = commands.Param(description="True = Bật, False = Tắt"),
+    ):
+        dotted = f"LOGGING_CONFIG.categories.{category}"
+        old_val, new_val = config.set_nested(dotted, enabled)
+        await self._log_config_change(inter, dotted, old_val, new_val)
+        state = "ĐÃ BẬT" if new_val else "ĐÃ TẮT"
+        await inter.response.send_message(
+            embed=success_embed("Đã cập nhật Logging Config", f"Danh mục log **`{category}`** hiện **{state}**.", requester=inter.author),
+            ephemeral=True,
+        )
+
+    @config_command.sub_command(name="log_ignore", description="Thêm hoặc gỡ kênh khỏi danh sách bỏ qua ghi log")
+    @commands.has_permissions(administrator=True)
+    async def config_log_ignore(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        action: str = commands.Param(choices=["add", "remove"], description="Thêm hoặc gỡ"),
+        channel: disnake.abc.GuildChannel = commands.Param(description="Kênh áp dụng"),
+    ):
+        current = list(config.get_nested("LOGGING_CONFIG.ignored_channel_ids", []) or [])
+        if action == "add" and channel.id not in current:
+            current.append(channel.id)
+        elif action == "remove" and channel.id in current:
+            current.remove(channel.id)
+        old_val, new_val = config.set_nested("LOGGING_CONFIG.ignored_channel_ids", current)
+        await self._log_config_change(inter, "LOGGING_CONFIG.ignored_channel_ids", old_val, new_val)
+        verb = "đã thêm vào" if action == "add" else "đã gỡ khỏi"
+        await inter.response.send_message(
+            embed=success_embed("Đã cập nhật kênh bỏ qua Log", f"{channel.mention} {verb} danh sách bỏ qua log.", requester=inter.author),
+            ephemeral=True,
+        )
+
+    @config_command.sub_command(name="admin_role", description="Thêm hoặc gỡ Role được phép đăng nhập Admin Web Dashboard")
+    @commands.has_permissions(administrator=True)
+    async def config_admin_role(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        action: str = commands.Param(choices=["add", "remove"], description="Thêm hoặc gỡ Role"),
+        role: disnake.Role = commands.Param(description="Role quản trị Dashboard"),
+    ):
+        current = list(config.get_setting("ADMIN_ROLE_IDS", []) or [])
+        if action == "add" and role.id not in current:
+            current.append(role.id)
+        elif action == "remove" and role.id in current:
+            current.remove(role.id)
+        old_val, new_val = config.set_nested("ADMIN_ROLE_IDS", current)
+        await self._log_config_change(inter, "ADMIN_ROLE_IDS", old_val, new_val)
+        verb = "đã được cấp quyền" if action == "add" else "đã bị thu hồi quyền"
+        await inter.response.send_message(
+            embed=success_embed("Đã cập nhật Admin Role", f"Vai trò {role.mention} {verb} đăng nhập Admin Dashboard.", requester=inter.author),
+            ephemeral=True,
+        )
+
+    @config_command.sub_command(name="truong_word", description="Xem, thêm hoặc xóa từ khóa bộ đếm 'chửi trường'")
+    @commands.has_permissions(administrator=True)
+    async def config_truong_word(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        action: str = commands.Param(choices=["list", "add", "remove"], description="Thao tác"),
+        word: str = commands.Param(default="", description="Từ khóa cần thêm/xóa"),
+    ):
+        words = list(config.get_setting("TRUONG_WORDS", []) or [])
+        if action == "list":
+            body = ", ".join(f"`{w}`" for w in words) if words else "*(Danh sách trống)*"
+            await inter.response.send_message(
+                embed=info_embed(f"Danh sách từ khóa ({len(words)})", truncate(body, 3500), requester=inter.author),
+                ephemeral=True,
+            )
+            return
+
+        cleaned = word.strip()
+        if not cleaned:
+            await send_error(inter, "Vui lòng nhập từ khóa.")
+            return
+
+        if action == "add":
+            if any(w.lower() == cleaned.lower() for w in words):
+                await send_error(inter, f"Từ khóa `{cleaned}` đã tồn tại.")
+                return
+            words.append(cleaned)
+        else:
+            words = [w for w in words if w.lower() != cleaned.lower()]
+
+        old_val, new_val = config.set_nested("TRUONG_WORDS", words)
+        await self._log_config_change(inter, "TRUONG_WORDS", len(old_val), len(new_val))
+        await inter.response.send_message(
+            embed=success_embed(
+                "Đã cập nhật từ khóa",
+                f"Đã {'thêm' if action == 'add' else 'xóa'} `{cleaned}`. Tổng cộng hiện có **{len(new_val)}** từ khóa.",
+                requester=inter.author,
+            ),
+            ephemeral=True,
+        )
+
+    @config_command.sub_command(name="reset", description="Reset một nhóm cấu hình hoặc toàn bộ về mặc định")
+    @commands.has_permissions(administrator=True)
+    async def config_reset(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        section: str = commands.Param(
+            default="all",
+            choices=["all", "ECONOMY_CONFIG", "CASINO_CONFIG", "LOGGING_CONFIG", "FEATURE_FLAGS"],
+            description="Nhóm cấu hình muốn đặt lại",
+        ),
+    ):
+        target = None if section == "all" else section
+        changes = config.reset_setting(target)
+        await emit_log(
+            self.bot,
+            guild_id=inter.guild.id if inter.guild else config.GUILD_ID,
+            category="config",
+            action="config_reset",
+            level="warn",
+            source="discord",
+            actor=inter.author,
+            channel=inter.channel,
+            title=f"Reset cấu hình ({section})",
+            summary=f"{inter.author.display_name} đã reset cấu hình `{section}` ({len(changes)} thay đổi).",
+            details={"section": section, "changes_count": len(changes)},
+            respect_ignore_user=False,
+        )
         embed = success_embed(
             "Đã đặt lại cấu hình",
-            "Toàn bộ cấu hình server đã được khôi phục về mặc định.",
+            f"Nhóm cấu hình **`{section}`** đã được khôi phục về mặc định.",
             requester=inter.author,
         )
         await inter.response.send_message(embed=embed, ephemeral=True)
@@ -171,6 +444,13 @@ class ServerConfig(commands.Cog):
     @config_show.error
     @config_channel.error
     @config_role.error
+    @config_toggle.error
+    @config_economy.error
+    @config_casino.error
+    @config_logging.error
+    @config_log_ignore.error
+    @config_admin_role.error
+    @config_truong_word.error
     @config_reset.error
     async def config_error(self, inter: disnake.ApplicationCommandInteraction, error):
         if isinstance(error, commands.MissingPermissions):
