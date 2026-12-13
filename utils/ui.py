@@ -46,6 +46,12 @@ COMMAND_ALIASES: dict[str, list[str]] = {
     "forceend": ["endtok"],
     "modmail": ["mm"],
     "sync_history": ["backfill"],
+    "balance": ["bal", "wallet"],
+    "richest": ["ecotop"],
+    "inventory": ["inv"],
+    "blackjack": ["bj"],
+    "coinflip": ["cf"],
+    "russian_roulette": ["rr"],
 }
 
 ALIAS_TO_PRIMARY: dict[str, str] = {

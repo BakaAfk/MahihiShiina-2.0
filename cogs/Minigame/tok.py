@@ -5,6 +5,10 @@ import time
 import disnake
 from disnake.ext import commands
 
+import config
+from cogs.Casino.game_logic import apply_house_rake, check_casino_allowed
+from utils.audit_logger import emit_log
+from utils.economy_db import EconomyError, fmt_coins, get_economy_db
 from utils.ui import Theme, make_embed, send_error, success_embed, warning_embed
 
 # Active games per channel_id -> set of player IDs
@@ -44,11 +48,12 @@ class TokChallengeView(disnake.ui.View):
     async def accept_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
         self.accepted = True
         self._disable_all()
+        bet_text = fmt_coins(self.bet) if self.bet > 0 else "Giao hữu (0)"
         embed = make_embed(
             title="Tower of Karma — Đã Chấp Nhận",
             description=(
                 f"{self.opponent.mention} đã nhận lời thách đấu của {self.challenger.mention}.\n"
-                f"Tiền cược: **`{self.bet:,}`** • Hãy kiểm tra **DM** để chọn bí mật số hạt đậu (`1–10`)."
+                f"Tiền cược: **{bet_text}** • Hãy kiểm tra **DM** để chọn bí mật số hạt đậu (`1–10`)."
             ),
             color=Theme.SUCCESS,
         )
@@ -69,10 +74,11 @@ class TokChallengeView(disnake.ui.View):
 
 
 class TowerOfKarma(commands.Cog):
-    """Tower of Karma gambling game"""
+    """Tower of Karma PvP gambling game integrated with the server Economy."""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self.db = get_economy_db()
         if not hasattr(bot, "tok_dm_users"):
             bot.tok_dm_users = set()
 
@@ -101,7 +107,11 @@ class TowerOfKarma(commands.Cog):
             task.cancel()
         active_games.pop(channel_id, None)
         await inter.response.send_message(
-            embed=success_embed("Đã kết thúc trận đấu", "Trận **Tower of Karma** đã bị dừng cưỡng bức.", requester=inter.author)
+            embed=success_embed(
+                "Đã kết thúc trận đấu",
+                "Trận **Tower of Karma** đã bị dừng cưỡng bức (nếu có tiền cược đang khóa sẽ được hoàn lại 100%).",
+                requester=inter.author,
+            )
         )
 
     @commands.slash_command(name="forceend", description="Kết thúc khẩn cấp trận Tower of Karma trong kênh")
@@ -112,12 +122,12 @@ class TowerOfKarma(commands.Cog):
     async def endtok(self, inter: disnake.ApplicationCommandInteraction):
         await self._run_forceend(inter)
 
-    @commands.slash_command(name="tok", description="Thách đấu minigame Tower of Karma (2 người)")
+    @commands.slash_command(name="tok", description="Thách đấu minigame Tower of Karma PvP (cược coin thật hoặc 0 để giao hữu)")
     async def tok(
         self,
         inter: disnake.ApplicationCommandInteraction,
         member: disnake.Member = commands.Param(description="Người chơi thứ 2"),
-        bet: int = commands.Param(default=100, description="Số tiền cược", ge=1),
+        bet: int = commands.Param(default=100, description="Số coin đặt cược mỗi người (nhập 0 để chơi giao hữu)", ge=0),
     ):
         channel_id = inter.channel.id
         if channel_id in active_games:
@@ -136,8 +146,27 @@ class TowerOfKarma(commands.Cog):
             )
             return
 
+        if bet > 0:
+            err = check_casino_allowed(inter, mode="pvp", game_key="tok", bet=bet, allow_zero_bet=True)
+            if err:
+                await send_error(inter, err)
+                return
+            w1, w2 = await asyncio.to_thread(
+                lambda: (self.db.get_wallet(inter.guild.id, inter.author.id), self.db.get_wallet(inter.guild.id, member.id))
+            )
+            if w1["balance"] < bet:
+                await send_error(inter, f"Ví bạn không đủ **{fmt_coins(bet)}** (hiện có {fmt_coins(w1['balance'])}).")
+                return
+            if w2["balance"] < bet:
+                await send_error(inter, f"Ví của {member.mention} không đủ **{fmt_coins(bet)}** để nhận kèo.")
+                return
+
         active_games[channel_id] = {inter.author.id, member.id}
         deadline = int(time.time() + 30)
+
+        net_pot, _ = apply_house_rake(bet * 2) if bet > 0 else (0, 0)
+        bet_label = fmt_coins(bet) if bet > 0 else "Giao hữu (0)"
+        pot_label = fmt_coins(net_pot) if bet > 0 else "Danh dự"
 
         challenge_embed = make_embed(
             title="Lời Thách Đấu — Tower of Karma",
@@ -149,8 +178,8 @@ class TowerOfKarma(commands.Cog):
             thumbnail=member.display_avatar.url,
             requester=inter.author,
         )
-        challenge_embed.add_field(name="Mức cược", value=f"**`{bet:,}`**", inline=True)
-        challenge_embed.add_field(name="Thưởng tối đa", value=f"**`{int(bet * 1.2):,}`** (+20% bonus)", inline=True)
+        challenge_embed.add_field(name="Mức cược mỗi bên", value=f"**{bet_label}**", inline=True)
+        challenge_embed.add_field(name="Thưởng người thắng", value=f"**{pot_label}**", inline=True)
 
         view = TokChallengeView(inter.author, member, bet)
         await inter.response.send_message(content=member.mention, embed=challenge_embed, view=view)
@@ -158,6 +187,48 @@ class TowerOfKarma(commands.Cog):
 
         task = asyncio.create_task(self.tower_of_karma(inter.channel, inter.author, member, bet, view, challenge_msg))
         game_tasks[channel_id] = task
+
+    async def _settle_winner(
+        self,
+        guild_id: int,
+        channel: disnake.TextChannel,
+        match_id: int | None,
+        winner: disnake.Member,
+        loser: disnake.Member,
+        bet: int,
+        reason_detail: str,
+    ) -> str:
+        if match_id is None or bet <= 0:
+            return "Trận giao hữu (không cược coin)."
+        net_pot, rake = apply_house_rake(bet * 2)
+        await asyncio.to_thread(
+            self.db.escrow_settle,
+            guild_id,
+            match_id,
+            "tok",
+            payouts={winner.id: net_pot},
+            winner_ids=[winner.id],
+            house_rake=rake,
+            details={"reason": reason_detail},
+        )
+        big_threshold = int(config.get_nested("CASINO_CONFIG.big_win_log_threshold", 5000) or 5000)
+        if net_pot >= big_threshold:
+            await emit_log(
+                self.bot,
+                guild_id=guild_id,
+                category="economy",
+                action="tok_win",
+                level="info",
+                actor=winner,
+                target=loser,
+                channel=channel,
+                title="Chiến thắng Tower of Karma",
+                summary=f"{winner.display_name} thắng {fmt_coins(net_pot)} trước {loser.display_name} tại /tok.",
+                details={"bet": bet, "net_pot": net_pot, "rake": rake},
+                respect_ignore_user=False,
+            )
+        rake_note = f" *(phí sàn {fmt_coins(rake)})*" if rake > 0 else ""
+        return f"nhận **{fmt_coins(net_pot)}**{rake_note}"
 
     async def tower_of_karma(
         self,
@@ -169,6 +240,10 @@ class TowerOfKarma(commands.Cog):
         challenge_msg: disnake.Message,
     ):
         channel_id = channel.id
+        guild_id = channel.guild.id
+        match_id: int | None = None
+        settled = False
+
         try:
             await challenge_view.wait()
             if challenge_view.accepted is not True:
@@ -184,6 +259,18 @@ class TowerOfKarma(commands.Cog):
                     except disnake.HTTPException:
                         await channel.send(embed=timeout_embed)
                 return
+
+            # Atomically lock bets in escrow once accepted
+            if bet > 0:
+                try:
+                    match_id = await asyncio.to_thread(
+                        self.db.escrow_lock, guild_id, "tok", bet, [p1.id, p2.id]
+                    )
+                except EconomyError as exc:
+                    await channel.send(
+                        embed=self._game_embed("Không thể khóa tiền cược", f"{exc}\nTrận đấu đã bị hủy.", color=Theme.ERROR)
+                    )
+                    return
 
             players = {
                 p1.id: {"user": p1, "beans": 0, "guesses_left": 2, "name": p1.display_name},
@@ -264,23 +351,32 @@ class TowerOfKarma(commands.Cog):
                         guess = int(msg.content.strip())
                         player_beans = players[current_turn]["beans"]
                         if guess < player_beans or guess > (player_beans + 10):
-                            winner = p2.id if current_turn == p1.id else p1.id
+                            winner_id = p2.id if current_turn == p1.id else p1.id
+                            reward_txt = await self._settle_winner(
+                                guild_id, channel, match_id, players[winner_id]["user"], players[current_turn]["user"], bet, "invalid_guess_exchange"
+                            )
+                            settled = True
                             await channel.send(
                                 embed=self._game_embed(
                                     f"Round {round_num} • Đoán Không Hợp Lệ",
                                     f"**{players[current_turn]['name']}** đoán **`{guess}`** (vượt phạm vi hợp lệ) và thua ngay lập tức.\n\n"
-                                    f"Người thắng: **{players[winner]['name']}** — nhận **`{int(bet * 1.2):,}`** *(cược + 20% bonus)*.\n"
+                                    f"Người thắng: **{players[winner_id]['name']}** — {reward_txt}.\n"
                                     f"Tổng số đậu thực tế: **`{total_beans}`**",
                                     color=Theme.GOLD,
                                 )
                             )
                             return
                         if guess == total_beans:
+                            loser_id = p2.id if current_turn == p1.id else p1.id
+                            reward_txt = await self._settle_winner(
+                                guild_id, channel, match_id, players[current_turn]["user"], players[loser_id]["user"], bet, "exact_exchange"
+                            )
+                            settled = True
                             await channel.send(
                                 embed=self._game_embed(
                                     f"Round {round_num} • Chiến Thắng",
                                     f"**{players[current_turn]['name']}** đoán chính xác **`{guess}`** hạt đậu.\n\n"
-                                    f"Phần thưởng: **`{int(bet * 1.2):,}`** *(cược + 20% bonus)*",
+                                    f"Phần thưởng: {reward_txt}",
                                     color=Theme.GOLD,
                                 )
                             )
@@ -383,12 +479,16 @@ class TowerOfKarma(commands.Cog):
 
                             player_beans = players[pid]["beans"]
                             if guess < player_beans or guess > (player_beans + 10):
-                                winner = p2.id if pid == p1.id else p1.id
+                                winner_id = p2.id if pid == p1.id else p1.id
+                                reward_txt = await self._settle_winner(
+                                    guild_id, channel, match_id, players[winner_id]["user"], players[pid]["user"], bet, "invalid_guess_phase"
+                                )
+                                settled = True
                                 await channel.send(
                                     embed=self._game_embed(
                                         f"Round {round_num} • Đoán Không Hợp Lệ",
                                         f"**{players[pid]['name']}** đoán **`{guess}`** (vượt phạm vi hợp lệ) và thua ngay lập tức.\n\n"
-                                        f"Người thắng: **{players[winner]['name']}** — nhận **`{int(bet * 1.2):,}`**.\n"
+                                        f"Người thắng: **{players[winner_id]['name']}** — {reward_txt}.\n"
                                         f"Tổng số đậu thực tế: **`{total_beans}`**",
                                         color=Theme.GOLD,
                                     )
@@ -397,11 +497,16 @@ class TowerOfKarma(commands.Cog):
 
                             players[pid]["guesses_left"] -= 1
                             if guess == total_beans:
+                                loser_id = p2.id if pid == p1.id else p1.id
+                                reward_txt = await self._settle_winner(
+                                    guild_id, channel, match_id, players[pid]["user"], players[loser_id]["user"], bet, "exact_guess_phase"
+                                )
+                                settled = True
                                 await channel.send(
                                     embed=self._game_embed(
                                         f"Round {round_num} • Chiến Thắng",
                                         f"**{players[pid]['name']}** đoán chính xác **`{guess}`** trong Guessing Phase.\n\n"
-                                        f"Phần thưởng: **`{bet:,}`**",
+                                        f"Phần thưởng: {reward_txt}",
                                         color=Theme.GOLD,
                                     )
                                 )
@@ -419,10 +524,11 @@ class TowerOfKarma(commands.Cog):
                         guessing_phase = False
 
                 if all(players[pid]["guesses_left"] == 0 for pid in players):
+                    refund_note = f"\nĐã hoàn lại **{fmt_coins(bet)}** cho mỗi người." if match_id else ""
                     await channel.send(
                         embed=self._game_embed(
                             "Kết quả: Hòa",
-                            f"Cả hai người chơi đều đã hết lượt đoán.\nTổng số đậu thực tế là **`{total_beans}`**.",
+                            f"Cả hai người chơi đều đã hết lượt đoán.\nTổng số đậu thực tế là **`{total_beans}`**.{refund_note}",
                             color=Theme.WARNING,
                         )
                     )
@@ -430,24 +536,31 @@ class TowerOfKarma(commands.Cog):
 
                 round_num += 1
                 if round_num > 10:
+                    refund_note = f"\nĐã hoàn lại **{fmt_coins(bet)}** cho mỗi người." if match_id else ""
                     await channel.send(
                         embed=self._game_embed(
                             "Kết quả: Hòa",
-                            f"Trận đấu đã vượt quá 10 round.\nTổng số đậu thực tế là **`{total_beans}`**.",
+                            f"Trận đấu đã vượt quá 10 round.\nTổng số đậu thực tế là **`{total_beans}`**.{refund_note}",
                             color=Theme.WARNING,
                         )
                     )
                     break
 
         except asyncio.CancelledError:
+            refund_note = f" Đã hoàn lại **{fmt_coins(bet)}** cho mỗi người." if match_id and not settled else ""
             await channel.send(
-                embed=self._game_embed("Đã Dừng Trận Đấu", "Trận đấu đã được kết thúc bởi `/forceend`.", color=Theme.WARNING)
+                embed=self._game_embed("Đã Dừng Trận Đấu", f"Trận đấu đã được kết thúc bởi `/forceend`.{refund_note}", color=Theme.WARNING)
             )
         except Exception as exc:
             await channel.send(
                 embed=self._game_embed("Lỗi Hệ Thống", f"Đã xảy ra lỗi ngoài ý muốn: `{exc}`", color=Theme.ERROR)
             )
         finally:
+            if match_id is not None and not settled:
+                try:
+                    await asyncio.to_thread(self.db.escrow_refund, guild_id, match_id, "tok", reason="ended_without_winner")
+                except Exception as exc:
+                    print(f"[Tower of Karma] Lỗi hoàn tiền escrow match #{match_id}: {exc}")
             self.bot.tok_dm_users.discard(p1.id)
             self.bot.tok_dm_users.discard(p2.id)
             active_games.pop(channel_id, None)
