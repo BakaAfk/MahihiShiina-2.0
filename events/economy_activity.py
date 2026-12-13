@@ -1,0 +1,202 @@
+"""Live activity -> Economy coin reward engine (messages, voice, reactions).
+
+Strictly rewards live activity starting from when the system is enabled (never backfilled history).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import random
+import time
+
+import disnake
+from disnake.ext import commands, tasks
+
+import config
+from utils.economy_db import get_economy_db
+
+
+class EconomyActivityEngine(commands.Cog):
+    """Awards economy currency for genuine live member activity with anti-spam cooldowns."""
+
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        self.db = get_economy_db()
+        # (guild_id, user_id) -> last_reward_ts
+        self._msg_cooldowns: dict[tuple[int, int], float] = {}
+        self._react_cooldowns: dict[tuple[int, int], float] = {}
+        self.voice_reward_loop.start()
+
+    def cog_unload(self):
+        self.voice_reward_loop.cancel()
+
+    def _is_member_or_channel_ignored(
+        self,
+        *,
+        channel_id: int | None,
+        member: disnake.Member | None,
+        eco_cfg: dict,
+    ) -> bool:
+        ignored_channels = set(int(x) for x in (eco_cfg.get("ignored_channel_ids") or []) if x)
+        if channel_id and int(channel_id) in ignored_channels:
+            return True
+        if member is not None:
+            ignored_roles = set(int(x) for x in (eco_cfg.get("ignored_role_ids") or []) if x)
+            if ignored_roles and any(r.id in ignored_roles for r in member.roles):
+                return True
+        return False
+
+    @commands.Cog.listener()
+    async def on_message(self, message: disnake.Message):
+        if message.author.bot or message.guild is None:
+            return
+        if not config.is_feature_enabled("economy", True):
+            return
+
+        eco_cfg = config.get_setting("ECONOMY_CONFIG", {}) or {}
+        r_min = int(eco_cfg.get("msg_reward_min", 8))
+        r_max = int(eco_cfg.get("msg_reward_max", 15))
+        if r_max <= 0:
+            return
+
+        min_chars = int(eco_cfg.get("msg_min_chars", 5))
+        content = (message.content or "").strip()
+        if len(content) < min_chars and not message.attachments:
+            return
+
+        member = message.author if isinstance(message.author, disnake.Member) else None
+        channel_id = message.channel.parent_id if isinstance(message.channel, disnake.Thread) else message.channel.id
+        if self._is_member_or_channel_ignored(channel_id=channel_id, member=member, eco_cfg=eco_cfg):
+            return
+
+        cooldown = max(5, int(eco_cfg.get("msg_cooldown_sec", 60)))
+        key = (message.guild.id, message.author.id)
+        now = time.time()
+        last = self._msg_cooldowns.get(key, 0.0)
+        if (now - last) < cooldown:
+            return
+        self._msg_cooldowns[key] = now
+
+        amount = random.randint(min(r_min, r_max), max(r_min, r_max))
+        if amount <= 0:
+            return
+
+        try:
+            await asyncio.to_thread(
+                self.db.credit,
+                message.guild.id,
+                message.author.id,
+                amount,
+                tx_type="activity_chat",
+                source="chat",
+                is_activity=True,
+                record_tx=False,  # Keep transactions table lean; totals tracked in wallets.total_earned_activity
+            )
+        except Exception as exc:
+            print(f"[EconomyActivity] Lỗi cộng coin chat: {exc}")
+
+    @commands.Cog.listener()
+    async def on_raw_reaction_add(self, payload: disnake.RawReactionActionEvent):
+        if payload.guild_id is None:
+            return
+        if payload.member and payload.member.bot:
+            return
+        if not config.is_feature_enabled("economy", True):
+            return
+
+        eco_cfg = config.get_setting("ECONOMY_CONFIG", {}) or {}
+        reward = int(eco_cfg.get("reaction_reward", 2))
+        if reward <= 0:
+            return
+
+        if self._is_member_or_channel_ignored(channel_id=payload.channel_id, member=payload.member, eco_cfg=eco_cfg):
+            return
+
+        cooldown = max(5, int(eco_cfg.get("reaction_cooldown_sec", 30)))
+        key = (payload.guild_id, payload.user_id)
+        now = time.time()
+        if (now - self._react_cooldowns.get(key, 0.0)) < cooldown:
+            return
+        self._react_cooldowns[key] = now
+
+        try:
+            await asyncio.to_thread(
+                self.db.credit,
+                payload.guild_id,
+                payload.user_id,
+                reward,
+                tx_type="activity_reaction",
+                source="reaction",
+                is_activity=True,
+                record_tx=False,
+            )
+        except Exception as exc:
+            print(f"[EconomyActivity] Lỗi cộng coin reaction: {exc}")
+
+    @tasks.loop(minutes=1)
+    async def voice_reward_loop(self):
+        if not config.is_feature_enabled("economy", True):
+            return
+
+        eco_cfg = config.get_setting("ECONOMY_CONFIG", {}) or {}
+        per_min = int(eco_cfg.get("voice_reward_per_min", 5))
+        if per_min <= 0:
+            return
+
+        min_humans = max(1, int(eco_cfg.get("voice_min_humans", 2)))
+        stream_mult = max(1.0, float(eco_cfg.get("voice_stream_multiplier", 1.5)))
+        ignored_channels = set(int(x) for x in (eco_cfg.get("ignored_channel_ids") or []) if x)
+        ignored_roles = set(int(x) for x in (eco_cfg.get("ignored_role_ids") or []) if x)
+
+        awards: list[tuple[int, int, int]] = []
+        for guild in self.bot.guilds:
+            afk_id = guild.afk_channel.id if guild.afk_channel else None
+            for vc in list(guild.voice_channels) + list(getattr(guild, "stage_channels", [])):
+                if (afk_id and vc.id == afk_id) or vc.id in ignored_channels:
+                    continue
+                eligible: list[disnake.Member] = []
+                for m in vc.members:
+                    if m.bot:
+                        continue
+                    if m.voice and (m.voice.self_deaf or m.voice.deaf):
+                        continue
+                    if ignored_roles and any(r.id in ignored_roles for r in m.roles):
+                        continue
+                    eligible.append(m)
+
+                if len(eligible) < min_humans:
+                    continue
+
+                for m in eligible:
+                    is_streaming = bool(m.voice and m.voice.self_stream)
+                    amt = int(round(per_min * stream_mult)) if is_streaming else per_min
+                    if amt > 0:
+                        awards.append((guild.id, m.id, amt))
+
+        if not awards:
+            return
+
+        def _apply_batch():
+            for g_id, u_id, amt in awards:
+                self.db.credit(
+                    g_id,
+                    u_id,
+                    amt,
+                    tx_type="activity_voice",
+                    source="voice",
+                    is_activity=True,
+                    record_tx=False,
+                )
+
+        try:
+            await asyncio.to_thread(_apply_batch)
+        except Exception as exc:
+            print(f"[EconomyActivity] Lỗi cộng coin voice: {exc}")
+
+    @voice_reward_loop.before_loop
+    async def before_voice_reward_loop(self):
+        await self.bot.wait_until_ready()
+
+
+def setup(bot: commands.Bot):
+    bot.add_cog(EconomyActivityEngine(bot))

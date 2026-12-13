@@ -1,0 +1,641 @@
+"""Economy slash commands: balance, daily, work, deposit, withdraw, pay, rob, richest, history, eco-admin."""
+
+from __future__ import annotations
+
+import asyncio
+import random
+import time
+
+import disnake
+from disnake.ext import commands
+
+import config
+from utils.audit_logger import emit_log
+from utils.economy_db import (
+    CooldownError,
+    EconomyError,
+    InsufficientFundsError,
+    currency_name,
+    fmt_coins,
+    get_economy_db,
+)
+from utils.ui import (
+    EmbedPaginatorView,
+    Theme,
+    chunk_items,
+    format_duration,
+    info_embed,
+    make_embed,
+    rank_label,
+    send_error,
+    success_embed,
+    warning_embed,
+)
+
+WORK_SCENARIOS = [
+    "bảo trì máy chủ Wispbyte",
+    "dọn dẹp sảnh casino",
+    "pha cà phê cho thành viên trong voice",
+    "kéo hạng maimai giúp bạn bè",
+    "kiểm tra sổ sách ngân hàng server",
+    "ship trà sữa xuyên đêm",
+    "phát bài ở bàn Blackjack",
+    "sửa lỗi bot lúc 2 giờ sáng",
+    "canh gác kênh chat khỏi spam",
+    "tổ chức giải đấu mini cuối tuần",
+]
+
+
+def _parse_amount(raw: str, available: int) -> int:
+    text = str(raw or "").strip().lower().replace(",", "").replace(".", "")
+    if text in ("all", "max", "het", "hết"):
+        return available
+    if text in ("half", "nua", "nửa"):
+        return available // 2
+    try:
+        val = int(text)
+    except ValueError as exc:
+        raise EconomyError("Số tiền không hợp lệ. Nhập số nguyên dương, `all`, hoặc `half`.") from exc
+    if val <= 0:
+        raise EconomyError("Số tiền phải lớn hơn 0.")
+    return val
+
+
+class EconomyCommands(commands.Cog):
+    """Activity-based Economy commands."""
+
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        self.db = get_economy_db()
+
+    async def _ensure_enabled(self, inter: disnake.ApplicationCommandInteraction) -> bool:
+        if inter.guild is None:
+            await send_error(inter, "Lệnh Economy chỉ sử dụng trong server.")
+            return False
+        if not config.is_feature_enabled("economy", True):
+            await send_error(inter, "Hệ thống Economy hiện đang tạm tắt trong cấu hình server.", title="Tính năng đang tắt")
+            return False
+        return True
+
+    async def _run_balance(self, inter: disnake.ApplicationCommandInteraction, member: disnake.Member | None):
+        if not await self._ensure_enabled(inter):
+            return
+        target = member or inter.author
+        if target.bot:
+            await send_error(inter, "Bot không có ví tiền.")
+            return
+
+        wallet, rank = await asyncio.to_thread(
+            lambda: (self.db.get_wallet(inter.guild.id, target.id), self.db.get_user_rank(inter.guild.id, target.id))
+        )
+        net_casino = wallet["casino_net"]
+        net_sign = "+" if net_casino > 0 else ""
+
+        embed = make_embed(
+            title=f"Ví {currency_name()} — {target.display_name}",
+            description=(
+                f"Xếp hạng tài sản: **{rank_label(rank) if rank else 'Chưa xếp hạng'}** • "
+                f"Chuỗi điểm danh: **{wallet['daily_streak']} ngày**"
+            ),
+            color=Theme.GOLD,
+            author=target,
+            thumbnail=target.display_avatar.url,
+            requester=inter.author,
+        )
+        embed.add_field(name="Ví tiền mặt", value=f"**{fmt_coins(wallet['balance'])}**", inline=True)
+        embed.add_field(name="Ngân hàng (An toàn)", value=f"**{fmt_coins(wallet['bank'])}**", inline=True)
+        embed.add_field(name="Tổng tài sản", value=f"**{fmt_coins(wallet['net_worth'])}**", inline=True)
+        embed.add_field(
+            name="Thu nhập từ Activity",
+            value=f"**{fmt_coins(wallet['total_earned_activity'])}**\n*(Chat, Voice, Reaction, Daily, Work)*",
+            inline=True,
+        )
+        embed.add_field(
+            name="Thống kê Casino",
+            value=(
+                f"Số ván: **{wallet['games_played']:,}** • Thắng: **{wallet['win_rate']:.1f}%**\n"
+                f"Tổng cược: `{fmt_coins(wallet['total_wagered'])}` • Lãi/lỗ: `{net_sign}{fmt_coins(net_casino)}`"
+            ),
+            inline=True,
+        )
+        await inter.response.send_message(embed=embed)
+
+    @commands.slash_command(name="balance", description="Xem số dư ví, ngân hàng và thống kê Economy")
+    async def balance(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        member: disnake.Member = commands.Param(default=None, description="Thành viên muốn xem (bỏ trống = chính bạn)"),
+    ):
+        await self._run_balance(inter, member)
+
+    @commands.slash_command(name="bal", description="Alias của /balance — Xem số dư ví tiền")
+    async def bal(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        member: disnake.Member = commands.Param(default=None, description="Thành viên muốn xem"),
+    ):
+        await self._run_balance(inter, member)
+
+    @commands.slash_command(name="wallet", description="Alias của /balance — Xem ví tiền")
+    async def wallet(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        member: disnake.Member = commands.Param(default=None, description="Thành viên muốn xem"),
+    ):
+        await self._run_balance(inter, member)
+
+    @commands.slash_command(name="daily", description="Điểm danh hằng ngày nhận coin và tích chuỗi streak")
+    async def daily(self, inter: disnake.ApplicationCommandInteraction):
+        if not await self._ensure_enabled(inter):
+            return
+        eco_cfg = config.get_setting("ECONOMY_CONFIG", {}) or {}
+        try:
+            res = await asyncio.to_thread(
+                self.db.claim_daily,
+                inter.guild.id,
+                inter.author.id,
+                base=int(eco_cfg.get("daily_base", 250)),
+                streak_bonus=int(eco_cfg.get("daily_streak_bonus", 50)),
+                streak_cap=int(eco_cfg.get("daily_streak_cap", 700)),
+            )
+        except CooldownError as exc:
+            await inter.response.send_message(
+                embed=warning_embed(
+                    "Đã điểm danh hôm nay",
+                    f"{exc}\nMở lại sau khoảng **{format_duration(exc.remaining_seconds)}**.",
+                    requester=inter.author,
+                ),
+                ephemeral=True,
+            )
+            return
+
+        embed = success_embed(
+            "Điểm danh thành công",
+            f"Bạn nhận được **+{fmt_coins(res['reward'])}** vào ví tiền mặt!",
+            author=inter.author,
+            requester=inter.author,
+        )
+        embed.add_field(name="Chuỗi điểm danh", value=f"**{res['streak']} ngày liên tiếp**", inline=True)
+        embed.add_field(name="Số dư ví hiện tại", value=f"**{fmt_coins(res['balance'])}**", inline=True)
+        await inter.response.send_message(embed=embed)
+
+    @commands.slash_command(name="work", description="Làm việc kiếm thêm coin theo thời gian hồi")
+    async def work(self, inter: disnake.ApplicationCommandInteraction):
+        if not await self._ensure_enabled(inter):
+            return
+        eco_cfg = config.get_setting("ECONOMY_CONFIG", {}) or {}
+        w_min = int(eco_cfg.get("work_min", 80))
+        w_max = int(eco_cfg.get("work_max", 180))
+        cd = int(eco_cfg.get("work_cooldown_sec", 1800))
+        reward = random.randint(min(w_min, w_max), max(w_min, w_max))
+        job = random.choice(WORK_SCENARIOS)
+
+        try:
+            res = await asyncio.to_thread(
+                self.db.claim_work,
+                inter.guild.id,
+                inter.author.id,
+                reward=reward,
+                cooldown_sec=cd,
+                job_title=job,
+            )
+        except CooldownError as exc:
+            await inter.response.send_message(
+                embed=warning_embed(
+                    "Đang trong thời gian nghỉ",
+                    f"Bạn vừa làm việc xong. Hãy thử lại sau **{format_duration(exc.remaining_seconds)}**.",
+                    requester=inter.author,
+                ),
+                ephemeral=True,
+            )
+            return
+
+        embed = success_embed(
+            "Hoàn thành công việc",
+            f"Bạn đã hoàn thành việc **{job}** và nhận được **+{fmt_coins(res['reward'])}**.",
+            author=inter.author,
+            requester=inter.author,
+        )
+        embed.add_field(name="Ví hiện tại", value=f"**{fmt_coins(res['balance'])}**", inline=True)
+        embed.add_field(name="Lần làm việc tiếp theo", value=f"<t:{res['next_work_ts']}:R>", inline=True)
+        await inter.response.send_message(embed=embed)
+
+    @commands.slash_command(name="deposit", description="Gửi coin từ ví vào ngân hàng (an toàn trước /rob)")
+    async def deposit(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        amount: str = commands.Param(description="Số tiền muốn gửi (hoặc nhập 'all' / 'half')"),
+    ):
+        if not await self._ensure_enabled(inter):
+            return
+        wallet = await asyncio.to_thread(self.db.get_wallet, inter.guild.id, inter.author.id)
+        try:
+            parsed = _parse_amount(amount, wallet["balance"])
+            if parsed <= 0:
+                raise InsufficientFundsError(wallet["balance"], 1, "Ví của bạn hiện không có coin để gửi.")
+            updated = await asyncio.to_thread(
+                self.db.bank_move, inter.guild.id, inter.author.id, parsed, direction="deposit"
+            )
+        except EconomyError as exc:
+            await send_error(inter, str(exc))
+            return
+
+        embed = success_embed(
+            "Đã gửi vào Ngân hàng",
+            f"Đã chuyển **{fmt_coins(parsed)}** vào tài khoản ngân hàng an toàn.",
+            requester=inter.author,
+        )
+        embed.add_field(name="Ví tiền mặt", value=f"**{fmt_coins(updated['balance'])}**", inline=True)
+        embed.add_field(name="Ngân hàng", value=f"**{fmt_coins(updated['bank'])}**", inline=True)
+        await inter.response.send_message(embed=embed)
+
+    @commands.slash_command(name="withdraw", description="Rút coin từ ngân hàng về ví để sử dụng / đặt cược")
+    async def withdraw(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        amount: str = commands.Param(description="Số tiền muốn rút (hoặc nhập 'all' / 'half')"),
+    ):
+        if not await self._ensure_enabled(inter):
+            return
+        wallet = await asyncio.to_thread(self.db.get_wallet, inter.guild.id, inter.author.id)
+        try:
+            parsed = _parse_amount(amount, wallet["bank"])
+            if parsed <= 0:
+                raise InsufficientFundsError(wallet["bank"], 1, "Ngân hàng của bạn hiện không có coin để rút.")
+            updated = await asyncio.to_thread(
+                self.db.bank_move, inter.guild.id, inter.author.id, parsed, direction="withdraw"
+            )
+        except EconomyError as exc:
+            await send_error(inter, str(exc))
+            return
+
+        embed = success_embed(
+            "Đã rút tiền từ Ngân hàng",
+            f"Đã rút **{fmt_coins(parsed)}** về ví tiền mặt.",
+            requester=inter.author,
+        )
+        embed.add_field(name="Ví tiền mặt", value=f"**{fmt_coins(updated['balance'])}**", inline=True)
+        embed.add_field(name="Ngân hàng", value=f"**{fmt_coins(updated['bank'])}**", inline=True)
+        await inter.response.send_message(embed=embed)
+
+    @commands.slash_command(name="pay", description="Chuyển coin cho một thành viên khác")
+    async def pay(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        member: disnake.Member = commands.Param(description="Người nhận coin"),
+        amount: int = commands.Param(ge=1, description="Số tiền muốn chuyển"),
+    ):
+        if not await self._ensure_enabled(inter):
+            return
+        if member.bot:
+            await send_error(inter, "Không thể chuyển coin cho bot.")
+            return
+        if member.id == inter.author.id:
+            await send_error(inter, "Bạn không thể tự chuyển tiền cho chính mình.")
+            return
+
+        tax_pct = int(config.get_nested("ECONOMY_CONFIG.transfer_tax_pct", 0) or 0)
+        try:
+            res = await asyncio.to_thread(
+                self.db.transfer,
+                inter.guild.id,
+                inter.author.id,
+                member.id,
+                amount,
+                tax_pct=tax_pct,
+            )
+        except EconomyError as exc:
+            await send_error(inter, str(exc))
+            return
+
+        tax_note = f"\nThuế giao dịch ({tax_pct}%): `{fmt_coins(res['tax'])}`" if res["tax"] > 0 else ""
+        embed = success_embed(
+            "Chuyển khoản thành công",
+            f"{inter.author.mention} đã chuyển **{fmt_coins(res['received'])}** cho {member.mention}.{tax_note}",
+            requester=inter.author,
+        )
+        embed.add_field(name="Ví còn lại của bạn", value=f"**{fmt_coins(res['sender_balance'])}**", inline=True)
+        embed.add_field(name=f"Ví của {member.display_name}", value=f"**{fmt_coins(res['receiver_balance'])}**", inline=True)
+        await inter.response.send_message(embed=embed)
+
+        big_threshold = int(config.get_nested("CASINO_CONFIG.big_win_log_threshold", 5000) or 5000)
+        await emit_log(
+            self.bot,
+            guild_id=inter.guild.id,
+            category="economy",
+            action="transfer",
+            level="info",
+            actor=inter.author,
+            target=member,
+            channel=inter.channel,
+            title="Chuyển coin (/pay)",
+            summary=f"{inter.author.display_name} chuyển {fmt_coins(res['received'])} cho {member.display_name} (thuế {res['tax']}).",
+            details=res,
+            send_to_discord=amount >= big_threshold,
+            respect_ignore_user=False,
+        )
+
+    @commands.slash_command(name="rob", description="Thử cướp coin từ ví tiền mặt của thành viên khác")
+    async def rob(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        member: disnake.Member = commands.Param(description="Mục tiêu muốn cướp"),
+    ):
+        if not await self._ensure_enabled(inter):
+            return
+        eco_cfg = config.get_setting("ECONOMY_CONFIG", {}) or {}
+        if not eco_cfg.get("rob_enabled", True):
+            await send_error(inter, "Tính năng `/rob` hiện đang tắt trong cấu hình server.", title="Đã tắt")
+            return
+        if member.bot or member.id == inter.author.id:
+            await send_error(inter, "Hãy chọn một thành viên thật khác trong server.")
+            return
+
+        chance = int(eco_cfg.get("rob_success_chance", 40))
+        min_pct = int(eco_cfg.get("rob_steal_min_pct", 15))
+        max_pct = int(eco_cfg.get("rob_steal_max_pct", 35))
+        fine_pct = int(eco_cfg.get("rob_fine_pct", 25))
+        min_wallet = int(eco_cfg.get("rob_min_target_wallet", 100))
+        cd = int(eco_cfg.get("rob_cooldown_sec", 7200))
+
+        success = random.randint(1, 100) <= chance
+        steal_pct = random.randint(min(min_pct, max_pct), max(min_pct, max_pct))
+
+        try:
+            res = await asyncio.to_thread(
+                self.db.execute_rob,
+                inter.guild.id,
+                inter.author.id,
+                member.id,
+                success=success,
+                steal_pct=steal_pct,
+                fine_pct=fine_pct,
+                min_target_wallet=min_wallet,
+                cooldown_sec=cd,
+            )
+        except CooldownError as exc:
+            await inter.response.send_message(
+                embed=warning_embed(
+                    "Đang bị cảnh sát để ý",
+                    f"Bạn cần chờ **{format_duration(exc.remaining_seconds)}** nữa mới có thể dùng `/rob`.",
+                    requester=inter.author,
+                ),
+                ephemeral=True,
+            )
+            return
+        except EconomyError as exc:
+            await send_error(inter, str(exc))
+            return
+
+        if res["success"]:
+            embed = make_embed(
+                title="Phi vụ thành công",
+                description=f"{inter.author.mention} đã lấy gọn **{fmt_coins(res['amount'])}** từ ví của {member.mention}!",
+                color=Theme.WARNING,
+                requester=inter.author,
+            )
+            embed.add_field(name="Ví của bạn", value=f"**{fmt_coins(res['robber_balance'])}**", inline=True)
+            embed.add_field(name=f"Ví của {member.display_name}", value=f"**{fmt_coins(res['target_balance'])}**", inline=True)
+        else:
+            fine_text = (
+                f"bị phạt **{fmt_coins(res['amount'])}** bồi thường cho {member.mention}"
+                if res["amount"] > 0
+                else "may mắn thoát được vì trong ví không còn xu nào"
+            )
+            embed = make_embed(
+                title="Phi vụ thất bại",
+                description=f"{inter.author.mention} bị bắt quả tang khi định cướp {member.mention} và {fine_text}.",
+                color=Theme.ERROR,
+                requester=inter.author,
+            )
+            embed.add_field(name="Ví của bạn", value=f"**{fmt_coins(res['robber_balance'])}**", inline=True)
+            embed.add_field(name=f"Ví của {member.display_name}", value=f"**{fmt_coins(res['target_balance'])}**", inline=True)
+
+        await inter.response.send_message(embed=embed)
+
+        await emit_log(
+            self.bot,
+            guild_id=inter.guild.id,
+            category="economy",
+            action="rob_success" if res["success"] else "rob_fail",
+            level="info",
+            actor=inter.author,
+            target=member,
+            channel=inter.channel,
+            title="Cướp coin (/rob)",
+            summary=f"{inter.author.display_name} {'cướp thành công' if res['success'] else 'cướp thất bại'} {fmt_coins(res['amount'])} từ {member.display_name}.",
+            details=res,
+            send_to_discord=False,
+            respect_ignore_user=False,
+        )
+
+    async def _run_richest(self, inter: disnake.ApplicationCommandInteraction, mode: str):
+        if not await self._ensure_enabled(inter):
+            return
+        rows = await asyncio.to_thread(self.db.get_leaderboard, inter.guild.id, sort_by=mode, limit=30)
+        if not rows:
+            await inter.response.send_message(
+                embed=info_embed("Bảng xếp hạng trống", "Chưa có thành viên nào sở hữu coin trong server."),
+                ephemeral=True,
+            )
+            return
+
+        title_map = {
+            "net_worth": f"Bảng xếp hạng Đại gia — {currency_name()}",
+            "casino_profit": "Bảng xếp hạng Cao thủ Casino (Lãi ròng)",
+            "activity": "Bảng xếp hạng Chăm chỉ Activity",
+        }
+        pages = chunk_items(rows, 10)
+        embeds: list[disnake.Embed] = []
+        for idx, chunk in enumerate(pages, start=1):
+            lines = []
+            offset = (idx - 1) * 10
+            for pos, w in enumerate(chunk, start=offset + 1):
+                uid = int(w["user_id"])
+                m = inter.guild.get_member(uid)
+                name = m.display_name if m else f"Member #{w['user_id'][-4:]}"
+                if mode == "casino_profit":
+                    sign = "+" if w["casino_net"] > 0 else ""
+                    metric = f"**{sign}{fmt_coins(w['casino_net'])}** *(WR {w['win_rate']:.1f}% • {w['games_played']} ván)*"
+                elif mode == "activity":
+                    metric = f"**{fmt_coins(w['total_earned_activity'])}**"
+                else:
+                    metric = f"**{fmt_coins(w['net_worth'])}** *(Ví: {w['balance']:,} • Bank: {w['bank']:,})*"
+                lines.append(f"{rank_label(pos)} **{name}** — {metric}")
+
+            embeds.append(
+                make_embed(
+                    title=title_map.get(mode, title_map["net_worth"]),
+                    description="\n".join(lines),
+                    color=Theme.GOLD,
+                    requester=inter.author,
+                    footer=f"Trang {idx}/{len(pages)} • Top {len(rows)} thành viên",
+                )
+            )
+
+        if len(embeds) == 1:
+            await inter.response.send_message(embed=embeds[0])
+        else:
+            await inter.response.send_message(embed=embeds[0], view=EmbedPaginatorView(embeds, author_id=inter.author.id))
+
+    @commands.slash_command(name="richest", description="Xem bảng xếp hạng giàu nhất & cao thủ Casino")
+    async def richest(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        mode: str = commands.Param(
+            default="net_worth",
+            choices={"Tổng tài sản": "net_worth", "Lãi Casino": "casino_profit", "Thu nhập Activity": "activity"},
+            description="Tiêu chí xếp hạng",
+        ),
+    ):
+        await self._run_richest(inter, mode)
+
+    @commands.slash_command(name="ecotop", description="Alias của /richest — Xem bảng xếp hạng Economy")
+    async def ecotop(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        mode: str = commands.Param(
+            default="net_worth",
+            choices={"Tổng tài sản": "net_worth", "Lãi Casino": "casino_profit", "Thu nhập Activity": "activity"},
+            description="Tiêu chí xếp hạng",
+        ),
+    ):
+        await self._run_richest(inter, mode)
+
+    @commands.slash_command(name="history", description="Xem lịch sử giao dịch gần nhất của bạn")
+    async def history(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        page: int = commands.Param(default=1, ge=1, description="Số trang"),
+    ):
+        if not await self._ensure_enabled(inter):
+            return
+        res = await asyncio.to_thread(
+            self.db.get_transactions, inter.guild.id, user_id=inter.author.id, page=page, page_size=10
+        )
+        items = res["items"]
+        if not items:
+            await inter.response.send_message(
+                embed=info_embed("Chưa có giao dịch", "Bạn chưa có giao dịch nào được ghi nhận ở trang này."),
+                ephemeral=True,
+            )
+            return
+
+        lines = []
+        for tx in items:
+            sign = "+" if tx["delta"] >= 0 else ""
+            lines.append(
+                f"<t:{tx['created_at']}:R> • `{tx['source']}` (`{tx['tx_type']}`) • "
+                f"**{sign}{fmt_coins(tx['delta'])}** -> `{tx['balance_after']:,}`"
+            )
+
+        embed = make_embed(
+            title=f"Lịch sử giao dịch — {inter.author.display_name}",
+            description="\n".join(lines),
+            color=Theme.INFO,
+            requester=inter.author,
+            footer=f"Trang {res['page']}/{res['total_pages']} • Tổng {res['total']} giao dịch",
+        )
+        await inter.response.send_message(embed=embed, ephemeral=True)
+
+    # --- Admin Economy Management ---
+
+    @commands.slash_command(name="eco_admin", description="Quản trị số dư Economy của thành viên (Admin)")
+    @commands.has_permissions(administrator=True)
+    async def eco_admin(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        action: str = commands.Param(choices=["give", "take", "set", "reset"], description="Thao tác"),
+        member: disnake.Member = commands.Param(description="Thành viên mục tiêu"),
+        amount: int = commands.Param(default=0, ge=0, description="Số tiền (bỏ trống khi dùng reset)"),
+        reason: str = commands.Param(default="Điều chỉnh bởi Admin", description="Lý do điều chỉnh"),
+    ):
+        if inter.guild is None:
+            return
+        if member.bot:
+            await send_error(inter, "Không thể điều chỉnh ví cho bot.")
+            return
+
+        try:
+            if action == "give":
+                if amount <= 0:
+                    raise EconomyError("Số tiền cộng phải > 0.")
+                wallet = await asyncio.to_thread(
+                    self.db.credit,
+                    inter.guild.id,
+                    member.id,
+                    amount,
+                    tx_type="admin_give",
+                    source="admin_discord",
+                    meta={"admin_id": str(inter.author.id), "reason": reason},
+                )
+                desc = f"Đã cộng **+{fmt_coins(amount)}** cho {member.mention}."
+            elif action == "take":
+                if amount <= 0:
+                    raise EconomyError("Số tiền trừ phải > 0.")
+                wallet = await asyncio.to_thread(
+                    self.db.debit,
+                    inter.guild.id,
+                    member.id,
+                    amount,
+                    tx_type="admin_take",
+                    source="admin_discord",
+                    meta={"admin_id": str(inter.author.id), "reason": reason},
+                    allow_clamp=True,
+                )
+                desc = f"Đã trừ **{fmt_coins(amount)}** từ ví của {member.mention}."
+            elif action == "set":
+                wallet = await asyncio.to_thread(
+                    self.db.set_balance,
+                    inter.guild.id,
+                    member.id,
+                    amount,
+                    source="admin_discord",
+                    meta={"admin_id": str(inter.author.id), "reason": reason},
+                )
+                desc = f"Đã đặt ví tiền mặt của {member.mention} thành **{fmt_coins(amount)}**."
+            else:
+                wallet = await asyncio.to_thread(
+                    self.db.reset_wallet,
+                    inter.guild.id,
+                    member.id,
+                    source="admin_discord",
+                    meta={"admin_id": str(inter.author.id), "reason": reason},
+                )
+                desc = f"Đã đặt lại toàn bộ ví & ngân hàng của {member.mention} về **0**."
+        except EconomyError as exc:
+            await send_error(inter, str(exc))
+            return
+
+        embed = success_embed("Đã cập nhật Economy", desc, requester=inter.author)
+        embed.add_field(name="Ví mới", value=f"**{fmt_coins(wallet['balance'])}**", inline=True)
+        embed.add_field(name="Ngân hàng", value=f"**{fmt_coins(wallet['bank'])}**", inline=True)
+        embed.add_field(name="Lý do", value=reason, inline=False)
+        await inter.response.send_message(embed=embed)
+
+        await emit_log(
+            self.bot,
+            guild_id=inter.guild.id,
+            category="economy",
+            action=f"admin_{action}",
+            level="warn",
+            source="discord",
+            actor=inter.author,
+            target=member,
+            channel=inter.channel,
+            title=f"Admin Economy ({action})",
+            summary=f"{inter.author.display_name} thực hiện {action} ({fmt_coins(amount)}) với {member.display_name}. Lý do: {reason}",
+            details={"action": action, "amount": amount, "reason": reason, "wallet_after": wallet},
+            respect_ignore_user=False,
+        )
+
+    @eco_admin.error
+    async def eco_admin_error(self, inter: disnake.ApplicationCommandInteraction, error):
+        if isinstance(error, commands.MissingPermissions):
+            await send_error(inter, "Bạn cần quyền `Administrator` để dùng lệnh này.", title="Thiếu quyền hạn")
+        else:
+            await send_error(inter, f"Đã xảy ra lỗi: `{error}`")
+
+
+def setup(bot: commands.Bot):
+    bot.add_cog(EconomyCommands(bot))
