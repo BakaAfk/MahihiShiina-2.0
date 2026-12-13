@@ -39,14 +39,13 @@
   const GAME_LABELS = {
     blackjack: "Blackjack (/bj)",
     slots: "Slots Machine (/slots)",
-    taixiu: "Tài Xỉu PvE (/taixiu)",
+    taixiu: "Tài Xỉu Live 24/7 PvE & PvP (/taixiu)",
     coinflip: "Coinflip (/cf)",
     dice: "Xí ngầu (/dice)",
     mines: "Mines 4x4 (/mines)",
     tok: "Tower of Karma (/tok)",
     duel: "PvP Duel 1v1 (/duel)",
     russian_roulette: "Russian Roulette (/rr)",
-    taixiu_pvp: "Tài Xỉu PvP (/taixiu_pvp)",
   };
 
   const LOG_CAT_LABELS = {
@@ -294,6 +293,32 @@
           .join("")
       : '<span class="muted">Không có role tùy chỉnh nào.</span>';
 
+    // Multi-channel pickers (Casino allowed, Economy ignored, Logging ignored)
+    const allChannels = [
+      ...state.meta.text_channels.map((c) => ({ id: c.id, label: `#${c.name}` })),
+      ...state.meta.voice_channels.map((c) => ({ id: c.id, label: `[VC] ${c.name}` })),
+    ];
+    const channelPickers = [
+      { elId: "casinoChannelsPicker", path: "CASINO_CONFIG.allowed_channel_ids", list: state.meta.text_channels.map((c) => ({ id: c.id, label: `#${c.name}` })) },
+      { elId: "ecoIgnoredChannelsPicker", path: "ECONOMY_CONFIG.ignored_channel_ids", list: allChannels },
+      { elId: "logIgnoredChannelsPicker", path: "LOGGING_CONFIG.ignored_channel_ids", list: allChannels },
+    ];
+    for (const picker of channelPickers) {
+      const container = $(picker.elId);
+      if (!container) continue;
+      container.innerHTML = picker.list.length
+        ? picker.list
+            .map(
+              (ch) => `
+            <label class="role-chip-check">
+              <input type="checkbox" class="channel-list-cb" data-path="${esc(picker.path)}" value="${esc(ch.id)}" />
+              <span>${esc(ch.label)}</span>
+            </label>`
+            )
+            .join("")
+        : '<span class="muted">Không có kênh nào.</span>';
+    }
+
     bindConfigChangeListeners();
   }
 
@@ -308,7 +333,7 @@
       } else if (kind === "str_list") {
         el.value = Array.isArray(val) ? val.join("\n") : "";
       } else if (kind === "text_channel" || kind === "text_channel_opt" || kind === "voice_channel" || kind === "role") {
-        const strVal = String(val || 0);
+        const strVal = String(val || "0");
         if (strVal !== "0" && !Array.from(el.options).some((o) => o.value === strVal)) {
           const opt = document.createElement("option");
           opt.value = strVal;
@@ -325,6 +350,17 @@
     document.querySelectorAll(".admin-role-cb").forEach((cb) => {
       cb.checked = adminRoleSet.has(cb.value);
     });
+
+    const channelSets = {
+      "CASINO_CONFIG.allowed_channel_ids": new Set((getNested(state.config, "CASINO_CONFIG.allowed_channel_ids") || []).map(String)),
+      "ECONOMY_CONFIG.ignored_channel_ids": new Set((getNested(state.config, "ECONOMY_CONFIG.ignored_channel_ids") || []).map(String)),
+      "LOGGING_CONFIG.ignored_channel_ids": new Set((getNested(state.config, "LOGGING_CONFIG.ignored_channel_ids") || []).map(String)),
+    };
+    document.querySelectorAll(".channel-list-cb").forEach((cb) => {
+      const set = channelSets[cb.dataset.path];
+      cb.checked = set ? set.has(cb.value) : false;
+    });
+
     updateSaveBar();
   }
 
@@ -340,13 +376,16 @@
         .filter(Boolean);
     }
     if (kind === "text_channel" || kind === "text_channel_opt" || kind === "voice_channel" || kind === "role") {
-      return Number.parseInt(el.value || "0", 10) || 0;
+      // Keep 64-bit Discord Snowflake IDs as strings so JS never loses precision
+      return String(el.value || "0");
     }
     return el.value.trim();
   }
 
   function bindConfigChangeListeners() {
     document.querySelectorAll(".cfg-field").forEach((el) => {
+      if (el.dataset.bound === "1") return;
+      el.dataset.bound = "1";
       const evt = el.type === "checkbox" || el.tagName === "SELECT" ? "change" : "input";
       el.addEventListener(evt, () => {
         state.dirtyPatch[el.dataset.path] = readFieldValue(el);
@@ -355,9 +394,24 @@
     });
 
     document.querySelectorAll(".admin-role-cb").forEach((cb) => {
+      if (cb.dataset.bound === "1") return;
+      cb.dataset.bound = "1";
       cb.addEventListener("change", () => {
-        const selected = Array.from(document.querySelectorAll(".admin-role-cb:checked")).map((c) => Number(c.value));
+        const selected = Array.from(document.querySelectorAll(".admin-role-cb:checked")).map((c) => String(c.value));
         state.dirtyPatch["ADMIN_ROLE_IDS"] = selected;
+        updateSaveBar();
+      });
+    });
+
+    document.querySelectorAll(".channel-list-cb").forEach((cb) => {
+      if (cb.dataset.bound === "1") return;
+      cb.dataset.bound = "1";
+      cb.addEventListener("change", () => {
+        const path = cb.dataset.path;
+        const selected = Array.from(
+          document.querySelectorAll(`.channel-list-cb[data-path="${CSS.escape(path)}"]:checked`)
+        ).map((c) => String(c.value));
+        state.dirtyPatch[path] = selected;
         updateSaveBar();
       });
     });
@@ -786,6 +840,21 @@
       loadEconomyOverview();
     } catch (err) {
       showToast(`Lỗi điều chỉnh: ${err.message}`, "error");
+    }
+  });
+
+  $("seedShopBtn").addEventListener("click", async () => {
+    try {
+      const res = await apiFetch("/api/admin/economy/shop/seed", { method: "POST" });
+      showToast(
+        res.added_count > 0
+          ? `Đã thêm ${res.added_count} vật phẩm mặc định vào Shop!`
+          : "Toàn bộ vật phẩm mặc định đã có sẵn trong Shop.",
+        "success"
+      );
+      loadEconomyOverview();
+    } catch (err) {
+      showToast(`Lỗi đồng bộ Shop: ${err.message}`, "error");
     }
   });
 

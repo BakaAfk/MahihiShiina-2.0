@@ -1019,6 +1019,7 @@ body {
 .tag-afk { background-color: var(--primary-soft); color: var(--primary-deep); }
 .tag-vc { background-color: var(--green-soft); color: var(--green-deep); }
 .tag-boost { background-color: var(--amber-soft); color: var(--amber-deep); }
+.custom-web-badge { padding: 2px 8px; border-radius: 999px; letter-spacing: 0.01em; }
 
 .role-pill {
   display: inline-flex;

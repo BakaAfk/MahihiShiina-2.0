@@ -507,7 +507,11 @@
 
     els.membersTableBody.innerHTML = list
       .map((m, idx) => {
+        const badge = m.dashboard_badge && m.dashboard_badge.label
+          ? `<span class="mini-tag custom-web-badge" style="background-color:${esc(m.dashboard_badge.color || "#7aa7ce")};color:#fff;">${esc(m.dashboard_badge.label)}</span>`
+          : "";
         const tags = [
+          badge,
           m.is_afk ? `<span class="mini-tag tag-afk">AFK</span>` : "",
           m.in_voice ? `<span class="mini-tag tag-vc">Voice</span>` : "",
           m.is_booster ? `<span class="mini-tag tag-boost">Boost</span>` : "",
@@ -688,11 +692,12 @@
         <div>
           <h3 id="modalMemberName">${esc(m.name)}</h3>
           <div class="member-handle">@${esc(m.username)} • ${esc(statusLabel(m.status))}</div>
-          <div style="margin-top:6px;">
+          <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
             <span class="role-pill">
               <span class="role-dot" style="background-color:${esc(m.role_color)}"></span>
               ${esc(m.top_role)}
             </span>
+            ${m.dashboard_badge && m.dashboard_badge.label ? `<span class="mini-tag custom-web-badge" style="background-color:${esc(m.dashboard_badge.color || "#7aa7ce")};color:#fff;">${esc(m.dashboard_badge.label)}</span>` : ""}
           </div>
         </div>
       </div>

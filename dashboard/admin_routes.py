@@ -340,7 +340,10 @@ def register_admin_routes(
                 "name": vc.name,
                 "category": vc.category.name if vc.category else "Voice",
             }
-            for vc in sorted(guild.voice_channels, key=lambda c: (c.category.position if c.category else -1, c.position))
+            for vc in sorted(
+                list(guild.voice_channels) + list(getattr(guild, "stage_channels", [])),
+                key=lambda c: (c.category.position if c.category else -1, c.position),
+            )
         ]
         roles = [
             {
@@ -379,10 +382,8 @@ def register_admin_routes(
         await auth_mgr.require_admin(request)
         return web.json_response(
             {
-                "config": config.get_editable_config(),
-                "defaults": {
-                    k: v for k, v in config.DEFAULT_SETTINGS.items() if k not in config.NON_EDITABLE_KEYS
-                },
+                "config": config.get_web_safe_config(),
+                "defaults": config.get_web_safe_config(config.DEFAULT_SETTINGS),
             },
             headers={"Cache-Control": "no-store"},
         )
@@ -423,12 +424,21 @@ def register_admin_routes(
                 db=l_db,
             )
 
+        web_changes = [
+            {
+                "key": c["key"],
+                "old": [str(x) for x in c["old"]] if isinstance(c["old"], list) and config.CONFIG_VALIDATION_RULES.get(c["key"], {}).get("type") == "id_list" else (str(c["old"]) if config.CONFIG_VALIDATION_RULES.get(c["key"], {}).get("type") == "id" else c["old"]),
+                "new": [str(x) for x in c["new"]] if isinstance(c["new"], list) and config.CONFIG_VALIDATION_RULES.get(c["key"], {}).get("type") == "id_list" else (str(c["new"]) if config.CONFIG_VALIDATION_RULES.get(c["key"], {}).get("type") == "id" else c["new"]),
+            }
+            for c in changes
+        ]
+
         return web.json_response(
             {
                 "ok": True,
                 "changes_count": len(changes),
-                "changes": changes,
-                "config": config.get_editable_config(),
+                "changes": web_changes,
+                "config": config.get_web_safe_config(),
             }
         )
 
@@ -470,7 +480,7 @@ def register_admin_routes(
             respect_ignore_user=False,
             db=l_db,
         )
-        return web.json_response({"ok": True, "changes_count": len(changes), "config": config.get_editable_config()})
+        return web.json_response({"ok": True, "changes_count": len(changes), "config": config.get_web_safe_config()})
 
     # --- Audit Logs API ---
 
@@ -735,6 +745,29 @@ def register_admin_routes(
         )
         return web.json_response({"ok": True})
 
+    async def handle_shop_seed(request: web.Request) -> web.Response:
+        session = await auth_mgr.require_admin(request, check_csrf=True)
+        gid = _guild_id()
+        added = await asyncio.to_thread(e_db.seed_default_shop_items, gid)
+        if added > 0:
+            await emit_log(
+                bot,
+                guild_id=gid,
+                category="economy",
+                action="shop_seed_web",
+                level="info",
+                source="web",
+                actor_id=session["user_id"],
+                actor_name=session["display_name"],
+                title="Khởi tạo vật phẩm Shop mặc định",
+                summary=f"{session['display_name']} đã thêm {added} vật phẩm Power-up mặc định vào Shop.",
+                details={"added_count": added},
+                send_to_discord=False,
+                respect_ignore_user=False,
+                db=l_db,
+            )
+        return web.json_response({"ok": True, "added_count": added})
+
     # --- Register Routes ---
     app.router.add_get("/admin", handle_admin_index)
     app.router.add_get("/admin/", handle_admin_index)
@@ -761,4 +794,5 @@ def register_admin_routes(
     app.router.add_get("/api/admin/economy/overview", handle_economy_overview)
     app.router.add_post("/api/admin/economy/adjust", handle_economy_adjust)
     app.router.add_post("/api/admin/economy/shop", handle_shop_create)
+    app.router.add_post("/api/admin/economy/shop/seed", handle_shop_seed)
     app.router.add_delete("/api/admin/economy/shop/{item_id}", handle_shop_delete)

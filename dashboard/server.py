@@ -362,6 +362,7 @@ class DashboardServer:
                     "is_afk": str(m.id) in afk_ids,
                     "in_voice": m.id in voice_member_ids,
                     "is_booster": m.premium_since is not None,
+                    "dashboard_badge": dashboard_badges.get(str(m.id)),
                     "top_role": top_role.name if top_role else "Member",
                     "role_color": self._role_hex(top_role),
                     "role_count": len(visible_roles),
@@ -517,11 +518,12 @@ class DashboardServer:
 
         karuta_records = await asyncio.to_thread(self._load_karuta_server_records, guild)
         truong_top = await asyncio.to_thread(self._load_truong_leaderboard, guild, 10)
-        eco_summary, eco_richest_raw, eco_casino_raw = await asyncio.to_thread(
+        eco_summary, eco_richest_raw, eco_casino_raw, dashboard_badges = await asyncio.to_thread(
             lambda: (
                 self.economy_db.get_economy_summary(guild.id),
                 self.economy_db.get_leaderboard(guild.id, sort_by="net_worth", limit=10),
                 self.economy_db.get_leaderboard(guild.id, sort_by="casino_profit", limit=10),
+                self.economy_db.get_all_dashboard_badges(guild.id),
             )
         )
 

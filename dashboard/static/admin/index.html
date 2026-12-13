@@ -297,6 +297,8 @@
             <span>Cho phép lệnh <code>/rob</code></span>
             <input type="checkbox" class="cfg-field" data-path="ECONOMY_CONFIG.rob_enabled" data-kind="bool" />
           </label>
+          <div class="sub-divider">Kênh bỏ qua thưởng Activity</div>
+          <div class="multi-check-grid" id="ecoIgnoredChannelsPicker"></div>
         </section>
 
         <!-- Casino & Logging Settings -->
@@ -330,9 +332,15 @@
               <span>Ngưỡng ghi Log thắng lớn</span>
               <input type="number" min="0" class="input-text cfg-field" data-path="CASINO_CONFIG.big_win_log_threshold" data-kind="int" />
             </label>
+            <label class="field">
+              <span>Chu kỳ phiên Tài Xỉu 24/7 (giây)</span>
+              <input type="number" min="30" max="180" class="input-text cfg-field" data-path="CASINO_CONFIG.taixiu_round_seconds" data-kind="int" />
+            </label>
           </div>
           <div class="sub-divider">Bật / Tắt từng trò chơi Casino</div>
           <div class="toggle-grid-2" id="casinoGamesList"></div>
+          <div class="sub-divider">Kênh cho phép chơi Casino (để trống = mọi kênh)</div>
+          <div class="multi-check-grid" id="casinoChannelsPicker"></div>
 
           <div class="sub-divider">Cấu hình Logging &amp; Lưu trữ</div>
           <div class="form-grid-3">
@@ -351,6 +359,8 @@
           </div>
           <div class="sub-divider">Danh mục sự kiện ghi Log</div>
           <div class="toggle-grid-2" id="logCategoriesList"></div>
+          <div class="sub-divider">Kênh bỏ qua ghi Log</div>
+          <div class="multi-check-grid" id="logIgnoredChannelsPicker"></div>
         </section>
       </div>
 
@@ -572,8 +582,11 @@
       </div>
 
       <section class="panel-card">
-        <div class="panel-head">
-          <h3>Danh sách vật phẩm Shop hiện tại</h3>
+        <div class="section-toolbar" style="margin-bottom: 12px;">
+          <div class="panel-head" style="margin-bottom: 0;">
+            <h3>Danh sách vật phẩm Shop hiện tại</h3>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="seedShopBtn">Khởi tạo Shop mặc định</button>
         </div>
         <div class="table-wrap">
           <table class="data-table">
