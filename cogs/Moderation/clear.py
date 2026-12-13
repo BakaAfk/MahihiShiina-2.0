@@ -5,6 +5,7 @@ import disnake
 from disnake.ext import commands
 
 import config
+from utils.audit_logger import emit_log
 from utils.ui import send_error, success_embed
 
 
@@ -51,7 +52,7 @@ class Clear(commands.Cog):
         except disnake.NotFound:
             await inter.followup.send(embed=summary, ephemeral=True)
 
-        # STRICT RULE: Vent channel logs ONLY go to OWNER_ID via DM; never output publicly.
+        # STRICT RULE: Vent channel logs ONLY go to OWNER_ID via DM; never output publicly or to logs.db.
         if inter.channel.id == config.VENT_CHANNEL_ID:
             try:
                 user = self.bot.get_user(config.OWNER_ID) or await self.bot.fetch_user(config.OWNER_ID)
@@ -89,6 +90,23 @@ class Clear(commands.Cog):
                                     print(f"[VENT CLEAR] Lỗi gửi attachment {attachment.filename}: {exc}")
                         except (disnake.Forbidden, disnake.HTTPException) as exc:
                             print(f"[VENT CLEAR] Không thể gửi tin nhắn đến owner: {exc}")
+            return
+
+        if inter.guild is not None:
+            await emit_log(
+                self.bot,
+                guild_id=inter.guild.id,
+                category="moderation",
+                action="clear_messages",
+                level="warn",
+                actor=inter.author,
+                target=member,
+                channel=inter.channel,
+                title="Dọn dẹp tin nhắn (/clear)",
+                summary=f"{inter.author.display_name} đã xóa {len(deleted_messages)} tin nhắn tại #{getattr(inter.channel, 'name', inter.channel.id)}.",
+                details={"deleted_count": len(deleted_messages), "requested": amount},
+                respect_ignore_user=False,
+            )
 
     @commands.slash_command(name="clear", description="Xóa nhanh tin nhắn trong kênh hiện tại")
     @commands.has_permissions(manage_messages=True)

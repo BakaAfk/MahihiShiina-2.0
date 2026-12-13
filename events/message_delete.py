@@ -5,6 +5,8 @@ import disnake
 from disnake.ext import commands
 
 import config
+from utils.audit_logger import emit_log
+from utils.ui import Theme, make_embed, truncate
 
 
 class DeleteChecker(commands.Cog):
@@ -30,7 +32,7 @@ class DeleteChecker(commands.Cog):
         if message.author.bot:
             return
 
-        # STRICT RULE: Vent channel logs ONLY go to OWNER_ID via DM; never output to vent or any public channel.
+        # STRICT RULE: Vent channel logs ONLY go to OWNER_ID via DM; never output to vent, logs.db, or any public channel.
         if message.channel.id == config.VENT_CHANNEL_ID:
             try:
                 user = self.bot.get_user(config.OWNER_ID) or await self.bot.fetch_user(config.OWNER_ID)
@@ -62,37 +64,55 @@ class DeleteChecker(commands.Cog):
                 print(f"[VENT DELETE] Lỗi gửi DM cho owner: {exc}")
             return
 
+        if message.guild is None:
+            return
+
         if message.author.id == config.IGNORE_LOG_USER_ID:
             return
 
-        channel = self.bot.get_channel(config.LOG_CHANNEL_ID)
-        if not channel:
-            return
-
-        be4 = await message.channel.history(limit=10, before=message).flatten()
-        found_message = be4[0] if be4 else None
-
-        embed = disnake.Embed(
-            title="Delete ehe",
-            color=disnake.Color.red(),
-        )
+        found_message = None
+        try:
+            be4 = await message.channel.history(limit=5, before=message).flatten()
+            found_message = be4[0] if be4 else None
+        except (disnake.Forbidden, disnake.HTTPException):
+            pass
 
         content_parts = [self._describe_message_content(message)]
-        if message.attachments:
-            content_parts.extend(attachment.url for attachment in message.attachments)
+        attachment_urls = [attachment.url for attachment in message.attachments]
+        if attachment_urls:
+            content_parts.extend(attachment_urls)
         content = "\n".join(content_parts)
-        if len(content) > 1024:
-            content = content[:1020] + "..."
 
-        embed.add_field(name="Tin nhắn bị xóa", value=content, inline=False)
-        embed.add_field(name="Người gửi", value=message.author.mention, inline=False)
-        embed.add_field(name="Channel", value=message.channel.mention, inline=False)
-
+        embed = make_embed(
+            title="Tin nhắn đã bị xóa",
+            color=Theme.ERROR,
+            author=message.author,
+            footer=f"Message ID: {message.id}",
+        )
+        embed.add_field(name="Nội dung", value=truncate(content, 1024), inline=False)
+        embed.add_field(name="Người gửi", value=message.author.mention, inline=True)
+        embed.add_field(name="Kênh", value=message.channel.mention, inline=True)
         if found_message:
-            embed.add_field(name="Link dị điểm", value=f"[Jump to message]({found_message.jump_url})")
+            embed.add_field(name="Vị trí gần nhất", value=f"[Jump to message]({found_message.jump_url})", inline=True)
 
-        embed.set_footer(text=f"ID: {message.id}")
-        await channel.send(embed=embed)
+        await emit_log(
+            self.bot,
+            guild_id=message.guild.id,
+            category="message",
+            action="message_delete",
+            level="info",
+            actor=message.author,
+            channel=message.channel,
+            title="Tin nhắn bị xóa",
+            summary=truncate(f"{message.author.display_name} xóa tin nhắn tại #{getattr(message.channel, 'name', message.channel.id)}: {content}", 1500),
+            details={
+                "message_id": str(message.id),
+                "content": truncate(content, 1800),
+                "attachments": attachment_urls,
+                "jump_url": found_message.jump_url if found_message else None,
+            },
+            discord_embed=embed,
+        )
 
 
 def setup(bot: commands.Bot):

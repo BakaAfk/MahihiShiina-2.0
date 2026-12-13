@@ -2,6 +2,7 @@ import disnake
 from disnake.ext import commands
 
 import config
+from utils.audit_logger import emit_log
 from utils.ui import (
     EmbedPaginatorView,
     Theme,
@@ -56,9 +57,23 @@ class BanCommands(commands.Cog):
 
         await inter.response.send_message(embed=embed)
 
-        log_channel = inter.guild.get_channel(config.LOG_CHANNEL_ID)
-        if log_channel and (not inter.channel or log_channel.id != inter.channel.id):
-            await log_channel.send(embed=embed)
+        same_ch = bool(inter.channel and config.LOG_CHANNEL_ID == inter.channel.id)
+        await emit_log(
+            self.bot,
+            guild_id=inter.guild.id,
+            category="moderation",
+            action="ban",
+            level="warn",
+            actor=inter.author,
+            target=user,
+            channel=inter.channel,
+            title="Ban thành viên",
+            summary=f"{inter.author.display_name} đã ban {user} ({user.id}). Lý do: {reason}",
+            details={"reason": reason, "dm_sent": dm_sent},
+            send_to_discord=not same_ch,
+            discord_embed=embed,
+            respect_ignore_user=False,
+        )
 
     @ban.error
     async def ban_error(self, inter: disnake.ApplicationCommandInteraction, error):
@@ -88,9 +103,22 @@ class BanCommands(commands.Cog):
 
         await inter.response.send_message(embed=embed)
 
-        log_channel = inter.guild.get_channel(config.LOG_CHANNEL_ID)
-        if log_channel and (not inter.channel or log_channel.id != inter.channel.id):
-            await log_channel.send(embed=embed)
+        same_ch = bool(inter.channel and config.LOG_CHANNEL_ID == inter.channel.id)
+        await emit_log(
+            self.bot,
+            guild_id=inter.guild.id,
+            category="moderation",
+            action="unban",
+            level="info",
+            actor=inter.author,
+            target=user,
+            channel=inter.channel,
+            title="Unban thành viên",
+            summary=f"{inter.author.display_name} đã gỡ ban cho {user} ({user.id}).",
+            send_to_discord=not same_ch,
+            discord_embed=embed,
+            respect_ignore_user=False,
+        )
 
     @unban.error
     async def unban_error(self, inter: disnake.ApplicationCommandInteraction, error):

@@ -7,6 +7,7 @@ import disnake
 from disnake.ext import commands, tasks
 
 import config
+from utils.audit_logger import emit_log
 from utils.ui import Theme, format_duration, make_embed, send_error, truncate
 
 
@@ -75,12 +76,19 @@ class MuteCommands(commands.Cog):
             )
             embed.add_field(name="Thực hiện bởi", value=self.bot.user.mention if self.bot.user else "Bot", inline=True)
             embed.add_field(name="Lý do", value="Hết thời gian cấm chat", inline=True)
-            log_channel = guild.get_channel(config.LOG_CHANNEL_ID)
-            if log_channel:
-                try:
-                    await log_channel.send(embed=embed)
-                except (disnake.Forbidden, disnake.HTTPException):
-                    pass
+            await emit_log(
+                self.bot,
+                guild_id=guild.id,
+                category="moderation",
+                action="auto_unmute",
+                level="info",
+                source="system",
+                target=member,
+                title="Tự động gỡ Mute",
+                summary=f"{member.display_name} đã hết thời gian cấm chat.",
+                discord_embed=embed,
+                respect_ignore_user=False,
+            )
 
     @tasks.loop(seconds=15)
     async def check_expired_mutes(self):
@@ -139,9 +147,23 @@ class MuteCommands(commands.Cog):
 
         await inter.response.send_message(embed=embed)
 
-        log_channel = inter.guild.get_channel(config.LOG_CHANNEL_ID)
-        if log_channel and (not inter.channel or log_channel.id != inter.channel.id):
-            await log_channel.send(embed=embed)
+        same_ch = bool(inter.channel and config.LOG_CHANNEL_ID == inter.channel.id)
+        await emit_log(
+            self.bot,
+            guild_id=inter.guild.id,
+            category="moderation",
+            action="mute",
+            level="warn",
+            actor=inter.author,
+            target=user,
+            channel=inter.channel,
+            title="Cấm chat (Mute)",
+            summary=f"{inter.author.display_name} đã mute {user.display_name} ({format_duration(duration)}). Lý do: {reason}",
+            details={"duration_sec": duration, "reason": reason},
+            send_to_discord=not same_ch,
+            discord_embed=embed,
+            respect_ignore_user=False,
+        )
 
         if duration <= 300:
             async def _unmute_soon():
@@ -187,9 +209,22 @@ class MuteCommands(commands.Cog):
 
         await inter.response.send_message(embed=embed)
 
-        log_channel = inter.guild.get_channel(config.LOG_CHANNEL_ID)
-        if log_channel and (not inter.channel or log_channel.id != inter.channel.id):
-            await log_channel.send(embed=embed)
+        same_ch = bool(inter.channel and config.LOG_CHANNEL_ID == inter.channel.id)
+        await emit_log(
+            self.bot,
+            guild_id=inter.guild.id,
+            category="moderation",
+            action="unmute",
+            level="info",
+            actor=inter.author,
+            target=user,
+            channel=inter.channel,
+            title="Gỡ cấm chat (Unmute)",
+            summary=f"{inter.author.display_name} đã gỡ mute cho {user.display_name}.",
+            send_to_discord=not same_ch,
+            discord_embed=embed,
+            respect_ignore_user=False,
+        )
 
     @unmute.error
     async def unmute_error(self, inter: disnake.ApplicationCommandInteraction, error):

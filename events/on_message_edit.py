@@ -2,6 +2,8 @@ import disnake
 from disnake.ext import commands
 
 import config
+from utils.audit_logger import emit_log
+from utils.ui import Theme, make_embed, truncate
 
 
 class MessageEdit(commands.Cog):
@@ -32,7 +34,7 @@ class MessageEdit(commands.Cog):
         if before.content == after.content and before_attachments == after_attachments:
             return
 
-        # STRICT RULE: Vent channel logs ONLY go to OWNER_ID via DM; never output to vent or any public channel.
+        # STRICT RULE: Vent channel logs ONLY go to OWNER_ID via DM; never output to vent, logs.db, or any public channel.
         if before.channel.id == config.VENT_CHANNEL_ID:
             try:
                 user = self.bot.get_user(config.OWNER_ID) or await self.bot.fetch_user(config.OWNER_ID)
@@ -48,31 +50,45 @@ class MessageEdit(commands.Cog):
                 print(f"[VENT EDIT] Lỗi gửi DM cho owner: {exc}")
             return
 
-        if before.author.id == config.IGNORE_LOG_USER_ID:
+        if before.guild is None:
             return
 
-        channel = self.bot.get_channel(config.LOG_CHANNEL_ID)
-        if not channel:
+        if before.author.id == config.IGNORE_LOG_USER_ID:
             return
 
         before_text = self._describe_message(before)
         after_text = self._describe_message(after)
-        if len(before_text) > 1024:
-            before_text = before_text[:1020] + "..."
-        if len(after_text) > 1024:
-            after_text = after_text[:1020] + "..."
 
-        embed = disnake.Embed(
-            title="Edit ehe",
-            color=disnake.Color.orange(),
+        embed = make_embed(
+            title="Tin nhắn đã chỉnh sửa",
+            color=Theme.WARNING,
+            author=before.author,
+            footer=f"Message ID: {before.id}",
         )
-        embed.add_field(name="Tin nhắn trước", value=before_text, inline=False)
-        embed.add_field(name="Tin nhắn sau", value=after_text, inline=False)
-        embed.add_field(name="Người gửi", value=before.author.mention, inline=False)
-        embed.add_field(name="Channel", value=before.channel.mention, inline=False)
-        embed.add_field(name="Link dị điểm", value=f"[Jump to message]({after.jump_url})")
-        embed.set_footer(text=f"ID tin nhắn: {before.id}")
-        await channel.send(embed=embed)
+        embed.add_field(name="Trước khi sửa", value=truncate(before_text, 1024), inline=False)
+        embed.add_field(name="Sau khi sửa", value=truncate(after_text, 1024), inline=False)
+        embed.add_field(name="Người gửi", value=before.author.mention, inline=True)
+        embed.add_field(name="Kênh", value=before.channel.mention, inline=True)
+        embed.add_field(name="Liên kết", value=f"[Jump to message]({after.jump_url})", inline=True)
+
+        await emit_log(
+            self.bot,
+            guild_id=before.guild.id,
+            category="message",
+            action="message_edit",
+            level="info",
+            actor=before.author,
+            channel=before.channel,
+            title="Tin nhắn bị chỉnh sửa",
+            summary=truncate(f"{before.author.display_name} sửa tin nhắn tại #{getattr(before.channel, 'name', before.channel.id)}", 500),
+            details={
+                "message_id": str(before.id),
+                "before": truncate(before_text, 1500),
+                "after": truncate(after_text, 1500),
+                "jump_url": after.jump_url,
+            },
+            discord_embed=embed,
+        )
 
 
 def setup(bot: commands.Bot):
