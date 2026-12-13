@@ -743,6 +743,7 @@ class EconomyDB:
         amount: int,
         *,
         direction: str,
+        max_bank: int = 0,
     ) -> dict[str, Any]:
         amt = int(amount)
         if amt <= 0:
@@ -758,6 +759,15 @@ class EconomyDB:
             if direction == "deposit":
                 if bal < amt:
                     raise InsufficientFundsError(bal, amt, f"Ví không đủ tiền để gửi (hiện có {bal:,}).")
+                cap = max(0, int(max_bank or 0))
+                if cap > 0:
+                    remaining = max(0, cap - bank)
+                    if remaining <= 0:
+                        raise EconomyError(f"Ngân hàng của bạn đã đạt mức tối đa ({cap:,}). Không thể gửi thêm!")
+                    if bank + amt > cap:
+                        raise EconomyError(
+                            f"Số tiền gửi vượt quá giới hạn Ngân hàng tối đa ({cap:,}). Bạn chỉ có thể gửi thêm tối đa {remaining:,}."
+                        )
                 new_bal = bal - amt
                 new_bank = bank + amt
             elif direction == "withdraw":

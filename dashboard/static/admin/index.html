@@ -285,12 +285,28 @@
               <input type="number" min="5" max="95" class="input-text cfg-field" data-path="ECONOMY_CONFIG.rob_success_chance" data-kind="int" />
             </label>
             <label class="field">
+              <span>Tỉ lệ cướp /rob tối thiểu (%)</span>
+              <input type="number" min="1" max="80" class="input-text cfg-field" data-path="ECONOMY_CONFIG.rob_steal_min_pct" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Tỉ lệ cướp /rob tối đa (%)</span>
+              <input type="number" min="1" max="90" class="input-text cfg-field" data-path="ECONOMY_CONFIG.rob_steal_max_pct" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Ví mục tiêu tối thiểu để /rob</span>
+              <input type="number" min="1" max="1000000" class="input-text cfg-field" data-path="ECONOMY_CONFIG.rob_min_target_wallet" data-kind="int" />
+            </label>
+            <label class="field">
               <span>Phạt cướp thất bại (%)</span>
               <input type="number" min="1" max="80" class="input-text cfg-field" data-path="ECONOMY_CONFIG.rob_fine_pct" data-kind="int" />
             </label>
             <label class="field">
               <span>Cooldown /rob (giây)</span>
               <input type="number" min="60" class="input-text cfg-field" data-path="ECONOMY_CONFIG.rob_cooldown_sec" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Giới hạn Ngân hàng tối đa (0 = không giới hạn)</span>
+              <input type="number" min="0" max="1000000000" class="input-text cfg-field" data-path="ECONOMY_CONFIG.bank_max_balance" data-kind="int" />
             </label>
           </div>
           <label class="switch-row" style="margin-top: 12px;">

@@ -50,8 +50,12 @@ ECONOMY_SETTING_CHOICES = [
     "work_cooldown_sec",
     "rob_enabled",
     "rob_success_chance",
+    "rob_min_target_wallet",
+    "rob_steal_min_pct",
+    "rob_steal_max_pct",
     "rob_fine_pct",
     "rob_cooldown_sec",
+    "bank_max_balance",
     "transfer_tax_pct",
 ]
 

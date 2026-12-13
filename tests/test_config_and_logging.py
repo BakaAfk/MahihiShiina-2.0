@@ -42,18 +42,21 @@ class TestConfigManager(unittest.TestCase):
         changes = config.update_config_patch(
             {
                 "ECONOMY_CONFIG.daily_base": 400,
+                "ECONOMY_CONFIG.bank_max_balance": 50000,
                 "CASINO_CONFIG.pvp_house_rake_pct": 5,
                 "FEATURE_FLAGS.poketwo_ping": False,
             }
         )
-        self.assertEqual(len(changes), 3)
+        self.assertEqual(len(changes), 4)
         self.assertEqual(config.get_nested("ECONOMY_CONFIG.daily_base"), 400)
+        self.assertEqual(config.get_nested("ECONOMY_CONFIG.bank_max_balance"), 50000)
         self.assertEqual(config.get_nested("CASINO_CONFIG.pvp_house_rake_pct"), 5)
         self.assertFalse(config.is_feature_enabled("poketwo_ping"))
 
         # Reload from disk and verify persistence
         reloaded = config.load_settings()
         self.assertEqual(reloaded["ECONOMY_CONFIG"]["daily_base"], 400)
+        self.assertEqual(reloaded["ECONOMY_CONFIG"]["bank_max_balance"], 50000)
 
     def test_validation_rejects_invalid_and_cross_field_violations(self):
         with self.assertRaises(ValueError):
@@ -64,6 +67,9 @@ class TestConfigManager(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             config.update_config_patch({"ECONOMY_CONFIG.msg_reward_min": 50, "ECONOMY_CONFIG.msg_reward_max": 10})
+
+        with self.assertRaises(ValueError):
+            config.update_config_patch({"ECONOMY_CONFIG.rob_steal_min_pct": 40, "ECONOMY_CONFIG.rob_steal_max_pct": 20})
 
         with self.assertRaises(ValueError):
             config.update_config_patch({"CASINO_CONFIG.pvp_house_rake_pct": 50})

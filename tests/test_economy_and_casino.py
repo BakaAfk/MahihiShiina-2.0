@@ -19,7 +19,7 @@ from cogs.Casino.game_logic import (
     rps_winner,
 )
 from cogs.Casino.taixiu_live import analyze_taixiu_cau
-from utils.economy_db import CooldownError, EconomyDB, InsufficientFundsError, ShopError
+from utils.economy_db import CooldownError, EconomyDB, EconomyError, InsufficientFundsError, ShopError
 
 
 class TestEconomyDB(unittest.TestCase):
@@ -283,6 +283,30 @@ class TestEconomyDB(unittest.TestCase):
         self.assertEqual(cau["stats_20"]["tai"], 4)
         self.assertIn("cầu bệt", cau["pattern"].lower())
         self.assertIn("4 tay", cau["pattern"])
+
+    def test_bank_deposit_cap_enforcement(self):
+        self.db.credit(self.gid, 60, 2500)
+        w1 = self.db.bank_move(self.gid, 60, 700, direction="deposit", max_bank=1000)
+        self.assertEqual(w1["balance"], 1800)
+        self.assertEqual(w1["bank"], 700)
+
+        # Exceeds max_bank (700 + 400 > 1000)
+        with self.assertRaises(EconomyError):
+            self.db.bank_move(self.gid, 60, 400, direction="deposit", max_bank=1000)
+
+        # Fill exact remaining 300
+        w2 = self.db.bank_move(self.gid, 60, 300, direction="deposit", max_bank=1000)
+        self.assertEqual(w2["bank"], 1000)
+        self.assertEqual(w2["balance"], 1500)
+
+        # Already full
+        with self.assertRaises(EconomyError):
+            self.db.bank_move(self.gid, 60, 1, direction="deposit", max_bank=1000)
+
+        # Withdraw still works normally
+        w3 = self.db.bank_move(self.gid, 60, 400, direction="withdraw", max_bank=1000)
+        self.assertEqual(w3["bank"], 600)
+        self.assertEqual(w3["balance"], 1900)
 
 
 class TestCasinoGameLogic(unittest.TestCase):

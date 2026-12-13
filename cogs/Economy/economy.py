@@ -112,8 +112,14 @@ class EconomyCommands(commands.Cog):
             thumbnail=target.display_avatar.url,
             requester=inter.author,
         )
+        max_bank = int(config.get_nested("ECONOMY_CONFIG.bank_max_balance", 0) or 0)
+        bank_str = (
+            f"**{fmt_coins(wallet['bank'])}** / `{fmt_coins(max_bank)}`"
+            if max_bank > 0
+            else f"**{fmt_coins(wallet['bank'])}**"
+        )
         embed.add_field(name="Ví tiền mặt", value=f"**{fmt_coins(wallet['balance'])}**", inline=True)
-        embed.add_field(name="Ngân hàng (An toàn)", value=f"**{fmt_coins(wallet['bank'])}**", inline=True)
+        embed.add_field(name="Ngân hàng (An toàn)", value=bank_str, inline=True)
         embed.add_field(name="Tổng tài sản", value=f"**{fmt_coins(wallet['net_worth'])}**", inline=True)
         embed.add_field(
             name="Thu nhập từ Activity",
@@ -244,12 +250,28 @@ class EconomyCommands(commands.Cog):
         if not await self._ensure_enabled(inter):
             return
         wallet = await asyncio.to_thread(self.db.get_wallet, inter.guild.id, inter.author.id)
+        max_bank = int(config.get_nested("ECONOMY_CONFIG.bank_max_balance", 0) or 0)
         try:
-            parsed = _parse_amount(amount, wallet["balance"])
-            if parsed <= 0:
-                raise InsufficientFundsError(wallet["balance"], 1, "Ví của bạn hiện không có coin để gửi.")
+            if amount.strip().lower() in ("all", "max") and max_bank > 0:
+                remaining = max(0, max_bank - wallet["bank"])
+                if remaining <= 0:
+                    raise EconomyError(
+                        f"Ngân hàng của bạn đã đạt giới hạn tối đa (**{fmt_coins(max_bank)}**). Không thể gửi thêm!"
+                    )
+                if wallet["balance"] <= 0:
+                    raise InsufficientFundsError(wallet["balance"], 1, "Ví của bạn hiện không có coin để gửi.")
+                parsed = min(wallet["balance"], remaining)
+            else:
+                parsed = _parse_amount(amount, wallet["balance"])
+                if parsed <= 0:
+                    raise InsufficientFundsError(wallet["balance"], 1, "Ví của bạn hiện không có coin để gửi.")
             updated = await asyncio.to_thread(
-                self.db.bank_move, inter.guild.id, inter.author.id, parsed, direction="deposit"
+                self.db.bank_move,
+                inter.guild.id,
+                inter.author.id,
+                parsed,
+                direction="deposit",
+                max_bank=max_bank,
             )
         except EconomyError as exc:
             await send_error(inter, str(exc))
@@ -260,8 +282,13 @@ class EconomyCommands(commands.Cog):
             f"Đã chuyển **{fmt_coins(parsed)}** vào tài khoản ngân hàng an toàn.",
             requester=inter.author,
         )
+        bank_after_str = (
+            f"**{fmt_coins(updated['bank'])}** / `{fmt_coins(max_bank)}`"
+            if max_bank > 0
+            else f"**{fmt_coins(updated['bank'])}**"
+        )
         embed.add_field(name="Ví tiền mặt", value=f"**{fmt_coins(updated['balance'])}**", inline=True)
-        embed.add_field(name="Ngân hàng", value=f"**{fmt_coins(updated['bank'])}**", inline=True)
+        embed.add_field(name="Ngân hàng", value=bank_after_str, inline=True)
         await inter.response.send_message(embed=embed)
 
     @commands.slash_command(name="withdraw", description="Rút coin từ ngân hàng về ví để sử dụng / đặt cược")

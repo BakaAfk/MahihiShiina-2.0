@@ -371,7 +371,6 @@ class TaiXiuLive(commands.Cog):
     ) -> disnake.Embed:
         history = await asyncio.to_thread(self.db.get_taixiu_history, table.guild_id, 25)
         info = analyze_taixiu_cau(history)
-        s20 = info["stats_20"]
 
         pvp_tai = [b for b in table.pvp_bets.values() if b["side"] == "tai"]
         pvp_xiu = [b for b in table.pvp_bets.values() if b["side"] == "xiu"]
@@ -406,14 +405,7 @@ class TaiXiuLive(commands.Cog):
         )
         embed.add_field(
             name=f"Cầu 25 phiên gần nhất ({info['pattern']})",
-            value=(
-                f"{info['bead_road']}\n"
-                + (
-                    f"*(20 phiên: 🔴 Tài {s20['tai_pct']}% | 🔵 Xỉu {s20['xiu_pct']}% | 🟡 Bộ ba {s20['triple']})*"
-                    if s20["n"] > 0
-                    else "*(Chưa có dữ liệu phiên trước)*"
-                )
-            ),
+            value=info["bead_road"],
             inline=False,
         )
         embed.add_field(
