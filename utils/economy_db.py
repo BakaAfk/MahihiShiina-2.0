@@ -46,6 +46,16 @@ def compute_effective_bank_cap(
     return abs_cap or pct_cap
 
 
+def compute_effective_cooldown(base_sec: int, reduce_pct: int = 0, *, min_sec: int = 60) -> int:
+    """Compute effective command cooldown after applying Khí Vận / Nghịch Thiên reduction %."""
+    floor = max(1, int(min_sec))
+    base = max(floor, int(base_sec or floor))
+    red = max(0, min(90, int(reduce_pct or 0)))
+    if red <= 0:
+        return base
+    return max(floor, int(round(base * (1.0 - red / 100.0))))
+
+
 class EconomyError(Exception):
     """Base economy error."""
 
@@ -1374,6 +1384,7 @@ class EconomyDB:
                     "amount": fine,
                     "robber_balance": new_r_bal,
                     "target_balance": new_t_bal,
+                    "next_rob_ts": now + cd,
                 }
 
             if success:
@@ -1419,6 +1430,7 @@ class EconomyDB:
                     "amount": stolen,
                     "robber_balance": new_r_bal,
                     "target_balance": new_t_bal,
+                    "next_rob_ts": now + cd,
                 }
             else:
                 fine = max(1, (r_bal * int(fine_pct)) // 100) if r_bal > 0 else 0
@@ -1464,6 +1476,7 @@ class EconomyDB:
                     "amount": fine,
                     "robber_balance": new_r_bal,
                     "target_balance": new_t_bal,
+                    "next_rob_ts": now + cd,
                 }
 
     # --- Casino PvE Helpers ---

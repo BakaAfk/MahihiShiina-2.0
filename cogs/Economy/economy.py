@@ -16,6 +16,7 @@ from utils.economy_db import (
     EconomyError,
     InsufficientFundsError,
     compute_effective_bank_cap,
+    compute_effective_cooldown,
     currency_name,
     fmt_coins,
     get_economy_db,
@@ -279,10 +280,9 @@ class EconomyCommands(commands.Cog):
         mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, inter.author.id) if cult_on else {}
         w_min = int(eco_cfg.get("work_min", 80))
         w_max = int(eco_cfg.get("work_max", 180))
-        cd = int(eco_cfg.get("work_cooldown_sec", 1800))
-        cd_red = int(mods.get("work_cd_reduce_pct", 0))
-        if cd_red > 0:
-            cd = max(60, int(round(cd * (1.0 - cd_red / 100.0))))
+        base_cd = int(eco_cfg.get("work_cooldown_sec", 1800))
+        cd_red = int(mods.get("work_cd_reduce_pct", 0)) if cult_on else 0
+        cd = compute_effective_cooldown(base_cd, cd_red)
         raw_reward = random.randint(min(w_min, w_max), max(w_min, w_max))
         w_pct = int(mods.get("work_reward_pct", 0))
         reward = max(1, int(round(raw_reward * (1.0 + w_pct / 100.0))))
@@ -298,10 +298,11 @@ class EconomyCommands(commands.Cog):
                 job_title=job,
             )
         except CooldownError as exc:
+            cd_note = f" *(đã áp dụng Khí Vận -{cd_red}%)*" if cd_red > 0 else ""
             await inter.response.send_message(
                 embed=warning_embed(
                     "Đang trong thời gian nghỉ",
-                    f"Bạn vừa làm việc xong. Hãy thử lại sau **{format_duration(exc.remaining_seconds)}**.",
+                    f"Bạn vừa làm việc xong. Hãy thử lại sau **{format_duration(exc.remaining_seconds)}**.{cd_note}",
                     requester=inter.author,
                 ),
                 ephemeral=True,
@@ -319,8 +320,9 @@ class EconomyCommands(commands.Cog):
             author=inter.author,
             requester=inter.author,
         )
+        work_cd_suffix = f" *({format_duration(cd)} • Khí Vận -{cd_red}%)*" if cd_red > 0 else f" *({format_duration(cd)})*"
         embed.add_field(name="Ví hiện tại", value=f"**{fmt_coins(res['balance'])}**", inline=True)
-        embed.add_field(name="Lần làm việc tiếp theo", value=f"<t:{res['next_work_ts']}:R>", inline=True)
+        embed.add_field(name="Lần làm việc tiếp theo", value=f"<t:{res['next_work_ts']}:R>{work_cd_suffix}", inline=True)
         await inter.response.send_message(embed=embed)
 
         cult_cog = self.bot.get_cog("CultivationCommands")
@@ -524,12 +526,12 @@ class EconomyCommands(commands.Cog):
         cult_on = config.is_feature_enabled("cultivation", True)
         robber_mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, inter.author.id) if cult_on else {}
         target_mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, member.id) if cult_on else {}
+        rob_cd_red = 0
         if cult_on:
             chance = max(5, min(85, chance + int(robber_mods.get("rob_chance_bonus", 0)) + int(target_mods.get("rob_vulnerability_bonus", 0))))
             fine_pct = max(5, min(80, fine_pct + int(robber_mods.get("rob_fine_delta_pct", 0))))
-            cd_red = int(robber_mods.get("rob_cd_reduce_pct", 0))
-            if cd_red > 0:
-                cd = max(60, int(round(cd * (1.0 - cd_red / 100.0))))
+            rob_cd_red = int(robber_mods.get("rob_cd_reduce_pct", 0))
+            cd = compute_effective_cooldown(cd, rob_cd_red)
 
         # Check rob_charm (+20% chance) only when not on cooldown & target eligible
         charm_used = False
@@ -561,10 +563,11 @@ class EconomyCommands(commands.Cog):
                 cooldown_sec=cd,
             )
         except CooldownError as exc:
+            cd_note = f" *(đã áp dụng Khí Vận -{rob_cd_red}%)*" if rob_cd_red > 0 else ""
             await inter.response.send_message(
                 embed=warning_embed(
                     "Đang bị cảnh sát để ý",
-                    f"Bạn cần chờ **{format_duration(exc.remaining_seconds)}** nữa mới có thể dùng `/rob`.",
+                    f"Bạn cần chờ **{format_duration(exc.remaining_seconds)}** nữa mới có thể dùng `/rob`.{cd_note}",
                     requester=inter.author,
                 ),
                 ephemeral=True,
@@ -615,6 +618,9 @@ class EconomyCommands(commands.Cog):
             )
             embed.add_field(name="Ví của bạn", value=f"**{fmt_coins(res['robber_balance'])}**", inline=True)
             embed.add_field(name=f"Ví của {member.display_name}", value=f"**{fmt_coins(res['target_balance'])}**", inline=True)
+
+        rob_cd_suffix = f" *({format_duration(cd)} • Khí Vận -{rob_cd_red}%)*" if rob_cd_red > 0 else f" *({format_duration(cd)})*"
+        embed.add_field(name="Lần cướp tiếp theo", value=f"<t:{res['next_rob_ts']}:R>{rob_cd_suffix}", inline=True)
 
         await inter.response.send_message(embed=embed)
 

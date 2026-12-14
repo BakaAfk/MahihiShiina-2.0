@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import tempfile
+import types
 import unittest
+from unittest.mock import AsyncMock
 
 from cogs.Casino.game_logic import (
     Card,
@@ -19,6 +22,7 @@ from cogs.Casino.game_logic import (
     rps_winner,
 )
 from cogs.Casino.taixiu_live import analyze_taixiu_cau
+from cogs.Economy.cooldowns import CooldownCommands
 from utils.destiny_data import REALMS, compute_modifiers, roll_innate_destinies
 from utils.economy_db import (
     CooldownError,
@@ -27,6 +31,7 @@ from utils.economy_db import (
     InsufficientFundsError,
     ShopError,
     compute_effective_bank_cap,
+    compute_effective_cooldown,
 )
 
 
@@ -423,6 +428,98 @@ class TestEconomyDB(unittest.TestCase):
             self.db.bank_move(
                 self.gid, 80, 100, direction="withdraw", withdraw_fee_pct=2, withdraw_cooldown_sec=900
             )
+
+    def test_destiny_cooldown_reduction_and_cooldowns_display(self):
+        # Đạo Chích Chi Tổ (-20% /rob CD) + Thần Hành Bách Biến (-18% /work CD, -15% /rob CD)
+        mods = compute_modifiers(["dao_chich_chi_to", "than_hanh_bach_bien"])
+        self.assertEqual(mods["rob_cd_reduce_pct"], 35)
+        self.assertEqual(mods["work_cd_reduce_pct"], 18)
+
+        self.assertEqual(compute_effective_cooldown(7200, 35), 4680)
+        self.assertEqual(compute_effective_cooldown(7200, 20), 5760)
+        self.assertEqual(compute_effective_cooldown(1800, 18), 1476)
+        self.assertEqual(compute_effective_cooldown(60, 35), 60)
+
+        # Persist innate + breakthrough destinies and verify DB modifiers
+        uid = 90
+        self.db.save_innate_destinies(
+            self.gid,
+            uid,
+            [(0, "dao_chich_chi_to", "orange", False), (1, "cham_chi", "green", False), (2, "binh_tam", "green", False)],
+            decrement_free=False,
+            pity_action="none",
+        )
+        self.db.add_cultivation_exp(self.gid, uid, 3000)
+        self.db.credit(self.gid, uid, 3000)
+        self.db.perform_breakthrough(self.gid, uid, "than_hanh_bach_bien")
+
+        db_mods = self.db.get_destiny_modifiers(self.gid, uid)
+        self.assertEqual(db_mods["rob_cd_reduce_pct"], 35)
+        self.assertEqual(db_mods["work_cd_reduce_pct"], 18)
+        prof = self.db.get_cultivation_profile(self.gid, uid)
+        self.assertEqual(prof["modifiers"]["rob_cd_reduce_pct"], 35)
+        self.assertEqual(prof["modifiers"]["work_cd_reduce_pct"], 18)
+
+        # Execute /rob with effective 4680s cooldown and verify next_rob_ts & CooldownError
+        target_id = 91
+        self.db.credit(self.gid, target_id, 1000)
+        eff_rob_cd = compute_effective_cooldown(7200, db_mods["rob_cd_reduce_pct"])
+        rob_res = self.db.execute_rob(
+            self.gid,
+            uid,
+            target_id,
+            success=True,
+            steal_pct=20,
+            fine_pct=25,
+            min_target_wallet=100,
+            cooldown_sec=eff_rob_cd,
+        )
+        w = self.db.get_wallet(self.gid, uid)
+        self.assertEqual(rob_res["next_rob_ts"], w["last_rob_ts"] + 4680)
+
+        with self.assertRaises(CooldownError) as ctx:
+            self.db.execute_rob(
+                self.gid,
+                uid,
+                target_id,
+                success=True,
+                steal_pct=20,
+                fine_pct=25,
+                min_target_wallet=100,
+                cooldown_sec=eff_rob_cd,
+            )
+        self.assertLessEqual(ctx.exception.remaining_seconds, 4680)
+
+        # Verify /cooldowns embed displays reduced rob timestamp and Khí Vận -35% (not 7200s / 2 hours)
+        bot = types.SimpleNamespace(get_cog=lambda _name: None)
+        cog = CooldownCommands(bot)
+        cog.db = self.db
+
+        member = types.SimpleNamespace(
+            id=uid,
+            bot=False,
+            display_name="DaoChichTester",
+            display_avatar=types.SimpleNamespace(url="https://example.com/avatar.png"),
+        )
+        sent_payloads: list[dict] = []
+
+        async def _send_message(**kwargs):
+            sent_payloads.append(kwargs)
+
+        inter = types.SimpleNamespace(
+            guild=types.SimpleNamespace(id=self.gid),
+            author=member,
+            response=types.SimpleNamespace(send_message=AsyncMock(side_effect=_send_message)),
+        )
+        asyncio.run(cog._run_cooldowns(inter, None))
+
+        self.assertEqual(len(sent_payloads), 1)
+        embed = sent_payloads[0]["embed"]
+        cd_field = next(f for f in embed.fields if f.name == "Thời gian hồi lệnh Economy")
+        self.assertIn(f"<t:{w['last_rob_ts'] + 4680}:R>", cd_field.value)
+        self.assertNotIn(f"<t:{w['last_rob_ts'] + 7200}:R>", cd_field.value)
+        self.assertIn("Khí Vận -35%", cd_field.value)
+        self.assertIn("Khí Vận -18%", cd_field.value)
 
 
 class TestCasinoGameLogic(unittest.TestCase):

@@ -18,6 +18,7 @@ from utils.economy_db import (
     SPECIAL_MUTE_TARGET_ID,
     VN_TZ,
     EconomyError,
+    compute_effective_cooldown,
     fmt_coins,
     get_economy_db,
 )
@@ -727,7 +728,12 @@ class ShopCommands(commands.Cog):
         # 4. Work Reset (max 3/day)
         if item == "work_reset":
             wallet = await asyncio.to_thread(self.db.get_wallet, gid, uid)
-            work_cd = int(config.get_nested("ECONOMY_CONFIG.work_cooldown_sec", 1800) or 1800)
+            base_work_cd = int(config.get_nested("ECONOMY_CONFIG.work_cooldown_sec", 1800) or 1800)
+            work_cd_red = 0
+            if config.is_feature_enabled("cultivation", True):
+                mods = await asyncio.to_thread(self.db.get_destiny_modifiers, gid, uid)
+                work_cd_red = int(mods.get("work_cd_reduce_pct", 0))
+            work_cd = compute_effective_cooldown(base_work_cd, work_cd_red)
             now_ts = int(time.time())
             if wallet["last_work_ts"] <= 0 or (now_ts - wallet["last_work_ts"]) >= work_cd:
                 await send_error(inter, "Lệnh `/work` của bạn hiện đang **sẵn sàng** rồi, không cần tốn Cà Phê Tăng Ca!")
