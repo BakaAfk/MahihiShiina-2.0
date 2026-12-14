@@ -16,7 +16,7 @@ class DeleteChecker(commands.Cog):
         parts: list[str] = []
         if message.content:
             parts.append(message.content)
-        if message.flags.voice:
+        if getattr(message.flags, "is_voice_message", False):
             parts.append("(Tin nhắn thoại / Voice message)")
         if message.stickers:
             parts.append("(Stickers: " + ", ".join(s.name for s in message.stickers) + ")")

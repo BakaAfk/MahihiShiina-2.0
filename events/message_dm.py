@@ -388,7 +388,7 @@ class ModmailEngine(commands.Cog):
                 parts.append(message.content)
             if message.stickers:
                 parts.append("[Stickers: " + ", ".join(s.name for s in message.stickers) + "]")
-            if message.flags.voice:
+            if getattr(message.flags, "is_voice_message", False):
                 parts.append("[Tin nhắn thoại / Voice message]")
             body = "\n".join(parts) or "(Tệp đính kèm)"
 
