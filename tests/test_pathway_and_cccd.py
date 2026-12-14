@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 import config
+from cogs.Economy.economy import parse_due_duration_seconds
 from utils.economy_db import CooldownError, EconomyDB, EconomyError, InsufficientFundsError
 from utils.pathway_data import (
     JOBS,
@@ -257,6 +258,45 @@ class TestPathwayAndCccdDB(unittest.TestCase):
             config.RUNTIME_SETTINGS.clear()
             config.RUNTIME_SETTINGS.update(orig_runtime)
             config._sync_globals()
+
+    def test_p2p_borrow_id_lender_terms_repayment_and_garnish_forwarding(self):
+        # Verify due-duration parser supports '2h', '30m', '1d', and plain minutes '120'
+        self.assertEqual(parse_due_duration_seconds("30m"), 1800)
+        self.assertEqual(parse_due_duration_seconds("2h"), 7200)
+        self.assertEqual(parse_due_duration_seconds("120"), 7200)
+        self.assertEqual(parse_due_duration_seconds("1d"), 86400)
+
+        debtor, lender = 401, 402
+        self.db.credit(self.gid, lender, 10000)
+
+        # Debtor mortgages their CCCD to borrow 2,000 from lender at 25% interest (redeem = 2,500)
+        loan = self.db.create_p2p_cccd_loan(
+            self.gid,
+            debtor,
+            lender,
+            amount=2000,
+            interest_pct=25,
+            due_seconds=3600,
+            now_override=1000,
+        )
+        self.assertEqual(loan["borrowed_amount"], 2000)
+        self.assertEqual(loan["redeem_total"], 2500)
+        self.assertEqual(self.db.get_wallet(self.gid, lender)["balance"], 8000)
+        self.assertEqual(self.db.get_wallet(self.gid, debtor)["balance"], 2000)
+
+        # Since real time >> 1000 + 3600, loan is overdue -> Anh Thơ Nụ garnishes debtor's income
+        # and forwards seized coins straight back to the lender!
+        self.db.credit(self.gid, debtor, 1000)
+        self.assertEqual(self.db.get_wallet(self.gid, debtor)["balance"], 2000)
+        self.assertEqual(self.db.get_wallet(self.gid, lender)["balance"], 9000)
+        self.assertEqual(self.db.get_cccd_loan(self.gid, debtor)["debt_remaining"], 1500)
+
+        # Debtor redeems remaining 1,500 -> lender receives the rest (total 10,500 = +500 interest profit!)
+        redeem = self.db.redeem_cccd(self.gid, debtor)
+        self.assertEqual(redeem["paid"], 1500)
+        self.assertEqual(self.db.get_wallet(self.gid, debtor)["balance"], 500)
+        self.assertEqual(self.db.get_wallet(self.gid, lender)["balance"], 10500)
+        self.assertIsNone(self.db.get_cccd_loan(self.gid, debtor))
 
 
 if __name__ == "__main__":

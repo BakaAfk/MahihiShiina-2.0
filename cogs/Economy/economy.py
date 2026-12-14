@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import re
 import time
 
 import disnake
@@ -77,6 +78,277 @@ def _parse_amount(raw: str, available: int) -> int:
     if val <= 0:
         raise EconomyError("Số tiền phải lớn hơn 0.")
     return val
+
+
+ID_CONFIG_KEYS = {
+    "pawn_pct": "CCCD_CONFIG.pawn_pct",
+    "redeem_pct": "CCCD_CONFIG.redeem_pct",
+    "due_seconds": "CCCD_CONFIG.due_seconds",
+    "steal_success_chance": "CCCD_CONFIG.steal_success_chance",
+    "steal_cooldown_sec": "CCCD_CONFIG.steal_cooldown_sec",
+    "min_payout": "CCCD_CONFIG.min_payout",
+    "max_interest_pct": "CCCD_CONFIG.max_interest_pct",
+    "min_due_seconds": "CCCD_CONFIG.min_due_seconds",
+    "max_due_seconds": "CCCD_CONFIG.max_due_seconds",
+}
+
+_DURATION_PART_RE = re.compile(r"(\d+)\s*([smhdgp]|phut|phút|gio|giờ|ngay|ngày)?", re.IGNORECASE)
+
+
+def parse_due_duration_seconds(raw: str, *, min_sec: int = 60, max_sec: int = 604800) -> int:
+    """Parse flexible due-date duration string (e.g. '2h', '30m', '1d', '1h30m', or plain minutes '120')."""
+    text = str(raw or "").strip().lower()
+    if not text:
+        raise EconomyError("Thời hạn trả không được để trống.")
+    if text.isdigit():
+        sec = int(text) * 60
+    else:
+        matches = list(_DURATION_PART_RE.finditer(text))
+        if not matches or "".join(m.group(0) for m in matches).replace(" ", "") != text.replace(" ", ""):
+            raise EconomyError("Thời hạn không hợp lệ. Nhập dạng `30m`, `2h`, `1d` hoặc số phút (ví dụ `120`).")
+        sec = 0
+        for m in matches:
+            val = int(m.group(1))
+            unit = (m.group(2) or "m").lower()
+            if unit == "s":
+                sec += val
+            elif unit in ("m", "p", "phut", "phút"):
+                sec += val * 60
+            elif unit in ("h", "g", "gio", "giờ"):
+                sec += val * 3600
+            elif unit in ("d", "ngay", "ngày"):
+                sec += val * 86400
+    if sec < min_sec or sec > max_sec:
+        raise EconomyError(
+            f"Thời hạn vay phải nằm trong khoảng **{format_duration(min_sec)}** đến **{format_duration(max_sec)}**."
+        )
+    return sec
+
+
+class BorrowIdDebtorSignView(disnake.ui.View):
+    """Step 2 of /borrow_id: Debtor confirms the interest rate & due date proposed by the lender."""
+
+    def __init__(
+        self,
+        db,
+        guild_id: int,
+        debtor: disnake.abc.User,
+        lender: disnake.abc.User,
+        *,
+        amount: int,
+        interest_pct: int,
+        due_seconds: int,
+        min_payout: int,
+    ):
+        super().__init__(timeout=90)
+        self.db = db
+        self.guild_id = guild_id
+        self.debtor = debtor
+        self.lender = lender
+        self.amount = amount
+        self.interest_pct = interest_pct
+        self.due_seconds = due_seconds
+        self.min_payout = min_payout
+
+    @disnake.ui.button(label="Ký giấy nợ & nhận tiền", style=disnake.ButtonStyle.success)
+    async def sign_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+        if interaction.author.id != self.debtor.id:
+            await interaction.response.send_message(
+                f"Chỉ người vay ({self.debtor.mention}) mới có quyền ký nhận khoản vay này.",
+                ephemeral=True,
+            )
+            return
+        try:
+            res = await asyncio.to_thread(
+                self.db.create_p2p_cccd_loan,
+                self.guild_id,
+                self.debtor.id,
+                self.lender.id,
+                amount=self.amount,
+                interest_pct=self.interest_pct,
+                due_seconds=self.due_seconds,
+                min_payout=self.min_payout,
+            )
+        except InsufficientFundsError as exc:
+            for item in self.children:
+                item.disabled = True
+            await interaction.response.edit_message(
+                embed=warning_embed(
+                    "Chủ nợ không đủ tiền giải ngân",
+                    f"Ví của {self.lender.mention} hiện không còn đủ **{fmt_coins(exc.required)}** để cho vay.",
+                    requester=interaction.author,
+                ),
+                view=self,
+            )
+            return
+        except EconomyError as exc:
+            for item in self.children:
+                item.disabled = True
+            await interaction.response.edit_message(
+                embed=warning_embed("Không thể giải ngân", str(exc), requester=interaction.author),
+                view=self,
+            )
+            return
+
+        for item in self.children:
+            item.disabled = True
+        embed = success_embed(
+            "Đã ký hợp đồng vay thế chấp CCCD",
+            (
+                f"{self.debtor.mention} đã thế chấp **CCCD** cho {self.lender.mention} để vay tiền thành công.\n\n"
+                f"- **Số tiền vay:** **+{fmt_coins(res['borrowed_amount'])}** *(chuyển từ ví {self.lender.mention})*\n"
+                f"- **Lãi suất:** `{res['interest_pct']}%` -> **Tổng phải trả:** **{fmt_coins(res['redeem_total'])}**\n"
+                f"- **Hạn trả (`/redeem_id`):** <t:{res['due_ts']}:R>\n"
+                f"- Quá hạn chưa trả sẽ bị **Anh Thơ Nụ siết nợ** tự động thu họ từ mọi khoản thu của {self.debtor.mention} chuyển về cho {self.lender.mention}."
+            ),
+            requester=interaction.author,
+        )
+        await interaction.response.edit_message(content=f"{self.debtor.mention} {self.lender.mention}", embed=embed, view=self)
+
+    @disnake.ui.button(label="Hủy giao dịch", style=disnake.ButtonStyle.secondary)
+    async def cancel_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+        if interaction.author.id not in (self.debtor.id, self.lender.id):
+            await interaction.response.send_message("Bạn không tham gia giao dịch này.", ephemeral=True)
+            return
+        for item in self.children:
+            item.disabled = True
+        await interaction.response.edit_message(
+            embed=warning_embed(
+                "Đã hủy hợp đồng vay",
+                f"{interaction.author.mention} đã hủy giao dịch vay thế chấp CCCD.",
+                requester=interaction.author,
+            ),
+            view=self,
+        )
+
+
+class LenderLoanTermsModal(disnake.ui.Modal):
+    """Modal for the lender (phú ông) to choose interest rate (%) and due duration."""
+
+    def __init__(self, parent_view: "BorrowIdLenderView"):
+        self.parent_view = parent_view
+        cfg = parent_view.cccd_cfg
+        default_interest = max(0, int(cfg.get("redeem_pct", 120)) - 100)
+        max_interest = int(cfg.get("max_interest_pct", 200))
+        components = [
+            disnake.ui.TextInput(
+                label=f"Lãi suất % (0 - {max_interest}%)",
+                custom_id="interest_pct",
+                style=disnake.TextInputStyle.short,
+                placeholder="Ví dụ: 20 (vay 1,000 phải trả 1,200)",
+                value=str(min(default_interest, max_interest)),
+                min_length=1,
+                max_length=4,
+                required=True,
+            ),
+            disnake.ui.TextInput(
+                label="Thời hạn trả (vd: 30m, 2h, 1d hoặc số phút)",
+                custom_id="due_duration",
+                style=disnake.TextInputStyle.short,
+                placeholder="Ví dụ: 2h hoặc 120",
+                value="2h",
+                min_length=1,
+                max_length=16,
+                required=True,
+            ),
+        ]
+        super().__init__(title="Đặt điều kiện cho vay CCCD", components=components)
+
+    async def callback(self, inter: disnake.ModalInteraction):
+        pv = self.parent_view
+        cfg = pv.cccd_cfg
+        max_interest = int(cfg.get("max_interest_pct", 200))
+        min_due = int(cfg.get("min_due_seconds", 60))
+        max_due = int(cfg.get("max_due_seconds", 604800))
+
+        raw_interest = (inter.text_values.get("interest_pct") or "").strip()
+        raw_due = (inter.text_values.get("due_duration") or "").strip()
+        try:
+            interest_pct = int(raw_interest)
+        except ValueError:
+            await inter.response.send_message(
+                embed=warning_embed("Lãi suất không hợp lệ", "Vui lòng nhập số nguyên (ví dụ `20`)."),
+                ephemeral=True,
+            )
+            return
+        if interest_pct < 0 or interest_pct > max_interest:
+            await inter.response.send_message(
+                embed=warning_embed("Lãi suất vượt giới hạn", f"Lãi suất phải nằm trong khoảng `0%` đến `{max_interest}%`."),
+                ephemeral=True,
+            )
+            return
+
+        try:
+            due_seconds = parse_due_duration_seconds(raw_due, min_sec=min_due, max_sec=max_due)
+        except EconomyError as exc:
+            await inter.response.send_message(embed=warning_embed("Thời hạn không hợp lệ", str(exc)), ephemeral=True)
+            return
+
+        redeem_total = max(pv.amount, int(round(pv.amount * (1.0 + interest_pct / 100.0))))
+        sign_view = BorrowIdDebtorSignView(
+            pv.db,
+            pv.guild_id,
+            pv.debtor,
+            pv.lender,
+            amount=pv.amount,
+            interest_pct=interest_pct,
+            due_seconds=due_seconds,
+            min_payout=int(cfg.get("min_payout", 10)),
+        )
+        embed = make_embed(
+            title="Đề nghị cho vay thế chấp CCCD",
+            description=(
+                f"Chủ nợ {pv.lender.mention} đã đưa ra điều kiện cho {pv.debtor.mention} vay:\n\n"
+                f"- **Số tiền cho vay:** **{fmt_coins(pv.amount)}**\n"
+                f"- **Lãi suất chủ nợ đặt:** `{interest_pct}%`\n"
+                f"- **Tổng tiền phải trả để chuộc CCCD:** **{fmt_coins(redeem_total)}**\n"
+                f"- **Thời hạn trả:** **{format_duration(due_seconds)}**\n\n"
+                f"{pv.debtor.mention} bấm **Ký giấy nợ & nhận tiền** bên dưới nếu đồng ý với mức lãi và thời hạn này."
+            ),
+            color=Theme.INFO,
+            requester=pv.lender,
+        )
+        await inter.response.edit_message(content=pv.debtor.mention, embed=embed, view=sign_view)
+
+
+class BorrowIdLenderView(disnake.ui.View):
+    """Step 1 of /borrow_id: Debtor asks Lender for a loan; Lender sets interest & due date or declines."""
+
+    def __init__(self, db, guild_id: int, debtor: disnake.abc.User, lender: disnake.abc.User, amount: int, cccd_cfg: dict):
+        super().__init__(timeout=120)
+        self.db = db
+        self.guild_id = guild_id
+        self.debtor = debtor
+        self.lender = lender
+        self.amount = amount
+        self.cccd_cfg = cccd_cfg
+
+    @disnake.ui.button(label="Đặt lãi suất & thời hạn cho vay", style=disnake.ButtonStyle.primary)
+    async def set_terms_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+        if interaction.author.id != self.lender.id:
+            await interaction.response.send_message(
+                f"Chỉ chủ nợ được hỏi vay ({self.lender.mention}) mới có thể ra điều kiện cho vay.",
+                ephemeral=True,
+            )
+            return
+        await interaction.response.send_modal(LenderLoanTermsModal(self))
+
+    @disnake.ui.button(label="Từ chối cho vay", style=disnake.ButtonStyle.danger)
+    async def decline_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+        if interaction.author.id not in (self.lender.id, self.debtor.id):
+            await interaction.response.send_message("Bạn không tham gia giao dịch này.", ephemeral=True)
+            return
+        for item in self.children:
+            item.disabled = True
+        msg = (
+            f"{self.lender.mention} đã từ chối cho {self.debtor.mention} vay tiền."
+            if interaction.author.id == self.lender.id
+            else f"{self.debtor.mention} đã hủy yêu cầu xin vay."
+        )
+        await interaction.response.edit_message(
+            embed=warning_embed("Đã hủy yêu cầu vay", msg, requester=interaction.author),
+            view=self,
+        )
 
 
 class PotionDiscoveryView(disnake.ui.View):
@@ -264,14 +536,19 @@ class EconomyCommands(commands.Cog):
             )
         cccd_loan = await asyncio.to_thread(self.db.get_cccd_loan, inter.guild.id, target.id)
         if cccd_loan is not None:
+            lender_note = (
+                f" • Chủ nợ: <@{cccd_loan['lender_id']}>"
+                if cccd_loan.get("loan_kind") == "p2p" and cccd_loan.get("lender_id")
+                else " • Chủ nợ: Nhà cái"
+            )
             if cccd_loan["is_overdue"]:
                 cccd_txt = (
-                    f"**Đang bị Anh Thơ Nụ siết nợ**\n"
+                    f"**Đang bị Anh Thơ Nụ siết nợ**{lender_note}\n"
                     f"Còn nợ: **{fmt_coins(cccd_loan['debt_remaining'])}** *(tự động thu họ khi có tiền)*"
                 )
             else:
                 cccd_txt = (
-                    f"**CCCD đang bị cắm nhà cái**\n"
+                    f"**CCCD đang bị thế chấp/cầm cố**{lender_note}\n"
                     f"Cần chuộc: **{fmt_coins(cccd_loan['debt_remaining'])}** • Hạn: <t:{cccd_loan['due_ts']}:R>"
                 )
             embed.add_field(name="Tình trạng CCCD (/redeem_id)", value=cccd_txt, inline=False)
@@ -1021,6 +1298,216 @@ class EconomyCommands(commands.Cog):
             await send_error(inter, "Bạn cần quyền `Administrator` để dùng lệnh này.", title="Thiếu quyền hạn")
         else:
             await send_error(inter, f"Đã xảy ra lỗi: `{error}`")
+
+    # --- CCCD Collateral Loan, Steal & Redeem ---
+
+    @commands.slash_command(
+        name="borrow_id",
+        description="Thế chấp CCCD của bạn để xin vay tiền từ một chủ nợ (chủ nợ tự chọn lãi suất và thời hạn)",
+    )
+    async def borrow_id(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        lender: disnake.Member = commands.Param(description="Chủ nợ / phú ông bạn muốn xin vay tiền"),
+        amount: str = commands.Param(description="Số tiền muốn xin vay"),
+    ):
+        if not await self._ensure_enabled(inter):
+            return
+        if lender.bot or lender.id == inter.author.id:
+            await send_error(inter, "Không thể xin vay tiền từ bot hoặc từ chính bạn.")
+            return
+
+        cccd_cfg = config.get_setting("CCCD_CONFIG", {}) or {}
+        min_payout = int(cccd_cfg.get("min_payout", 10))
+        existing = await asyncio.to_thread(self.db.get_cccd_loan, inter.guild.id, inter.author.id)
+        if existing is not None:
+            await send_error(inter, "CCCD của bạn hiện đang bị thế chấp/cầm cố rồi, hãy `/redeem_id` trước khi vay mới.")
+            return
+
+        lender_w = await asyncio.to_thread(self.db.get_wallet, inter.guild.id, lender.id)
+        try:
+            amt = _parse_amount(amount, lender_w["balance"])
+        except EconomyError as exc:
+            await send_error(inter, str(exc))
+            return
+        if amt < min_payout:
+            await send_error(inter, f"Số tiền xin vay tối thiểu là **{fmt_coins(min_payout)}**.")
+            return
+        if lender_w["balance"] < amt:
+            await send_error(
+                inter,
+                f"Ví tiền mặt của {lender.mention} hiện không đủ **{fmt_coins(amt)}** để cho bạn vay.",
+            )
+            return
+
+        embed = make_embed(
+            title="Yêu cầu vay tiền thế chấp CCCD",
+            description=(
+                f"{inter.author.mention} mang **CCCD** đến xin vay {lender.mention} số tiền **{fmt_coins(amt)}**.\n\n"
+                f"- {lender.mention} có thể bấm **Đặt lãi suất & thời hạn cho vay** để tự chọn mức lãi (%) và hạn trả.\n"
+                f"- Sau khi chủ nợ ra điều kiện, {inter.author.mention} sẽ xem lại và ký xác nhận trước khi giải ngân.\n"
+                f"- Nếu quá hạn không `/redeem_id`, **Anh Thơ Nụ** sẽ tự động thu họ từ mọi nguồn thu của con nợ chuyển trả về cho {lender.mention}."
+            ),
+            color=Theme.WARNING,
+            requester=inter.author,
+        )
+        view = BorrowIdLenderView(self.db, inter.guild.id, inter.author, lender, amt, cccd_cfg)
+        await inter.response.send_message(content=lender.mention, embed=embed, view=view)
+
+    @commands.slash_command(
+        name="steal_id",
+        description="Lén trộm CCCD của người khác đem cắm nhà cái lấy tiền (có tỉ lệ thất bại)",
+    )
+    async def steal_id(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        member: disnake.Member = commands.Param(description="Mục tiêu muốn trộm CCCD"),
+    ):
+        if not await self._ensure_enabled(inter):
+            return
+        if member.bot or member.id == inter.author.id:
+            await send_error(inter, "Không thể trộm CCCD của bot hoặc của chính bạn.")
+            return
+
+        cccd_cfg = config.get_setting("CCCD_CONFIG", {}) or {}
+        rate_pct = int(cccd_cfg.get("pawn_pct", 10))
+        redeem_pct = int(cccd_cfg.get("redeem_pct", 120))
+        due_seconds = int(cccd_cfg.get("due_seconds", 7200))
+        try:
+            res = await asyncio.to_thread(
+                self.db.attempt_steal_cccd,
+                inter.guild.id,
+                inter.author.id,
+                member.id,
+                success_chance=float(cccd_cfg.get("steal_success_chance", 0.30)),
+                cooldown_sec=int(cccd_cfg.get("steal_cooldown_sec", 7200)),
+                rate_pct=rate_pct,
+                redeem_pct=redeem_pct,
+                due_seconds=due_seconds,
+                min_payout=int(cccd_cfg.get("min_payout", 10)),
+            )
+        except CooldownError as exc:
+            await inter.response.send_message(
+                embed=warning_embed(
+                    "Đang hồi chiêu /steal_id",
+                    f"Bạn vừa đi trộm CCCD gần đây. Hãy thử lại sau **{format_duration(exc.remaining_seconds)}**.",
+                    requester=inter.author,
+                ),
+                ephemeral=True,
+            )
+            return
+        except EconomyError as exc:
+            await send_error(inter, str(exc))
+            return
+
+        if res.get("blocked_by_shield"):
+            embed = warning_embed(
+                "Bị Bảo Vệ CCCD chặn đứng",
+                f"{inter.author.mention} định lén trộm CCCD của {member.mention}, nhưng vật phẩm **Bảo Vệ CCCD** đã tự động kích hoạt chặn đứng pha trộm.",
+                requester=inter.author,
+            )
+            await inter.response.send_message(content=member.mention, embed=embed)
+            return
+
+        if not res.get("success"):
+            embed = warning_embed(
+                "Trộm CCCD thất bại",
+                f"{inter.author.mention} lén thò tay vào ví của {member.mention} nhưng bị phát hiện. Thử lại <t:{res['next_steal_ts']}:R>.",
+                requester=inter.author,
+            )
+            await inter.response.send_message(embed=embed)
+            return
+
+        embed = success_embed(
+            "Trộm CCCD và cắm nhà cái thành công",
+            (
+                f"{inter.author.mention} đã trộm trót lọt CCCD của {member.mention} và đem cắm nhà cái.\n\n"
+                f"- {inter.author.mention} nhận **+{fmt_coins(res['borrowed_amount'])}** *({rate_pct}% tổng tài sản ví + bank)*.\n"
+                f"- {member.mention} phải dùng `/redeem_id` trả **{fmt_coins(res['redeem_total'])}** *({redeem_pct}%)* trước <t:{res['due_ts']}:R>.\n"
+                f"- Quá hạn **{format_duration(due_seconds)}** chưa chuộc sẽ bị **Anh Thơ Nụ siết nợ** tự động thu họ mỗi khi có tiền."
+            ),
+            requester=inter.author,
+        )
+        await inter.response.send_message(content=member.mention, embed=embed)
+
+    @commands.slash_command(
+        name="redeem_id",
+        description="Trả nợ để chuộc lại CCCD đang bị thế chấp/cầm cố và gỡ siết nợ Anh Thơ Nụ",
+    )
+    async def redeem_id(self, inter: disnake.ApplicationCommandInteraction):
+        if not await self._ensure_enabled(inter):
+            return
+        try:
+            res = await asyncio.to_thread(self.db.redeem_cccd, inter.guild.id, inter.author.id)
+        except InsufficientFundsError as exc:
+            await send_error(
+                inter,
+                f"Tổng tiền ví + ngân hàng của bạn chưa đủ để chuộc CCCD (cần **{fmt_coins(exc.required)}**, hiện có **{fmt_coins(exc.available)}**).",
+            )
+            return
+        except EconomyError as exc:
+            await send_error(inter, str(exc))
+            return
+
+        repaid_to = (
+            f" cho chủ nợ <@{res['lender_id']}>"
+            if res.get("loan_kind") == "p2p" and res.get("lender_id")
+            else " cho nhà cái"
+        )
+        embed = success_embed(
+            "Đã chuộc lại CCCD thành công",
+            (
+                f"Bạn đã thanh toán đủ **{fmt_coins(res['paid'])}**{repaid_to} "
+                f"*(Ví: `{fmt_coins(res['from_wallet'])}` • Ngân hàng: `{fmt_coins(res['from_bank'])}`)* và lấy lại CCCD an toàn.\n"
+                f"Anh Thơ Nụ đã rút quân khỏi nhà bạn."
+            ),
+            requester=inter.author,
+        )
+        embed.add_field(name="Ví còn lại", value=f"**{fmt_coins(res['balance'])}**", inline=True)
+        embed.add_field(name="Ngân hàng còn lại", value=f"**{fmt_coins(res['bank'])}**", inline=True)
+        await inter.response.send_message(embed=embed)
+
+    @commands.slash_command(
+        name="id_config",
+        description="Xem hoặc chỉnh sửa cấu hình vay/trộm CCCD, tỉ lệ trộm, hồi chiêu & giới hạn lãi suất (Admin)",
+        default_member_permissions=disnake.Permissions(manage_guild=True),
+    )
+    async def id_config(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        setting: str = commands.Param(
+            default=None,
+            choices=list(ID_CONFIG_KEYS.keys()),
+            description="Thông số muốn thay đổi (bỏ trống để xem toàn bộ)",
+        ),
+        value: str = commands.Param(default=None, description="Giá trị mới muốn đặt"),
+    ):
+        if inter.guild is None:
+            await send_error(inter, "Lệnh này chỉ sử dụng trong server.")
+            return
+        if setting is None or value is None:
+            cfg = config.get_setting("CCCD_CONFIG", {}) or {}
+            lines = [f"- `{k}`: **{cfg.get(k)}**" for k in ID_CONFIG_KEYS]
+            embed = info_embed("Cấu hình CCCD hiện tại", "\n".join(lines), requester=inter.author)
+            await inter.response.send_message(embed=embed, ephemeral=True)
+            return
+
+        full_path = ID_CONFIG_KEYS[setting]
+        schema = config.CONFIG_SCHEMA.get(full_path, {})
+        kind = schema.get("type")
+        try:
+            coerced = int(value.strip()) if kind == "int" else float(value.strip()) if kind == "float" else value.strip()
+            await asyncio.to_thread(config.update_config_patch, {full_path: coerced})
+        except (ValueError, TypeError) as exc:
+            await send_error(inter, f"Giá trị không hợp lệ cho `{setting}`: {exc}")
+            return
+
+        embed = success_embed(
+            "Đã cập nhật cấu hình CCCD",
+            f"`{full_path}` = **{config.get_nested(full_path)}** *(đồng bộ ngay với Dashboard `/admin`)*.",
+            requester=inter.author,
+        )
+        await inter.response.send_message(embed=embed, ephemeral=True)
 
 
 def setup(bot: commands.Bot):

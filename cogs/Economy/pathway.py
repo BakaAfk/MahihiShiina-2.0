@@ -1,5 +1,4 @@
-"""Mundane Jobs (/job), Secret Beyonder Pathways (/pathway), ID Pawn/Steal (/borrow_id, /steal_id, /redeem_id),
-and admin configuration commands (/pathway_config, /id_config)."""
+"""Mundane Jobs (/job), Secret Beyonder Pathways (/pathway), and admin config (/pathway_config)."""
 
 from __future__ import annotations
 
@@ -11,10 +10,7 @@ from disnake.ext import commands
 
 import config
 from utils.economy_db import (
-    CooldownError,
     EconomyError,
-    InsufficientFundsError,
-    fmt_coins,
     get_economy_db,
 )
 from utils.pathway_data import (
@@ -28,7 +24,6 @@ from utils.pathway_data import (
 )
 from utils.ui import (
     Theme,
-    format_duration,
     info_embed,
     make_embed,
     send_error,
@@ -50,15 +45,6 @@ PATHWAY_CONFIG_KEYS = {
     "material_drop_chance": "PATHWAY_CONFIG.material_drop_chance",
     "material_pity_works": "PATHWAY_CONFIG.material_pity_works",
     "lose_control_digestion_penalty": "PATHWAY_CONFIG.lose_control_digestion_penalty",
-}
-
-ID_CONFIG_KEYS = {
-    "pawn_pct": "CCCD_CONFIG.pawn_pct",
-    "redeem_pct": "CCCD_CONFIG.redeem_pct",
-    "due_seconds": "CCCD_CONFIG.due_seconds",
-    "steal_success_chance": "CCCD_CONFIG.steal_success_chance",
-    "steal_cooldown_sec": "CCCD_CONFIG.steal_cooldown_sec",
-    "min_payout": "CCCD_CONFIG.min_payout",
 }
 
 
@@ -257,80 +243,8 @@ class AdvanceConfirmView(disnake.ui.View):
         )
 
 
-class IdBorrowConfirmView(disnake.ui.View):
-    """Interactive consent buttons for /borrow_id (only target owner can accept/decline)."""
-
-    def __init__(self, db, guild_id: int, borrower: disnake.abc.User, owner: disnake.abc.User, cccd_cfg: dict):
-        super().__init__(timeout=60)
-        self.db = db
-        self.guild_id = guild_id
-        self.borrower = borrower
-        self.owner = owner
-        self.cccd_cfg = cccd_cfg
-
-    async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
-        if interaction.author.id != self.owner.id:
-            await interaction.response.send_message(
-                f"Chỉ {self.owner.mention} mới có quyền đồng ý hoặc từ chối cho mượn CCCD.",
-                ephemeral=True,
-            )
-            return False
-        return True
-
-    @disnake.ui.button(label="Đồng ý cho mượn CCCD", style=disnake.ButtonStyle.success)
-    async def accept_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
-        rate_pct = int(self.cccd_cfg.get("pawn_pct", 10))
-        redeem_pct = int(self.cccd_cfg.get("redeem_pct", 120))
-        due_seconds = int(self.cccd_cfg.get("due_seconds", 7200))
-        try:
-            res = await asyncio.to_thread(
-                self.db.pawn_cccd,
-                self.guild_id,
-                self.borrower.id,
-                self.owner.id,
-                rate_pct=rate_pct,
-                redeem_pct=redeem_pct,
-                due_seconds=due_seconds,
-                min_payout=int(self.cccd_cfg.get("min_payout", 10)),
-            )
-        except EconomyError as exc:
-            for item in self.children:
-                item.disabled = True
-            await interaction.response.edit_message(
-                embed=warning_embed("Không thể cắm CCCD", str(exc), requester=interaction.author),
-                view=self,
-            )
-            return
-
-        for item in self.children:
-            item.disabled = True
-        embed = success_embed(
-            "Đã cắm CCCD với nhà cái",
-            (
-                f"{self.owner.mention} đã đồng ý cho {self.borrower.mention} mượn CCCD đi cắm nhà cái.\n\n"
-                f"- {self.borrower.mention} nhận ngay **+{fmt_coins(res['borrowed_amount'])}** *({rate_pct}% tổng tài sản ví + bank)*.\n"
-                f"- {self.owner.mention} phải dùng `/redeem_id` chuộc lại với giá **{fmt_coins(res['redeem_total'])}** *({redeem_pct}%)* "
-                f"trước <t:{res['due_ts']}:R>.\n"
-                f"- Quá hạn **{format_duration(due_seconds)}** chưa trả sẽ bị **Anh Thơ Nụ siết nợ** tự động thu họ mỗi khi có tiền."
-            ),
-            requester=interaction.author,
-        )
-        await interaction.response.edit_message(embed=embed, view=self)
-
-    @disnake.ui.button(label="Từ chối", style=disnake.ButtonStyle.danger)
-    async def decline_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
-        for item in self.children:
-            item.disabled = True
-        embed = warning_embed(
-            "Đã từ chối cho mượn CCCD",
-            f"{self.owner.mention} đã từ chối yêu cầu mượn CCCD của {self.borrower.mention}.",
-            requester=interaction.author,
-        )
-        await interaction.response.edit_message(embed=embed, view=self)
-
-
-class PathwayAndIdCommands(commands.Cog):
-    """Mundane Jobs, Secret Beyonder Pathways, ID Pawn/Steal, and runtime config commands."""
+class PathwayCommands(commands.Cog):
+    """Mundane Jobs, Secret Beyonder Pathways, and Pathway runtime config commands."""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -348,11 +262,11 @@ class PathwayAndIdCommands(commands.Cog):
     # ------------------------------------------------------------------
     # /job choose (100% mundane, keeps Pathways secret)
     # ------------------------------------------------------------------
-    @commands.slash_command(name="job", description="Manage your /work job")
+    @commands.slash_command(name="job", description="Quản lý nghề nghiệp khi đi /work")
     async def job_group(self, inter: disnake.ApplicationCommandInteraction):
         pass
 
-    @job_group.sub_command(name="choose", description="Choose a job for /work")
+    @job_group.sub_command(name="choose", description="Chọn nghề nghiệp cho lệnh /work")
     async def job_choose(self, inter: disnake.ApplicationCommandInteraction):
         if not await self._ensure_enabled(inter):
             return
@@ -380,11 +294,11 @@ class PathwayAndIdCommands(commands.Cog):
     # ------------------------------------------------------------------
     # /pathway (ephemeral / private)
     # ------------------------------------------------------------------
-    @commands.slash_command(name="pathway", description="Private Beyonder Pathway dossier and progression")
+    @commands.slash_command(name="pathway", description="Xem hồ sơ riêng tư về Ma Dược và Con Đường Phi Phàm")
     async def pathway_group(self, inter: disnake.ApplicationCommandInteraction):
         pass
 
-    @pathway_group.sub_command(name="profile", description="View your private Pathway profile, potion stash, and digestion")
+    @pathway_group.sub_command(name="profile", description="Xem hồ sơ Phi Phàm, kho Ma Dược và tiến độ tiêu hóa (riêng tư)")
     async def pathway_profile(self, inter: disnake.ApplicationCommandInteraction):
         if not await self._ensure_enabled(inter):
             return
@@ -456,7 +370,7 @@ class PathwayAndIdCommands(commands.Cog):
         embed.add_field(name="Kho Ma Dược đang cất", value=stash_txt, inline=False)
         await inter.response.send_message(embed=embed, ephemeral=True)
 
-    @pathway_group.sub_command(name="awaken", description="Drink a stashed potion to awaken as Sequence 9")
+    @pathway_group.sub_command(name="awaken", description="Uống 1 Ma Dược đã cất trong kho để thức tỉnh thành Phi Phàm Nhân")
     async def pathway_awaken(self, inter: disnake.ApplicationCommandInteraction):
         if not await self._ensure_enabled(inter):
             return
@@ -491,7 +405,7 @@ class PathwayAndIdCommands(commands.Cog):
         view = PotionSelectView(self.db, inter.guild.id, inter.author.id, prof["stash"], mode="awaken")
         await inter.response.send_message(embed=embed, view=view, ephemeral=True)
 
-    @pathway_group.sub_command(name="advance", description="Attempt breakthrough to the next Sequence")
+    @pathway_group.sub_command(name="advance", description="Đột phá lên Danh Sách tiếp theo")
     async def pathway_advance(self, inter: disnake.ApplicationCommandInteraction):
         if not await self._ensure_enabled(inter):
             return
@@ -548,7 +462,7 @@ class PathwayAndIdCommands(commands.Cog):
         view = AdvanceConfirmView(self.db, inter.guild.id, inter.author.id, lose_control_penalty=lose_penalty)
         await inter.response.send_message(embed=embed, view=view, ephemeral=True)
 
-    @pathway_group.sub_command(name="switch", description="Switch to another stashed Pathway using the 5,000 shop item")
+    @pathway_group.sub_command(name="switch", description="Dùng Thuốc Chuyển Đổi Con Đường (5,000 ở /shop) để đổi sang Con Đường khác")
     async def pathway_switch(self, inter: disnake.ApplicationCommandInteraction):
         if not await self._ensure_enabled(inter):
             return
@@ -587,162 +501,11 @@ class PathwayAndIdCommands(commands.Cog):
         await inter.response.send_message(embed=embed, view=view, ephemeral=True)
 
     # ------------------------------------------------------------------
-    # ID Pawn / Steal / Redeem (/borrow_id, /steal_id, /redeem_id)
-    # ------------------------------------------------------------------
-    @commands.slash_command(name="borrow_id", description="Ask to borrow a member's ID to pawn for 10% of their total wealth")
-    async def borrow_id(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        member: disnake.Member = commands.Param(description="Member whose ID you want to borrow"),
-    ):
-        if not await self._ensure_enabled(inter):
-            return
-        if member.bot or member.id == inter.author.id:
-            await send_error(inter, "Không thể mượn CCCD của bot hoặc của chính bạn.")
-            return
-
-        cccd_cfg = config.get_setting("CCCD_CONFIG", {}) or {}
-        existing = await asyncio.to_thread(self.db.get_cccd_loan, inter.guild.id, member.id)
-        if existing is not None:
-            await send_error(inter, f"CCCD của {member.mention} hiện đang bị cắm ở nhà cái rồi.")
-            return
-
-        target_w = await asyncio.to_thread(self.db.get_wallet, inter.guild.id, member.id)
-        rate_pct = int(cccd_cfg.get("pawn_pct", 10))
-        redeem_pct = int(cccd_cfg.get("redeem_pct", 120))
-        due_seconds = int(cccd_cfg.get("due_seconds", 7200))
-        min_payout = int(cccd_cfg.get("min_payout", 10))
-        est_payout = int(round(target_w["net_worth"] * (rate_pct / 100.0)))
-        if est_payout < min_payout:
-            await send_error(
-                inter,
-                f"Tài sản của {member.mention} quá thấp ({rate_pct}% chỉ được `{est_payout:,}`, cần tối thiểu `{min_payout:,}`).",
-            )
-            return
-        est_redeem = max(est_payout + 1, int(round(est_payout * (redeem_pct / 100.0))))
-
-        embed = make_embed(
-            title="Yêu cầu mượn CCCD đi cắm nhà cái",
-            description=(
-                f"{inter.author.mention} đang hỏi mượn **CCCD** của {member.mention}.\n\n"
-                f"- Nếu đồng ý, {inter.author.mention} sẽ nhận ngay **{fmt_coins(est_payout)}** *({rate_pct}% tổng tài sản ví + bank)*.\n"
-                f"- {member.mention} sẽ phải chuộc lại với giá **{fmt_coins(est_redeem)}** *({redeem_pct}%)* trong vòng **{format_duration(due_seconds)}**.\n"
-                f"- Quá hạn chưa chuộc sẽ bị **Anh Thơ Nụ siết nợ** thu họ mỗi khi có tiền."
-            ),
-            color=Theme.WARNING,
-            requester=inter.author,
-        )
-        view = IdBorrowConfirmView(self.db, inter.guild.id, inter.author, member, cccd_cfg)
-        await inter.response.send_message(content=member.mention, embed=embed, view=view)
-
-    @commands.slash_command(name="steal_id", description="Attempt to steal a member's ID and pawn it")
-    async def steal_id(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        member: disnake.Member = commands.Param(description="Target member to steal ID from"),
-    ):
-        if not await self._ensure_enabled(inter):
-            return
-        if member.bot or member.id == inter.author.id:
-            await send_error(inter, "Không thể trộm CCCD của bot hoặc của chính bạn.")
-            return
-
-        cccd_cfg = config.get_setting("CCCD_CONFIG", {}) or {}
-        rate_pct = int(cccd_cfg.get("pawn_pct", 10))
-        redeem_pct = int(cccd_cfg.get("redeem_pct", 120))
-        due_seconds = int(cccd_cfg.get("due_seconds", 7200))
-        try:
-            res = await asyncio.to_thread(
-                self.db.attempt_steal_cccd,
-                inter.guild.id,
-                inter.author.id,
-                member.id,
-                success_chance=float(cccd_cfg.get("steal_success_chance", 0.30)),
-                cooldown_sec=int(cccd_cfg.get("steal_cooldown_sec", 7200)),
-                rate_pct=rate_pct,
-                redeem_pct=redeem_pct,
-                due_seconds=due_seconds,
-                min_payout=int(cccd_cfg.get("min_payout", 10)),
-            )
-        except CooldownError as exc:
-            await inter.response.send_message(
-                embed=warning_embed(
-                    "Đang hồi chiêu /steal_id",
-                    f"Bạn vừa đi trộm CCCD gần đây. Hãy thử lại sau **{format_duration(exc.remaining_seconds)}**.",
-                    requester=inter.author,
-                ),
-                ephemeral=True,
-            )
-            return
-        except EconomyError as exc:
-            await send_error(inter, str(exc))
-            return
-
-        if res.get("blocked_by_shield"):
-            embed = warning_embed(
-                "Bị Bảo Vệ CCCD chặn đứng",
-                f"{inter.author.mention} định lén trộm CCCD của {member.mention}, nhưng vật phẩm **Bảo Vệ CCCD** đã tự động kích hoạt chặn đứng pha trộm.",
-                requester=inter.author,
-            )
-            await inter.response.send_message(content=member.mention, embed=embed)
-            return
-
-        if not res.get("success"):
-            embed = warning_embed(
-                "Trộm CCCD thất bại",
-                f"{inter.author.mention} lén thò tay vào ví của {member.mention} nhưng bị phát hiện. Thử lại <t:{res['next_steal_ts']}:R>.",
-                requester=inter.author,
-            )
-            await inter.response.send_message(embed=embed)
-            return
-
-        embed = success_embed(
-            "Trộm CCCD và cắm nhà cái thành công",
-            (
-                f"{inter.author.mention} đã trộm trót lọt CCCD của {member.mention} và đem cắm nhà cái.\n\n"
-                f"- {inter.author.mention} nhận **+{fmt_coins(res['borrowed_amount'])}** *({rate_pct}% tổng tài sản ví + bank)*.\n"
-                f"- {member.mention} phải dùng `/redeem_id` trả **{fmt_coins(res['redeem_total'])}** *({redeem_pct}%)* trước <t:{res['due_ts']}:R>.\n"
-                f"- Quá hạn **{format_duration(due_seconds)}** chưa chuộc sẽ bị **Anh Thơ Nụ siết nợ** tự động thu họ mỗi khi có tiền."
-            ),
-            requester=inter.author,
-        )
-        await inter.response.send_message(content=member.mention, embed=embed)
-
-    @commands.slash_command(name="redeem_id", description="Redeem your pawned ID and clear Anh Tho Nu debt")
-    async def redeem_id(self, inter: disnake.ApplicationCommandInteraction):
-        if not await self._ensure_enabled(inter):
-            return
-        try:
-            res = await asyncio.to_thread(self.db.redeem_cccd, inter.guild.id, inter.author.id)
-        except InsufficientFundsError as exc:
-            await send_error(
-                inter,
-                f"Tổng tiền ví + ngân hàng của bạn chưa đủ để chuộc CCCD (cần **{fmt_coins(exc.required)}**, hiện có **{fmt_coins(exc.available)}**).",
-            )
-            return
-        except EconomyError as exc:
-            await send_error(inter, str(exc))
-            return
-
-        embed = success_embed(
-            "Đã chuộc lại CCCD thành công",
-            (
-                f"Bạn đã thanh toán đủ **{fmt_coins(res['paid'])}** "
-                f"*(Ví: `{fmt_coins(res['from_wallet'])}` • Ngân hàng: `{fmt_coins(res['from_bank'])}`)* và lấy lại CCCD an toàn.\n"
-                f"Anh Thơ Nụ đã rút quân khỏi nhà bạn."
-            ),
-            requester=inter.author,
-        )
-        embed.add_field(name="Ví còn lại", value=f"**{fmt_coins(res['balance'])}**", inline=True)
-        embed.add_field(name="Ngân hàng còn lại", value=f"**{fmt_coins(res['bank'])}**", inline=True)
-        await inter.response.send_message(embed=embed)
-
-    # ------------------------------------------------------------------
-    # Admin Config Commands (/pathway_config, /id_config)
+    # Admin Config Command (/pathway_config)
     # ------------------------------------------------------------------
     @commands.slash_command(
         name="pathway_config",
-        description="View or update Pathway runtime settings (Admin)",
+        description="Xem hoặc chỉnh sửa cấu hình tỉ lệ rơi Ma Dược, tiêu hóa & bảo hiểm Pathway (Admin)",
         default_member_permissions=disnake.Permissions(manage_guild=True),
     )
     async def pathway_config(
@@ -751,9 +514,9 @@ class PathwayAndIdCommands(commands.Cog):
         setting: str = commands.Param(
             default=None,
             choices=list(PATHWAY_CONFIG_KEYS.keys()),
-            description="Setting key to update (leave empty to view all)",
+            description="Thông số muốn thay đổi (bỏ trống để xem toàn bộ)",
         ),
-        value: str = commands.Param(default=None, description="New numeric value"),
+        value: str = commands.Param(default=None, description="Giá trị mới muốn đặt"),
     ):
         if inter.guild is None:
             await send_error(inter, "Lệnh này chỉ sử dụng trong server.")
@@ -780,46 +543,6 @@ class PathwayAndIdCommands(commands.Cog):
         )
         await inter.response.send_message(embed=embed, ephemeral=True)
 
-    @commands.slash_command(
-        name="id_config",
-        description="View or update ID Pawn/Steal runtime settings (Admin)",
-        default_member_permissions=disnake.Permissions(manage_guild=True),
-    )
-    async def id_config(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        setting: str = commands.Param(
-            default=None,
-            choices=list(ID_CONFIG_KEYS.keys()),
-            description="Setting key to update (leave empty to view all)",
-        ),
-        value: str = commands.Param(default=None, description="New numeric value"),
-    ):
-        if inter.guild is None:
-            await send_error(inter, "Lệnh này chỉ sử dụng trong server.")
-            return
-        if setting is None or value is None:
-            cfg = config.get_setting("CCCD_CONFIG", {}) or {}
-            lines = [f"- `{k}`: **{cfg.get(k)}**" for k in ID_CONFIG_KEYS]
-            embed = info_embed("Cấu hình ID Pawn / Steal hiện tại", "\n".join(lines), requester=inter.author)
-            await inter.response.send_message(embed=embed, ephemeral=True)
-            return
-
-        full_path = ID_CONFIG_KEYS[setting]
-        try:
-            coerced = _coerce_config_value(full_path, value)
-            await asyncio.to_thread(config.update_config_patch, {full_path: coerced})
-        except (ValueError, TypeError) as exc:
-            await send_error(inter, f"Giá trị không hợp lệ cho `{setting}`: {exc}")
-            return
-
-        embed = success_embed(
-            "Đã cập nhật cấu hình ID Pawn / Steal",
-            f"`{full_path}` = **{config.get_nested(full_path)}** *(đồng bộ ngay với Dashboard `/admin`)*.",
-            requester=inter.author,
-        )
-        await inter.response.send_message(embed=embed, ephemeral=True)
-
 
 def setup(bot: commands.Bot):
-    bot.add_cog(PathwayAndIdCommands(bot))
+    bot.add_cog(PathwayCommands(bot))

@@ -452,6 +452,18 @@
               <span>Mức vay tối thiểu khi cắm CCCD</span>
               <input type="number" min="1" max="10000" class="input-text cfg-field" data-path="CCCD_CONFIG.min_payout" data-kind="int" />
             </label>
+            <label class="field">
+              <span>Lãi suất P2P tối đa cho phép (%)</span>
+              <input type="number" min="0" max="1000" class="input-text cfg-field" data-path="CCCD_CONFIG.max_interest_pct" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Hạn vay P2P tối thiểu (giây)</span>
+              <input type="number" min="60" max="86400" class="input-text cfg-field" data-path="CCCD_CONFIG.min_due_seconds" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Hạn vay P2P tối đa (giây)</span>
+              <input type="number" min="300" max="2592000" class="input-text cfg-field" data-path="CCCD_CONFIG.max_due_seconds" data-kind="int" />
+            </label>
           </div>
         </section>
 

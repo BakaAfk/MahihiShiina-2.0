@@ -89,6 +89,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "steal_success_chance": 0.30,
         "steal_cooldown_sec": 7200,
         "min_payout": 10,
+        "max_interest_pct": 200,
+        "min_due_seconds": 60,
+        "max_due_seconds": 604800,
     },
     "ECONOMY_CONFIG": {
         "currency_name": "Shiina Coin",
@@ -273,6 +276,9 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "CCCD_CONFIG.steal_success_chance": {"type": "float", "min": 0.05, "max": 0.95},
     "CCCD_CONFIG.steal_cooldown_sec": {"type": "int", "min": 60, "max": 86400},
     "CCCD_CONFIG.min_payout": {"type": "int", "min": 1, "max": 10000},
+    "CCCD_CONFIG.max_interest_pct": {"type": "int", "min": 0, "max": 1000},
+    "CCCD_CONFIG.min_due_seconds": {"type": "int", "min": 60, "max": 86400},
+    "CCCD_CONFIG.max_due_seconds": {"type": "int", "min": 300, "max": 2592000},
     # Economy
     "ECONOMY_CONFIG.currency_name": {"type": "str", "min_len": 1, "max_len": 32},
     "ECONOMY_CONFIG.currency_symbol": {"type": "str", "min_len": 1, "max_len": 8},

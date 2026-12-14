@@ -517,6 +517,8 @@ class EconomyDB:
                     guild_id TEXT NOT NULL,
                     owner_id TEXT NOT NULL,
                     borrower_id TEXT NOT NULL,
+                    lender_id TEXT,
+                    loan_kind TEXT NOT NULL DEFAULT 'house',
                     borrowed_amount INTEGER NOT NULL,
                     redeem_total INTEGER NOT NULL,
                     debt_remaining INTEGER NOT NULL,
@@ -533,6 +535,11 @@ class EconomyDB:
                 conn.execute("ALTER TABLE wallets ADD COLUMN last_bank_withdraw_ts INTEGER NOT NULL DEFAULT 0")
             if "last_tromcccd_ts" not in w_cols:
                 conn.execute("ALTER TABLE wallets ADD COLUMN last_tromcccd_ts INTEGER NOT NULL DEFAULT 0")
+            cccd_cols = {r["name"] for r in conn.execute("PRAGMA table_info(cccd_loans)").fetchall()}
+            if "lender_id" not in cccd_cols:
+                conn.execute("ALTER TABLE cccd_loans ADD COLUMN lender_id TEXT")
+            if "loan_kind" not in cccd_cols:
+                conn.execute("ALTER TABLE cccd_loans ADD COLUMN loan_kind TEXT NOT NULL DEFAULT 'house'")
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(shop_items)").fetchall()}
             if "effect_code" not in cols:
                 conn.execute("ALTER TABLE shop_items ADD COLUMN effect_code TEXT")
@@ -3528,7 +3535,7 @@ class EconomyDB:
         return out
 
     # ------------------------------------------------------------------
-    # CCCD Pawn / Steal & "Anh Thơ Nụ" Automatic Debt Garnishment
+    # CCCD P2P Loan / Steal & "Anh Thơ Nụ" Automatic Debt Garnishment
     # ------------------------------------------------------------------
     def _apply_cccd_garnish_locked(
         self,
@@ -3538,8 +3545,11 @@ class EconomyDB:
         incoming_amount: int,
         current_balance: int,
         now: int,
+        *,
+        _depth: int = 0,
     ) -> dict[str, Any]:
-        """If user has an overdue CCCD loan (past 2h), Anh Thơ Nụ automatically seizes incoming coins."""
+        """If user has an overdue CCCD loan, Anh Thơ Nụ automatically seizes incoming coins
+        (and forwards seized coins to the P2P lender if loan_kind == 'p2p')."""
         loan = conn.execute(
             "SELECT * FROM cccd_loans WHERE guild_id = ? AND owner_id = ?",
             (gid, uid),
@@ -3565,6 +3575,9 @@ class EconomyDB:
                 "UPDATE cccd_loans SET debt_remaining = ?, updated_at = ? WHERE guild_id = ? AND owner_id = ?",
                 (new_debt, now, gid, uid),
             )
+
+        lender_id = loan["lender_id"]
+        loan_kind = loan["loan_kind"] or "house"
         self._insert_tx(
             conn,
             gid=gid,
@@ -3573,10 +3586,33 @@ class EconomyDB:
             balance_after=new_bal,
             tx_type="cccd_garnish",
             source="anh_tho_nu",
-            counterparty_id=loan["borrower_id"],
-            meta={"debt_remaining": new_debt, "redeem_total": int(loan["redeem_total"])},
+            counterparty_id=lender_id or loan["borrower_id"],
+            meta={"debt_remaining": new_debt, "redeem_total": int(loan["redeem_total"]), "loan_kind": loan_kind},
             now=now,
         )
+
+        # Forward collected debt to the P2P lender if applicable
+        if loan_kind == "p2p" and lender_id and lender_id != uid and _depth < 3:
+            lender_w = self._ensure_wallet_row(conn, gid, lender_id, now)
+            new_l_bal = int(lender_w["balance"]) + take
+            conn.execute(
+                "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (new_l_bal, now, gid, lender_id),
+            )
+            self._insert_tx(
+                conn,
+                gid=gid,
+                uid=lender_id,
+                delta=take,
+                balance_after=new_l_bal,
+                tx_type="cccd_garnish_payout",
+                source="anh_tho_nu",
+                counterparty_id=uid,
+                meta={"debt_remaining": new_debt},
+                now=now,
+            )
+            self._apply_cccd_garnish_locked(conn, gid, lender_id, take, new_l_bal, now, _depth=_depth + 1)
+
         return {"garnished": take, "debt_remaining": new_debt, "balance_after": new_bal}
 
     def get_cccd_loan(self, guild_id: int | str, owner_id: int | str, *, now_override: int | None = None) -> dict[str, Any] | None:
@@ -3593,6 +3629,8 @@ class EconomyDB:
         return {
             "owner_id": row["owner_id"],
             "borrower_id": row["borrower_id"],
+            "lender_id": row["lender_id"],
+            "loan_kind": row["loan_kind"] or "house",
             "borrowed_amount": int(row["borrowed_amount"]),
             "redeem_total": int(row["redeem_total"]),
             "debt_remaining": int(row["debt_remaining"]),
@@ -3601,6 +3639,96 @@ class EconomyDB:
             "remaining_sec": max(0, due_ts - now),
             "created_at": int(row["created_at"]),
         }
+
+    def create_p2p_cccd_loan(
+        self,
+        guild_id: int | str,
+        debtor_id: int | str,
+        lender_id: int | str,
+        *,
+        amount: int,
+        interest_pct: int,
+        due_seconds: int,
+        min_payout: int = 10,
+        now_override: int | None = None,
+    ) -> dict[str, Any]:
+        """Debtor mortgages their own CCCD to borrow `amount` from `lender_id` at `interest_pct` for `due_seconds`."""
+        gid, did, lid = str(guild_id), str(debtor_id), str(lender_id)
+        if did == lid:
+            raise EconomyError("Không thể tự thế chấp CCCD vay tiền của chính mình.")
+        amt = int(amount)
+        if amt < max(1, int(min_payout)):
+            raise EconomyError(f"Số tiền vay tối thiểu là `{min_payout:,}`.")
+        pct = max(0, int(interest_pct))
+        redeem_total = max(amt, int(round(amt * (1.0 + pct / 100.0))))
+        now = int(now_override) if now_override is not None else int(time.time())
+        due_ts = now + max(60, int(due_seconds))
+
+        with self._lock, self._connect(write=True) as conn:
+            existing = conn.execute(
+                "SELECT 1 FROM cccd_loans WHERE guild_id = ? AND owner_id = ?",
+                (gid, did),
+            ).fetchone()
+            if existing is not None:
+                raise EconomyError("CCCD của bạn hiện đang bị thế chấp/cầm cố rồi, hãy `/redeem_id` trước.")
+
+            lender_w = self._ensure_wallet_row(conn, gid, lid, now)
+            l_bal = int(lender_w["balance"])
+            if l_bal < amt:
+                raise InsufficientFundsError(l_bal, amt)
+
+            debtor_w = self._ensure_wallet_row(conn, gid, did, now)
+            new_l_bal = l_bal - amt
+            new_d_bal = int(debtor_w["balance"]) + amt
+
+            conn.execute(
+                "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (new_l_bal, now, gid, lid),
+            )
+            conn.execute(
+                "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (new_d_bal, now, gid, did),
+            )
+            self._insert_tx(
+                conn,
+                gid=gid,
+                uid=lid,
+                delta=-amt,
+                balance_after=new_l_bal,
+                tx_type="cccd_lend",
+                source="borrow_id",
+                counterparty_id=did,
+                meta={"interest_pct": pct, "redeem_total": redeem_total, "due_ts": due_ts},
+                now=now,
+            )
+            self._insert_tx(
+                conn,
+                gid=gid,
+                uid=did,
+                delta=amt,
+                balance_after=new_d_bal,
+                tx_type="cccd_borrow",
+                source="borrow_id",
+                counterparty_id=lid,
+                meta={"interest_pct": pct, "redeem_total": redeem_total, "due_ts": due_ts},
+                now=now,
+            )
+            conn.execute(
+                """
+                INSERT INTO cccd_loans
+                    (guild_id, owner_id, borrower_id, lender_id, loan_kind, borrowed_amount, redeem_total, debt_remaining, due_ts, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 'p2p', ?, ?, ?, ?, ?, ?)
+                """,
+                (gid, did, did, lid, amt, redeem_total, redeem_total, due_ts, now, now),
+            )
+            return {
+                "borrowed_amount": amt,
+                "interest_pct": pct,
+                "redeem_total": redeem_total,
+                "due_ts": due_ts,
+                "debtor_balance": new_d_bal,
+                "lender_balance": new_l_bal,
+            }
 
     def _execute_pawn_locked(
         self,
@@ -3658,8 +3786,8 @@ class EconomyDB:
         conn.execute(
             """
             INSERT INTO cccd_loans
-                (guild_id, owner_id, borrower_id, borrowed_amount, redeem_total, debt_remaining, due_ts, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (guild_id, owner_id, borrower_id, lender_id, loan_kind, borrowed_amount, redeem_total, debt_remaining, due_ts, created_at, updated_at)
+            VALUES (?, ?, ?, NULL, 'house', ?, ?, ?, ?, ?, ?)
             """,
             (gid, oid, bid, payout, redeem_total, redeem_total, due_ts, now, now),
         )
@@ -3811,6 +3939,8 @@ class EconomyDB:
                 (new_bal, new_bank, now, gid, oid),
             )
             conn.execute("DELETE FROM cccd_loans WHERE guild_id = ? AND owner_id = ?", (gid, oid))
+            lender_id = loan["lender_id"]
+            loan_kind = loan["loan_kind"] or "house"
             self._insert_tx(
                 conn,
                 gid=gid,
@@ -3818,17 +3948,39 @@ class EconomyDB:
                 delta=-debt,
                 balance_after=new_bal,
                 tx_type="cccd_redeem",
-                source="chuoccccd",
-                counterparty_id=loan["borrower_id"],
-                meta={"from_wallet": from_wallet, "from_bank": from_bank},
+                source="redeem_id",
+                counterparty_id=lender_id or loan["borrower_id"],
+                meta={"from_wallet": from_wallet, "from_bank": from_bank, "loan_kind": loan_kind},
                 now=now,
             )
+            if loan_kind == "p2p" and lender_id and lender_id != oid:
+                lender_w = self._ensure_wallet_row(conn, gid, lender_id, now)
+                new_l_bal = int(lender_w["balance"]) + debt
+                conn.execute(
+                    "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (new_l_bal, now, gid, lender_id),
+                )
+                self._insert_tx(
+                    conn,
+                    gid=gid,
+                    uid=lender_id,
+                    delta=debt,
+                    balance_after=new_l_bal,
+                    tx_type="cccd_repaid",
+                    source="redeem_id",
+                    counterparty_id=oid,
+                    meta={"paid": debt},
+                    now=now,
+                )
+                self._apply_cccd_garnish_locked(conn, gid, lender_id, debt, new_l_bal, now)
             return {
                 "paid": debt,
                 "from_wallet": from_wallet,
                 "from_bank": from_bank,
                 "balance": new_bal,
                 "bank": new_bank,
+                "lender_id": lender_id,
+                "loan_kind": loan_kind,
             }
 
     # ------------------------------------------------------------------
