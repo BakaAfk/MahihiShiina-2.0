@@ -60,7 +60,7 @@ bot sech ver 2.0/
 │   ├── activity_db.py           # SQLite store cho Dashboard & Yearly Recap (chỉ lưu số liệu tổng hợp)
 │   ├── economy_db.py            # SQLite store ACID cho Economy, Casino escrow, Shop & Inventory (data/economy.db)
 │   ├── log_db.py                # SQLite store Admin-only cho Audit Logs & Admin Sessions (data/logs.db)
-│   ├── audit_logger.py          # Dịch vụ logging tập trung (bảo vệ nghiêm ngặt VENT_CHANNEL_ID & IGNORE_LOG_USER_ID)
+│   ├── audit_logger.py          # Dịch vụ logging tập trung (tôn trọng LOG_EXEMPT_CHANNEL_IDS & LOG_EXEMPT_USER_IDS)
 │   ├── modmail_db.py            # SQLite store cho Modmail tickets, blocks, snippets, transcripts
 │   └── ui.py                    # Bộ helper Embed & View đồng nhất (không emoji thừa)
 │
@@ -129,4 +129,4 @@ Khi sửa đổi hoặc thêm tính năng, **phải giữ vững các nguyên t�
   - `MAIMAI_SHARED_SEGA_CACHE`: Đặt `1`/`true` chỉ khi chạy local cá nhân và muốn hiện danh sách cache SEGA dùng chung.
 - **Cấu hình theo Server** (`config.py` + `server_config.json`):
   - Có thể xem/chỉnh trực tiếp trong Discord bằng `/config show`, `/config channel`, `/config role`, `/config reset`.
-  - Các ID cố định không cho sửa qua lệnh nằm ở cuối `DEFAULT_SETTINGS` trong `config.py` (`OWNER_ID`, `VENT_CHANNEL_ID`, `IGNORE_LOG_USER_ID`).
+  - Các ID bảo mật cố định hoặc nạp từ `.env` / `private_ext/` (`OWNER_ID`, `LOG_EXEMPT_CHANNEL_IDS`, `LOG_EXEMPT_USER_IDS`) không cho sửa qua lệnh hay Dashboard.

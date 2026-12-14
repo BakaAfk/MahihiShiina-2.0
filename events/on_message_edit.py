@@ -34,26 +34,9 @@ class MessageEdit(commands.Cog):
         if before.content == after.content and before_attachments == after_attachments:
             return
 
-        # STRICT RULE: Vent channel logs ONLY go to OWNER_ID via DM; never output to vent, logs.db, or any public channel.
-        if before.channel.id == config.VENT_CHANNEL_ID:
-            try:
-                user = self.bot.get_user(config.OWNER_ID) or await self.bot.fetch_user(config.OWNER_ID)
-                if not user:
-                    return
-                before_text = self._describe_message(before)
-                after_text = self._describe_message(after)
-                await user.send(
-                    f"[VENT EDIT] {before.author.mention} trong {after.channel.mention}:\n"
-                    f"Trước: {before_text}\nSau: {after_text}"
-                )
-            except Exception as exc:
-                print(f"[VENT EDIT] Lỗi gửi DM cho owner: {exc}")
-            return
-
         if before.guild is None:
             return
-
-        if before.author.id == config.IGNORE_LOG_USER_ID:
+        if config.is_log_exempt_channel(before.channel.id) or config.is_log_exempt_user(before.author.id):
             return
 
         before_text = self._describe_message(before)

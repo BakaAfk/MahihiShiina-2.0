@@ -1,6 +1,3 @@
-import io
-
-import aiohttp
 import disnake
 from disnake.ext import commands
 
@@ -29,45 +26,9 @@ class DeleteChecker(commands.Cog):
 
     @commands.Cog.listener()
     async def on_message_delete(self, message: disnake.Message):
-        if message.author.bot:
+        if message.author.bot or message.guild is None:
             return
-
-        # STRICT RULE: Vent channel logs ONLY go to OWNER_ID via DM; never output to vent, logs.db, or any public channel.
-        if message.channel.id == config.VENT_CHANNEL_ID:
-            try:
-                user = self.bot.get_user(config.OWNER_ID) or await self.bot.fetch_user(config.OWNER_ID)
-                if not user:
-                    return
-
-                content = self._describe_message_content(message)
-                await user.send(
-                    f"[VENT DELETE] {message.author.mention} trong {message.channel.mention}:\n{content}"
-                )
-
-                if message.attachments:
-                    async with aiohttp.ClientSession() as session:
-                        for attachment in message.attachments:
-                            try:
-                                async with session.get(attachment.url) as resp:
-                                    if resp.status == 200:
-                                        data = await resp.read()
-                                        file = disnake.File(io.BytesIO(data), filename=attachment.filename)
-                                        await user.send(file=file)
-                                    else:
-                                        await user.send(
-                                            f"[VENT DELETE] Không thể tải file đính kèm (HTTP {resp.status}): "
-                                            f"{attachment.filename} ({attachment.content_type or 'unknown'})"
-                                        )
-                            except Exception as exc:
-                                print(f"[VENT DELETE] Lỗi gửi attachment {attachment.filename}: {exc}")
-            except Exception as exc:
-                print(f"[VENT DELETE] Lỗi gửi DM cho owner: {exc}")
-            return
-
-        if message.guild is None:
-            return
-
-        if message.author.id == config.IGNORE_LOG_USER_ID:
+        if config.is_log_exempt_channel(message.channel.id) or config.is_log_exempt_user(message.author.id):
             return
 
         found_message = None

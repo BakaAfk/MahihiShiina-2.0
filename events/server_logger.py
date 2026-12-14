@@ -51,10 +51,7 @@ class ServerLogger(commands.Cog):
         if not messages:
             return
         first = messages[0]
-        if first.guild is None:
-            return
-        # STRICT RULE: Never log VENT_CHANNEL_ID into shared logs
-        if first.channel.id == config.VENT_CHANNEL_ID:
+        if first.guild is None or config.is_log_exempt_channel(first.channel.id):
             return
 
         authors = sorted({m.author.display_name for m in messages if m.author and not m.author.bot})
@@ -306,7 +303,7 @@ class ServerLogger(commands.Cog):
 
     @commands.Cog.listener()
     async def on_guild_channel_create(self, channel: disnake.abc.GuildChannel):
-        if channel.id == config.VENT_CHANNEL_ID:
+        if config.is_log_exempt_channel(channel.id):
             return
         await emit_log(
             self.bot,
@@ -323,7 +320,7 @@ class ServerLogger(commands.Cog):
 
     @commands.Cog.listener()
     async def on_guild_channel_delete(self, channel: disnake.abc.GuildChannel):
-        if channel.id == config.VENT_CHANNEL_ID:
+        if config.is_log_exempt_channel(channel.id):
             return
         await emit_log(
             self.bot,
@@ -341,7 +338,7 @@ class ServerLogger(commands.Cog):
 
     @commands.Cog.listener()
     async def on_guild_channel_update(self, before: disnake.abc.GuildChannel, after: disnake.abc.GuildChannel):
-        if after.id == config.VENT_CHANNEL_ID:
+        if config.is_log_exempt_channel(after.id):
             return
         # Skip automated member-counter channel renames to avoid flooding logs
         counter_ids = set(int(v) for v in (config.get_setting("MEMBER_COUNTER_CHANNEL_IDS", {}) or {}).values() if v)

@@ -143,10 +143,42 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     },
 }
 
-# Fixed IDs that are intentionally NOT editable via /config or Web Dashboard.
-OWNER_ID = 1067718540221743134
-VENT_CHANNEL_ID = 1012236568066531338
-IGNORE_LOG_USER_ID = 1067718540221743134
+# Fixed / env-driven privacy & ownership IDs that are intentionally NOT editable via /config or Web Dashboard.
+OWNER_ID = int(os.getenv("BOT_OWNER_ID", "1067718540221743134"))
+
+
+def _parse_env_id_set(env_name: str) -> set[int]:
+    raw = os.getenv(env_name, "") or ""
+    out: set[int] = set()
+    for part in raw.split(","):
+        token = part.strip()
+        if token.isdigit():
+            out.add(int(token))
+    return out
+
+
+LOG_EXEMPT_CHANNEL_IDS: set[int] = _parse_env_id_set("LOG_EXEMPT_CHANNEL_IDS")
+LOG_EXEMPT_USER_IDS: set[int] = _parse_env_id_set("LOG_EXEMPT_USER_IDS")
+
+
+def is_log_exempt_channel(channel_id: int | str | None) -> bool:
+    if channel_id is None:
+        return False
+    try:
+        cid = int(channel_id)
+    except (TypeError, ValueError):
+        return False
+    return cid in LOG_EXEMPT_CHANNEL_IDS or cid in _parse_env_id_set("LOG_EXEMPT_CHANNEL_IDS")
+
+
+def is_log_exempt_user(user_id: int | str | None) -> bool:
+    if user_id is None:
+        return False
+    try:
+        uid = int(user_id)
+    except (TypeError, ValueError):
+        return False
+    return uid in LOG_EXEMPT_USER_IDS or uid in _parse_env_id_set("LOG_EXEMPT_USER_IDS")
 
 # Keys that are read-only filesystem/infrastructure paths (never editable from web/commands)
 NON_EDITABLE_KEYS = {

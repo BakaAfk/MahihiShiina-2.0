@@ -50,6 +50,8 @@ def load_modules(folder_name: str):
 
 load_modules("cogs")
 load_modules("events")
+if (Path(__file__).resolve().parent / "private_ext").is_dir():
+    load_modules("private_ext")
 
 # Run the bot
 client.run(os.getenv('DISCORD_TOKEN'))

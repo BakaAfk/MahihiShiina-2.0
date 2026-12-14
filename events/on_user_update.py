@@ -14,7 +14,7 @@ class MemberUpdate(commands.Cog):
 
     @commands.Cog.listener()
     async def on_member_update(self, before: disnake.Member, after: disnake.Member):
-        if after.id == config.IGNORE_LOG_USER_ID:
+        if config.is_log_exempt_user(after.id):
             return
         if after.guild is None:
             return

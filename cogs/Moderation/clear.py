@@ -1,6 +1,3 @@
-import io
-
-import aiohttp
 import disnake
 from disnake.ext import commands
 
@@ -52,47 +49,9 @@ class Clear(commands.Cog):
         except disnake.NotFound:
             await inter.followup.send(embed=summary, ephemeral=True)
 
-        # STRICT RULE: Vent channel logs ONLY go to OWNER_ID via DM; never output publicly or to logs.db.
-        if inter.channel.id == config.VENT_CHANNEL_ID:
-            try:
-                user = self.bot.get_user(config.OWNER_ID) or await self.bot.fetch_user(config.OWNER_ID)
-            except Exception as exc:
-                print(f"[VENT CLEAR] Không thể lấy thông tin owner: {exc}")
-                return
+        self.bot.dispatch("clear_messages", inter, deleted_messages)
 
-            if user:
-                async with aiohttp.ClientSession() as session:
-                    for msg in reversed(deleted_messages):
-                        try:
-                            parts = [msg.content] if msg.content else []
-                            if msg.flags.voice:
-                                parts.append("(Tin nhắn thoại / Voice message)")
-                            if msg.stickers:
-                                sticker_names = ", ".join(s.name for s in msg.stickers)
-                                parts.append(f"(Stickers: {sticker_names})")
-                            content = "\n".join(parts) or "(Không có nội dung)"
-                            await user.send(
-                                f"[VENT CLEAR] {msg.author.mention} trong {inter.channel.mention}:\n{content}"
-                            )
-
-                            for attachment in msg.attachments:
-                                try:
-                                    async with session.get(attachment.url) as resp:
-                                        if resp.status == 200:
-                                            data = await resp.read()
-                                            file = disnake.File(io.BytesIO(data), filename=attachment.filename)
-                                            await user.send(file=file)
-                                        else:
-                                            await user.send(
-                                                f"Không thể tải file đính kèm (HTTP {resp.status}): {attachment.filename}"
-                                            )
-                                except Exception as exc:
-                                    print(f"[VENT CLEAR] Lỗi gửi attachment {attachment.filename}: {exc}")
-                        except (disnake.Forbidden, disnake.HTTPException) as exc:
-                            print(f"[VENT CLEAR] Không thể gửi tin nhắn đến owner: {exc}")
-            return
-
-        if inter.guild is not None:
+        if inter.guild is not None and not config.is_log_exempt_channel(inter.channel.id):
             await emit_log(
                 self.bot,
                 guild_id=inter.guild.id,

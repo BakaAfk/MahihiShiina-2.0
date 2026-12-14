@@ -1,8 +1,8 @@
 """Centralized server & audit logger dispatching to SQLite (data/logs.db) and Discord log channels.
 
 Privacy invariants enforced centrally:
-1. Events from config.VENT_CHANNEL_ID are NEVER written to logs.db or sent to public/shared log channels.
-2. User-triggered Discord events from config.IGNORE_LOG_USER_ID are excluded when respect_ignore_user=True.
+1. Events from config.LOG_EXEMPT_CHANNEL_IDS are NEVER written to logs.db or sent to shared log channels.
+2. User-triggered Discord events from config.LOG_EXEMPT_USER_IDS are excluded when respect_ignore_user=True.
 """
 
 from __future__ import annotations
@@ -45,20 +45,11 @@ def _should_ignore_event(
     actor_role_ids: set[int] | None,
     respect_ignore_user: bool,
 ) -> bool:
-    # STRICT PRIVACY RULE: Vent channel never enters logs.db or shared Discord log channel
-    if channel_id is not None:
-        try:
-            if int(channel_id) == config.VENT_CHANNEL_ID:
-                return True
-        except (TypeError, ValueError):
-            pass
+    if config.is_log_exempt_channel(channel_id):
+        return True
 
-    if respect_ignore_user and actor_id is not None:
-        try:
-            if int(actor_id) == config.IGNORE_LOG_USER_ID:
-                return True
-        except (TypeError, ValueError):
-            pass
+    if respect_ignore_user and config.is_log_exempt_user(actor_id):
+        return True
 
     log_cfg = config.get_setting("LOGGING_CONFIG", {}) or {}
     categories = log_cfg.get("categories") or {}

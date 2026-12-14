@@ -332,7 +332,7 @@ def register_admin_routes(
                 "category": ch.category.name if ch.category else "Không có danh mục",
             }
             for ch in sorted(guild.text_channels, key=lambda c: (c.category.position if c.category else -1, c.position))
-            if ch.id != config.VENT_CHANNEL_ID  # Never expose VENT_CHANNEL_ID in dropdowns
+            if not config.is_log_exempt_channel(ch.id)
         ]
         voice_channels = [
             {
