@@ -155,7 +155,7 @@ class TestEconomyDB(unittest.TestCase):
 
     def test_seed_default_shop_items_custom_adjustments(self):
         added = self.db.seed_default_shop_items(self.gid)
-        self.assertEqual(added, 17)
+        self.assertEqual(added, 19)
         # Idempotent on second call
         self.assertEqual(self.db.seed_default_shop_items(self.gid), 0)
 
@@ -163,6 +163,8 @@ class TestEconomyDB(unittest.TestCase):
         codes = {it["effect_code"]: it for it in items}
         self.assertNotIn("megaphone", codes)
         self.assertIn("rob_shield", codes)
+        self.assertIn("pathway_switch", codes)
+        self.assertIn("cccd_shield", codes)
         self.assertIn("casino_insurance", codes)
         self.assertIn("casino_insurance_24h", codes)
         self.assertIn("mute_special_30m", codes)
