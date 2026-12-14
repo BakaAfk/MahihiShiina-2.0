@@ -26,14 +26,20 @@ from utils.destiny_data import (
     get_realm_info,
 )
 from utils.pathway_data import (
+    AFFINITY_DROP_BONUS,
+    BEYONDER_AFFINITY_BONUS,
+    BEYONDER_LOTM_DROP_CHANCE,
+    BEYONDER_SPECIAL_DROP_CHANCE,
     DIGESTION_GAIN_MAX,
     DIGESTION_GAIN_MIN,
     DIGESTION_TRIGGER_CHANCE,
     LOSE_CONTROL_DIGESTION_PENALTY,
+    LOTM_GROUP_DROP_CHANCE,
     MATERIAL_DROP_CHANCE,
     MATERIAL_PITY_WORKS,
     POTION_PITY_WORKS,
     SEQUENCE_RULES,
+    SPECIAL_GROUP_DROP_CHANCE,
     compute_breakthrough_chance,
     get_job_def,
     get_pathway_def,
@@ -268,7 +274,7 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
     {
         "effect_code": "cccd_shield",
         "name": "Bảo Vệ CCCD",
-        "description": "TỰ ĐỘNG chặn 1 lần bị người khác /tromcccd đem cắm nhà cái.",
+        "description": "TỰ ĐỘNG chặn 1 lần bị người khác /steal_id đem cắm nhà cái.",
         "price": 1500,
         "item_type": "powerup",
         "max_per_user": 5,
@@ -3910,13 +3916,21 @@ class EconomyDB:
         guild_id: int | str,
         user_id: int | str,
         *,
+        lotm_drop_chance: float = LOTM_GROUP_DROP_CHANCE,
+        special_drop_chance: float = SPECIAL_GROUP_DROP_CHANCE,
+        affinity_drop_bonus: float = AFFINITY_DROP_BONUS,
+        beyonder_lotm_drop_chance: float = BEYONDER_LOTM_DROP_CHANCE,
+        beyonder_special_drop_chance: float = BEYONDER_SPECIAL_DROP_CHANCE,
+        beyonder_affinity_bonus: float = BEYONDER_AFFINITY_BONUS,
         potion_pity_max: int = POTION_PITY_WORKS,
         digestion_chance: float = DIGESTION_TRIGGER_CHANCE,
+        digestion_gain_min: int = DIGESTION_GAIN_MIN,
+        digestion_gain_max: int = DIGESTION_GAIN_MAX,
         material_chance: float = MATERIAL_DROP_CHANCE,
         material_pity_max: int = MATERIAL_PITY_WORKS,
         rng: random.Random | None = None,
     ) -> dict[str, Any]:
-        """Process secret potion drop (with 80-work pity), digestion roll, and characteristic drop after /work."""
+        """Process secret potion drop (with pity), digestion roll, and characteristic drop after /work."""
         r = rng or random
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
@@ -3940,6 +3954,12 @@ class EconomyDB:
                 is_beyonder=is_beyonder,
                 current_pathway_id=pathway_id,
                 guaranteed=guaranteed_potion,
+                lotm_drop_chance=lotm_drop_chance,
+                special_drop_chance=special_drop_chance,
+                affinity_drop_bonus=affinity_drop_bonus,
+                beyonder_lotm_drop_chance=beyonder_lotm_drop_chance,
+                beyonder_special_drop_chance=beyonder_special_drop_chance,
+                beyonder_affinity_bonus=beyonder_affinity_bonus,
                 rng=r,
             )
 
@@ -3957,7 +3977,9 @@ class EconomyDB:
             dropped_material = False
             if is_beyonder and seq is not None and seq > 0:
                 if digestion < 100 and r.random() < float(digestion_chance):
-                    gain = r.randint(DIGESTION_GAIN_MIN, DIGESTION_GAIN_MAX)
+                    d_lo = max(1, min(int(digestion_gain_min), int(digestion_gain_max)))
+                    d_hi = max(d_lo, int(digestion_gain_max))
+                    gain = r.randint(d_lo, d_hi)
                     new_dig = min(100, digestion + gain)
                     digestion_added = new_dig - digestion
                     digestion = new_dig
@@ -4092,6 +4114,7 @@ class EconomyDB:
         guild_id: int | str,
         user_id: int | str,
         *,
+        lose_control_penalty: int = LOSE_CONTROL_DIGESTION_PENALTY,
         rng: random.Random | None = None,
     ) -> dict[str, Any]:
         """Attempt breakthrough from current Sequence to Sequence - 1 with decreasing max caps."""
@@ -4142,7 +4165,7 @@ class EconomyDB:
                     "profile": self._format_pathway_row(updated),
                 }
 
-            new_dig = max(0, digestion - LOSE_CONTROL_DIGESTION_PENALTY)
+            new_dig = max(0, digestion - max(0, int(lose_control_penalty)))
             new_mat = max(0, materials - 1)
             conn.execute(
                 """

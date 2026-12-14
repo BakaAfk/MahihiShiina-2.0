@@ -94,7 +94,7 @@ class PotionDiscoveryView(disnake.ui.View):
             return False
         return True
 
-    @disnake.ui.button(label="Uống Ma Dược ngay", emoji="🧪", style=disnake.ButtonStyle.success)
+    @disnake.ui.button(label="Uống Ma Dược ngay", style=disnake.ButtonStyle.success)
     async def drink_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
         try:
             res = await asyncio.to_thread(self.db.drink_stashed_potion, self.guild_id, self.user_id, self.pathway_id)
@@ -106,11 +106,11 @@ class PotionDiscoveryView(disnake.ui.View):
         for item in self.children:
             item.disabled = True
         embed = success_embed(
-            "Thức tỉnh thành Phi Phàm Nhân!",
+            "Thức tỉnh thành Phi Phàm Nhân",
             (
-                f"Bạn đã uống **{pdef.potion_item_name}** và chính thức bước vào {pdef.emoji} **{pdef.name}**!\n\n"
-                f"• **Danh Sách hiện tại:** {seq_info['sequence_label']} — **{seq_info['sequence_name']}** (*{seq_info['tier_label']}*)\n"
-                f"• **Thưởng `/work`:** `+{seq_info['work_bonus_pct']}%`\n\n"
+                f"Bạn đã uống **{pdef.potion_item_name}** và chính thức bước vào **{pdef.name}**.\n\n"
+                f"- **Danh Sách hiện tại:** {seq_info['sequence_label']} — **{seq_info['sequence_name']}** (*{seq_info['tier_label']}*)\n"
+                f"- **Thưởng `/work`:** `+{seq_info['work_bonus_pct']}%`\n\n"
                 f"Thông tin **Phi Phàm Nhân** của bạn đã được hiển thị trong `/balance`. "
                 f"Dùng `/pathway profile` để theo dõi tiêu hóa và đột phá (chỉ mình bạn thấy)."
             ),
@@ -118,7 +118,7 @@ class PotionDiscoveryView(disnake.ui.View):
         )
         await interaction.response.edit_message(embed=embed, view=self)
 
-    @disnake.ui.button(label="Cất vào kho chờ đợi", emoji="🎒", style=disnake.ButtonStyle.secondary)
+    @disnake.ui.button(label="Cất vào kho chờ đợi", style=disnake.ButtonStyle.secondary)
     async def keep_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
         pdef = get_pathway_def(self.pathway_id)
         for item in self.children:
@@ -126,8 +126,8 @@ class PotionDiscoveryView(disnake.ui.View):
         embed = info_embed(
             "Đã cất Ma Dược vào kho",
             (
-                f"Bạn đã cất gọn {pdef.emoji} **{pdef.potion_item_name}** vào kho riêng tư.\n"
-                f"Bạn có thể tiếp tục `/work` tìm Con Đường khác, hoặc dùng `/pathway awaken` bất cứ lúc nào để uống!"
+                f"Bạn đã cất gọn **{pdef.potion_item_name}** vào kho riêng tư.\n"
+                f"Bạn có thể tiếp tục `/work` tìm Con Đường khác, hoặc dùng `/pathway awaken` bất cứ lúc nào để uống."
             ),
             requester=interaction.author,
         )
@@ -256,7 +256,7 @@ class EconomyCommands(commands.Cog):
             embed.add_field(
                 name="Phi Phàm Nhân",
                 value=(
-                    f"{seq_info['pathway_emoji']} **{seq_info['pathway_name']}**\n"
+                    f"**{seq_info['pathway_name']}**\n"
                     f"**{seq_info['sequence_label']}** — {seq_info['sequence_name']} (*{seq_info['tier_label']}*)"
                 ),
                 inline=True,
@@ -265,15 +265,15 @@ class EconomyCommands(commands.Cog):
         if cccd_loan is not None:
             if cccd_loan["is_overdue"]:
                 cccd_txt = (
-                    f"🚨 **Đang bị Anh Thơ Nụ siết nợ!**\n"
+                    f"**Đang bị Anh Thơ Nụ siết nợ**\n"
                     f"Còn nợ: **{fmt_coins(cccd_loan['debt_remaining'])}** *(tự động thu họ khi có tiền)*"
                 )
             else:
                 cccd_txt = (
-                    f"🪪 **CCCD đang bị cắm nhà cái**\n"
+                    f"**CCCD đang bị cắm nhà cái**\n"
                     f"Cần chuộc: **{fmt_coins(cccd_loan['debt_remaining'])}** • Hạn: <t:{cccd_loan['due_ts']}:R>"
                 )
-            embed.add_field(name="Tình trạng CCCD (/chuoccccd)", value=cccd_txt, inline=False)
+            embed.add_field(name="Tình trạng CCCD (/redeem_id)", value=cccd_txt, inline=False)
         await inter.response.send_message(embed=embed)
 
     @commands.slash_command(name="balance", description="Xem số dư ví, ngân hàng và thống kê Economy")
@@ -343,7 +343,7 @@ class EconomyCommands(commands.Cog):
             else ""
         )
         garnish_note = (
-            f"\n🚨 **Anh Thơ Nụ siết nợ:** Đã thu họ ngay **-{fmt_coins(res['garnished'])}** "
+            f"\n**Anh Thơ Nụ siết nợ:** Đã thu họ ngay **-{fmt_coins(res['garnished'])}** "
             f"(còn nợ `{fmt_coins(res['debt_remaining'])}`)."
             if res.get("garnished", 0) > 0
             else ""
@@ -409,8 +409,16 @@ class EconomyCommands(commands.Cog):
             self.db.process_work_pathway_tick,
             inter.guild.id,
             inter.author.id,
+            lotm_drop_chance=float(pathway_cfg.get("lotm_drop_chance", 0.15)),
+            special_drop_chance=float(pathway_cfg.get("special_drop_chance", 0.10)),
+            affinity_drop_bonus=float(pathway_cfg.get("affinity_drop_bonus", 0.02)),
+            beyonder_lotm_drop_chance=float(pathway_cfg.get("beyonder_lotm_drop_chance", 0.05)),
+            beyonder_special_drop_chance=float(pathway_cfg.get("beyonder_special_drop_chance", 0.03)),
+            beyonder_affinity_bonus=float(pathway_cfg.get("beyonder_affinity_bonus", 0.01)),
             potion_pity_max=int(pathway_cfg.get("potion_pity_works", 80)),
             digestion_chance=float(pathway_cfg.get("digestion_chance", 0.65)),
+            digestion_gain_min=int(pathway_cfg.get("digestion_gain_min", 20)),
+            digestion_gain_max=int(pathway_cfg.get("digestion_gain_max", 30)),
             material_chance=float(pathway_cfg.get("material_drop_chance", 0.35)),
             material_pity_max=int(pathway_cfg.get("material_pity_works", 4)),
         )
@@ -420,9 +428,9 @@ class EconomyCommands(commands.Cog):
             exp_res = await asyncio.to_thread(self.db.add_cultivation_exp, inter.guild.id, inter.author.id, 45)
             exp_note = f"\nTu Vi tăng **+{exp_res['added_exp']:,}**."
 
-        job_prefix = f"{jdef.emoji} **[{jdef.name}]** " if jdef is not None else ""
+        job_prefix = f"**[{jdef.name}]** " if jdef is not None else ""
         garnish_note = (
-            f"\n🚨 **Anh Thơ Nụ siết nợ:** Đã thu họ ngay **-{fmt_coins(res['garnished'])}** "
+            f"\n**Anh Thơ Nụ siết nợ:** Đã thu họ ngay **-{fmt_coins(res['garnished'])}** "
             f"(còn nợ `{fmt_coins(res['debt_remaining'])}`)."
             if res.get("garnished", 0) > 0
             else ""
@@ -453,34 +461,34 @@ class EconomyCommands(commands.Cog):
                 pdef = get_pathway_def(dropped_pid)
                 if tick.get("first_discovery"):
                     lines.append(FIRST_DISCOVERY_LORE)
-                    lines.append("─" * 28)
-                pity_tag = " *(Kích hoạt bảo hiểm 80 lần!)*" if tick.get("hit_pity") else ""
+                    lines.append("-" * 28)
+                pity_tag = " *(Kích hoạt bảo hiểm)*" if tick.get("hit_pity") else ""
                 lines.append(
-                    f"🧪 **Bạn vừa nhặt được Ma Dược bí ẩn:** {pdef.emoji} **{pdef.potion_item_name}**{pity_tag}\n"
-                    f"• Con Đường: **{pdef.name}**\n"
-                    f"• Danh Sách 9: **{pdef.sequence_name(9)}**"
+                    f"**Bạn vừa nhặt được Ma Dược bí ẩn:** **{pdef.potion_item_name}**{pity_tag}\n"
+                    f"- Con Đường: **{pdef.name}**\n"
+                    f"- Danh Sách 9: **{pdef.sequence_name(9)}**"
                 )
                 if not p_seq["is_beyonder"]:
                     lines.append("\nBạn muốn **uống ngay** để trở thành Phi Phàm Nhân hay **cất vào kho** chờ đợi?")
                     view = PotionDiscoveryView(self.db, inter.guild.id, inter.author.id, pdef.id)
                 else:
                     lines.append(
-                        "\n*Đã tự động cất vào kho riêng. Bạn có thể mua **Thuốc Chuyển Đổi Con Đường (5,000)** ở `/shop` và dùng `/pathway switch` nếu muốn đổi Con Đường (giữ nguyên cấp Danh Sách).* "
+                        "\n*Đã tự động cất vào kho riêng. Bạn có thể mua **Thuốc Chuyển Đổi Con Đường (5,000)** ở `/shop` và dùng `/pathway switch` nếu muốn đổi Con Đường (giữ nguyên cấp Danh Sách).*"
                     )
 
             if dig_added > 0:
                 lines.append(
-                    f"\n✨ **Tiêu hóa Ma Dược:** `+{dig_added}%` → `{make_digestion_bar(prof['digestion'])}`"
+                    f"\n**Tiêu hóa Ma Dược:** `+{dig_added}%` -> `{make_digestion_bar(prof['digestion'])}`"
                 )
             if dropped_mat:
                 cur_pdef = get_pathway_def(prof["pathway_id"])
                 mat_name = cur_pdef.characteristic_name if cur_pdef else "Đặc Tính Phi Phàm"
                 lines.append(
-                    f"\n💎 **Nhặt được nguyên liệu:** `+1 {mat_name}` (đang có **{prof['materials']}**)"
+                    f"\n**Nhặt được nguyên liệu:** `+1 {mat_name}` (đang có **{prof['materials']}**)"
                 )
 
             secret_embed = make_embed(
-                title="🌫️ Tín hiệu bí ẩn từ thế giới Phi Phàm",
+                title="Tín hiệu bí ẩn từ thế giới Phi Phàm",
                 description="\n".join(lines),
                 color=Theme.VOICE,
                 requester=inter.author,

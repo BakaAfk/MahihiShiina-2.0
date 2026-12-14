@@ -101,6 +101,8 @@
         <div class="toolbar-actions">
           <select id="resetSectionSelect" class="input-select">
             <option value="ECONOMY_CONFIG">Reset: Economy</option>
+            <option value="PATHWAY_CONFIG">Reset: Pathway</option>
+            <option value="CCCD_CONFIG">Reset: ID Pawn / Steal</option>
             <option value="CASINO_CONFIG">Reset: Casino</option>
             <option value="LOGGING_CONFIG">Reset: Logging</option>
             <option value="FEATURE_FLAGS">Reset: Feature Flags</option>
@@ -365,6 +367,92 @@
             <span>Bật hệ thống Khí Vận &amp; Tu Luyện</span>
             <input type="checkbox" class="cfg-field" data-path="FEATURE_FLAGS.cultivation" data-kind="bool" />
           </label>
+        </section>
+
+        <!-- Pathway & ID Pawn/Steal Settings -->
+        <section class="panel-card">
+          <div class="panel-head">
+            <h3>Pathway &amp; ID Pawn / Steal</h3>
+            <p class="muted">Cấu hình tỉ lệ rơi Ma Dược, tiêu hóa, bảo hiểm và thông số mượn/trộm CCCD (không hardcode).</p>
+          </div>
+          <div class="form-grid-3">
+            <label class="field">
+              <span>Tỉ lệ rơi nhóm Quỷ Bí (0-1)</span>
+              <input type="number" step="0.01" min="0" max="1" class="input-text cfg-field" data-path="PATHWAY_CONFIG.lotm_drop_chance" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Tỉ lệ rơi nhóm Đặc Biệt (0-1)</span>
+              <input type="number" step="0.01" min="0" max="1" class="input-text cfg-field" data-path="PATHWAY_CONFIG.special_drop_chance" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Cộng tỉ lệ nghề liên quan (0-0.5)</span>
+              <input type="number" step="0.01" min="0" max="0.5" class="input-text cfg-field" data-path="PATHWAY_CONFIG.affinity_drop_bonus" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Rơi nhóm Quỷ Bí sau khi uống (0-1)</span>
+              <input type="number" step="0.01" min="0" max="1" class="input-text cfg-field" data-path="PATHWAY_CONFIG.beyonder_lotm_drop_chance" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Rơi nhóm Đặc Biệt sau khi uống (0-1)</span>
+              <input type="number" step="0.01" min="0" max="1" class="input-text cfg-field" data-path="PATHWAY_CONFIG.beyonder_special_drop_chance" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Cộng nghề liên quan sau khi uống (0-0.5)</span>
+              <input type="number" step="0.01" min="0" max="0.5" class="input-text cfg-field" data-path="PATHWAY_CONFIG.beyonder_affinity_bonus" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Mốc bảo hiểm Ma Dược (số lần /work)</span>
+              <input type="number" min="1" max="500" class="input-text cfg-field" data-path="PATHWAY_CONFIG.potion_pity_works" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Tỉ lệ kích hoạt tiêu hóa khi /work (0-1)</span>
+              <input type="number" step="0.05" min="0.05" max="1" class="input-text cfg-field" data-path="PATHWAY_CONFIG.digestion_chance" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Tiêu hóa tăng tối thiểu (%)</span>
+              <input type="number" min="1" max="100" class="input-text cfg-field" data-path="PATHWAY_CONFIG.digestion_gain_min" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Tiêu hóa tăng tối đa (%)</span>
+              <input type="number" min="1" max="100" class="input-text cfg-field" data-path="PATHWAY_CONFIG.digestion_gain_max" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Tỉ lệ rơi Đặc Tính khi /work (0-1)</span>
+              <input type="number" step="0.05" min="0.05" max="1" class="input-text cfg-field" data-path="PATHWAY_CONFIG.material_drop_chance" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Mốc bảo hiểm Đặc Tính (/work)</span>
+              <input type="number" min="1" max="50" class="input-text cfg-field" data-path="PATHWAY_CONFIG.material_pity_works" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Giảm tiêu hóa khi Mất Kiểm Soát (%)</span>
+              <input type="number" min="0" max="100" class="input-text cfg-field" data-path="PATHWAY_CONFIG.lose_control_digestion_penalty" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Tỉ lệ cắm CCCD (% tổng tài sản)</span>
+              <input type="number" min="1" max="50" class="input-text cfg-field" data-path="CCCD_CONFIG.pawn_pct" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Giá chuộc CCCD (% tiền vay)</span>
+              <input type="number" min="100" max="300" class="input-text cfg-field" data-path="CCCD_CONFIG.redeem_pct" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Hạn chuộc CCCD (giây)</span>
+              <input type="number" min="60" max="86400" class="input-text cfg-field" data-path="CCCD_CONFIG.due_seconds" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Tỉ lệ /steal_id thành công (0.05-0.95)</span>
+              <input type="number" step="0.05" min="0.05" max="0.95" class="input-text cfg-field" data-path="CCCD_CONFIG.steal_success_chance" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Cooldown /steal_id (giây)</span>
+              <input type="number" min="60" max="86400" class="input-text cfg-field" data-path="CCCD_CONFIG.steal_cooldown_sec" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Mức vay tối thiểu khi cắm CCCD</span>
+              <input type="number" min="1" max="10000" class="input-text cfg-field" data-path="CCCD_CONFIG.min_payout" data-kind="int" />
+            </label>
+          </div>
         </section>
 
         <!-- Casino & Logging Settings -->

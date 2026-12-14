@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from pathlib import Path
 import random
 import tempfile
 import unittest
 
+import config
 from utils.economy_db import CooldownError, EconomyDB, EconomyError, InsufficientFundsError
 from utils.pathway_data import (
     JOBS,
@@ -230,6 +232,31 @@ class TestPathwayAndCccdDB(unittest.TestCase):
         self.assertTrue(res2["success"])
         self.assertFalse(res2["blocked_by_shield"])
         self.assertIsNotNone(self.db.get_cccd_loan(self.gid, victim))
+
+    def test_pathway_and_cccd_runtime_config_patch(self):
+        orig_cfg_file = config.CONFIG_FILE
+        orig_runtime = deepcopy(config.RUNTIME_SETTINGS)
+        try:
+            config.CONFIG_FILE = Path(self._tmpdir.name) / "server_config.json"
+            config.reset_setting()
+            changes = config.update_config_patch(
+                {
+                    "PATHWAY_CONFIG.lotm_drop_chance": 0.25,
+                    "PATHWAY_CONFIG.digestion_chance": 0.80,
+                    "PATHWAY_CONFIG.potion_pity_works": 50,
+                    "CCCD_CONFIG.steal_success_chance": 0.45,
+                    "CCCD_CONFIG.steal_cooldown_sec": 3600,
+                }
+            )
+            self.assertEqual(len(changes), 5)
+            self.assertEqual(config.get_nested("PATHWAY_CONFIG.digestion_chance"), 0.80)
+            self.assertEqual(config.get_nested("CCCD_CONFIG.steal_success_chance"), 0.45)
+            self.assertEqual(config.get_nested("CCCD_CONFIG.steal_cooldown_sec"), 3600)
+        finally:
+            config.CONFIG_FILE = orig_cfg_file
+            config.RUNTIME_SETTINGS.clear()
+            config.RUNTIME_SETTINGS.update(orig_runtime)
+            config._sync_globals()
 
 
 if __name__ == "__main__":

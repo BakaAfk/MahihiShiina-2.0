@@ -44,14 +44,14 @@ MATERIAL_PITY_WORKS = 4              # Guaranteed characteristic every 4 works
 LOSE_CONTROL_DIGESTION_PENALTY = 20  # Lose 20% digestion on failed breakthrough
 
 FIRST_DISCOVERY_LORE = (
-    "🌫️ **Bí Mật Thế Giới Phi Phàm**\n"
+    "**Bí Mật Thế Giới Phi Phàm**\n"
     "Bạn vừa chạm vào một vật phẩm không thuộc về thế giới người thường. "
     "Thông điệp này **chỉ một mình bạn nhìn thấy**.\n\n"
     "Thế giới tồn tại những **Con Đường Thành Thần** đi ngược từ **Danh Sách 9** lên **Danh Sách 0**:\n"
-    "• **Danh Sách 9, 8, 7, 6, 5:** Phi Phàm Nhân\n"
-    "• **Danh Sách 4, 3:** Bán Thần\n"
-    "• **Danh Sách 2, 1:** Thiên Sứ\n"
-    "• **Danh Sách 0:** Chân Thần\n\n"
+    "- **Danh Sách 9, 8, 7, 6, 5:** Phi Phàm Nhân\n"
+    "- **Danh Sách 4, 3:** Bán Thần\n"
+    "- **Danh Sách 2, 1:** Thiên Sứ\n"
+    "- **Danh Sách 0:** Chân Thần\n\n"
     "Uống Ma Dược sẽ khiến bạn trở thành **Phi Phàm Nhân** (hiện trong `/balance`) và tăng thưởng `/work` theo Danh Sách. "
     "Hoặc bạn có thể **cất vào kho** để chờ đợi con đường khác."
 )
@@ -401,17 +401,17 @@ def compute_pathway_drop_weights(
     *,
     is_beyonder: bool = False,
     current_pathway_id: str | None = None,
+    lotm_drop_chance: float = LOTM_GROUP_DROP_CHANCE,
+    special_drop_chance: float = SPECIAL_GROUP_DROP_CHANCE,
+    affinity_drop_bonus: float = AFFINITY_DROP_BONUS,
+    beyonder_lotm_drop_chance: float = BEYONDER_LOTM_DROP_CHANCE,
+    beyonder_special_drop_chance: float = BEYONDER_SPECIAL_DROP_CHANCE,
+    beyonder_affinity_bonus: float = BEYONDER_AFFINITY_BONUS,
 ) -> dict[str, float]:
-    """Return per-pathway absolute drop probability for a single /work.
-
-    - Mortal: 15% split across 4 LOTM pathways, 10% split across 3 special pathways,
-      +2% added to the job's related pathway.
-    - Already Beyonder: reduced (~1/3) so finding another pathway is rarer, and excludes
-      the player's current pathway (only drops *other* pathways to stash/switch).
-    """
-    lotm_total = BEYONDER_LOTM_DROP_CHANCE if is_beyonder else LOTM_GROUP_DROP_CHANCE
-    spec_total = BEYONDER_SPECIAL_DROP_CHANCE if is_beyonder else SPECIAL_GROUP_DROP_CHANCE
-    aff_bonus = BEYONDER_AFFINITY_BONUS if is_beyonder else AFFINITY_DROP_BONUS
+    """Return per-pathway absolute drop probability for a single /work."""
+    lotm_total = float(beyonder_lotm_drop_chance if is_beyonder else lotm_drop_chance)
+    spec_total = float(beyonder_special_drop_chance if is_beyonder else special_drop_chance)
+    aff_bonus = float(beyonder_affinity_bonus if is_beyonder else affinity_drop_bonus)
 
     lotm_ids = [pid for pid in LOTM_PATHWAY_IDS if not (is_beyonder and pid == current_pathway_id)]
     spec_ids = [pid for pid in SPECIAL_PATHWAY_IDS if not (is_beyonder and pid == current_pathway_id)]
@@ -439,6 +439,12 @@ def roll_pathway_potion_drop(
     is_beyonder: bool = False,
     current_pathway_id: str | None = None,
     guaranteed: bool = False,
+    lotm_drop_chance: float = LOTM_GROUP_DROP_CHANCE,
+    special_drop_chance: float = SPECIAL_GROUP_DROP_CHANCE,
+    affinity_drop_bonus: float = AFFINITY_DROP_BONUS,
+    beyonder_lotm_drop_chance: float = BEYONDER_LOTM_DROP_CHANCE,
+    beyonder_special_drop_chance: float = BEYONDER_SPECIAL_DROP_CHANCE,
+    beyonder_affinity_bonus: float = BEYONDER_AFFINITY_BONUS,
     rng: random.Random | None = None,
 ) -> PathwayDef | None:
     """Roll whether a /work drops a Pathway potion, and which one.
@@ -451,6 +457,12 @@ def roll_pathway_potion_drop(
         job_id,
         is_beyonder=is_beyonder,
         current_pathway_id=current_pathway_id,
+        lotm_drop_chance=lotm_drop_chance,
+        special_drop_chance=special_drop_chance,
+        affinity_drop_bonus=affinity_drop_bonus,
+        beyonder_lotm_drop_chance=beyonder_lotm_drop_chance,
+        beyonder_special_drop_chance=beyonder_special_drop_chance,
+        beyonder_affinity_bonus=beyonder_affinity_bonus,
     )
     total_prob = sum(weights.values())
     if total_prob <= 0:
