@@ -56,8 +56,18 @@ ECONOMY_SETTING_CHOICES = [
     "rob_fine_pct",
     "rob_cooldown_sec",
     "bank_max_balance",
+    "bank_max_pct",
+    "bank_min_safe_floor",
+    "bank_withdraw_fee_pct",
+    "bank_withdraw_cooldown_sec",
     "transfer_tax_pct",
 ]
+
+
+async def _autocomplete_economy_setting(inter: disnake.ApplicationCommandInteraction, user_input: str) -> list[str]:
+    q = (user_input or "").strip().lower()
+    matches = [k for k in ECONOMY_SETTING_CHOICES if q in k.lower()]
+    return matches[:25]
 
 CASINO_SETTING_CHOICES = [
     "min_bet",
@@ -267,9 +277,16 @@ class ServerConfig(commands.Cog):
     async def config_economy(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        setting: str = commands.Param(choices=ECONOMY_SETTING_CHOICES, description="Tham số Economy"),
+        setting: str = commands.Param(autocomplete=_autocomplete_economy_setting, description="Tham số Economy"),
         value: str = commands.Param(description="Giá trị mới"),
     ):
+        if setting not in ECONOMY_SETTING_CHOICES:
+            await send_error(
+                inter,
+                f"Tham số `{setting}` không hợp lệ. Hãy chọn từ gợi ý autocomplete của lệnh.",
+                title="Tham số không hợp lệ",
+            )
+            return
         dotted = f"ECONOMY_CONFIG.{setting}"
         try:
             old_val, new_val = config.set_nested(dotted, value)

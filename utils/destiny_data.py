@@ -83,8 +83,8 @@ INNATE_DESTINIES: list[DestinyDef] = [
         name="Tụ Bảo Bồn",
         layer="innate",
         rarity="red",
-        summary="Tăng trần Ngân hàng +50%, miễn 100% thuế /pay, +15% thưởng /work.",
-        effects={"bank_cap_pct": 50, "pay_tax_reduce_pct": 100, "work_reward_pct": 15},
+        summary="Tăng trần Ngân hàng (+50% trần / +15% tài sản), miễn 100% phí rút Bank & thuế /pay, +15% /work.",
+        effects={"bank_cap_pct": 50, "bank_pct_bonus": 15, "bank_fee_reduce_pct": 100, "pay_tax_reduce_pct": 100, "work_reward_pct": 15},
     ),
     # --- Orange (8.5%) ---
     DestinyDef(
@@ -108,8 +108,8 @@ INNATE_DESTINIES: list[DestinyDef] = [
         name="Kim Chung Tráo",
         layer="innate",
         rarity="orange",
-        summary="Giảm 35% số tiền bị cướp khi làm nạn nhân /rob, tăng trần Ngân hàng +25%.",
-        effects={"rob_defense_reduce_pct": 35, "bank_cap_pct": 25},
+        summary="Giảm 35% tiền bị cướp khi bị /rob, +25% trần / +10% hạn mức Bank & giảm 50% phí rút Bank.",
+        effects={"rob_defense_reduce_pct": 35, "bank_cap_pct": 25, "bank_pct_bonus": 10, "bank_fee_reduce_pct": 50},
     ),
     DestinyDef(
         code="phuc_loc_song_toan",
@@ -157,8 +157,8 @@ INNATE_DESTINIES: list[DestinyDef] = [
         name="Ngân Khố Chuyên Gia",
         layer="innate",
         rarity="purple",
-        summary="Tăng trần Ngân hàng +20%, giảm 50% thuế chuyển khoản /pay.",
-        effects={"bank_cap_pct": 20, "pay_tax_reduce_pct": 50},
+        summary="Tăng +20% trần / +8% hạn mức Bank, giảm 50% phí rút Bank và 50% thuế /pay.",
+        effects={"bank_cap_pct": 20, "bank_pct_bonus": 8, "bank_fee_reduce_pct": 50, "pay_tax_reduce_pct": 50},
     ),
     DestinyDef(
         code="van_khi_dai_su",
@@ -206,8 +206,8 @@ INNATE_DESTINIES: list[DestinyDef] = [
         name="Tiết Kiệm",
         layer="innate",
         rarity="blue",
-        summary="Tăng trần Ngân hàng +12%.",
-        effects={"bank_cap_pct": 12},
+        summary="Tăng trần Ngân hàng (+12% trần / +5% tổng tài sản).",
+        effects={"bank_cap_pct": 12, "bank_pct_bonus": 5},
     ),
     # --- Green (42%) ---
     DestinyDef(
@@ -315,8 +315,8 @@ BREAKTHROUGH_DESTINIES: list[DestinyDef] = [
         name="Linh Thạch Hộ Thể",
         layer="breakthrough",
         rarity="purple",
-        summary="Tăng trần Ngân hàng +30% và giảm 50% xác suất gặp Kỳ Ngộ Xám (Debuff).",
-        effects={"bank_cap_pct": 30, "ky_ngo_debuff_reduce_pct": 50},
+        summary="Tăng +30% trần / +10% hạn mức Bank, giảm 50% phí rút Bank và giảm 50% Kỳ Ngộ Xám.",
+        effects={"bank_cap_pct": 30, "bank_pct_bonus": 10, "bank_fee_reduce_pct": 50, "ky_ngo_debuff_reduce_pct": 50},
     ),
 ]
 
@@ -596,6 +596,8 @@ def compute_modifiers(destiny_codes: list[str] | tuple[str, ...]) -> dict[str, A
         "rob_defense_reduce_pct": 0,
         "rob_vulnerability_bonus": 0,
         "bank_cap_pct": 0,
+        "bank_pct_bonus": 0,
+        "bank_fee_reduce_pct": 0,
         "pay_tax_reduce_pct": 0,
         "shop_discount_pct": 0,
         "pve_cashback_pct": 0,
@@ -634,6 +636,8 @@ def compute_modifiers(destiny_codes: list[str] | tuple[str, ...]) -> dict[str, A
     mods["rob_defense_reduce_pct"] = max(0, min(60, int(mods["rob_defense_reduce_pct"])))
     mods["rob_vulnerability_bonus"] = max(0, min(20, int(mods["rob_vulnerability_bonus"])))
     mods["bank_cap_pct"] = max(0, min(100, int(mods["bank_cap_pct"])))
+    mods["bank_pct_bonus"] = max(0, min(20, int(mods["bank_pct_bonus"])))
+    mods["bank_fee_reduce_pct"] = max(0, min(100, int(mods["bank_fee_reduce_pct"])))
     mods["pay_tax_reduce_pct"] = max(0, min(100, int(mods["pay_tax_reduce_pct"])))
     mods["shop_discount_pct"] = max(0, min(15, int(mods["shop_discount_pct"])))
     mods["pve_cashback_pct"] = max(0, min(20, int(mods["pve_cashback_pct"])))

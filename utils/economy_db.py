@@ -28,6 +28,24 @@ from utils.destiny_data import (
 VN_TZ = timezone(timedelta(hours=7))
 
 
+def compute_effective_bank_cap(
+    net_worth: int,
+    *,
+    max_bank_balance: int = 0,
+    max_bank_pct: int = 0,
+    safe_floor: int = 500,
+) -> int:
+    """Compute effective bank deposit cap combining absolute ceiling, % of net worth, and newbie safe floor."""
+    abs_cap = max(0, int(max_bank_balance or 0))
+    pct = max(0, min(100, int(max_bank_pct or 0)))
+    floor = max(0, int(safe_floor or 0))
+    nw = max(0, int(net_worth or 0))
+    pct_cap = max(floor, int(round(nw * pct / 100.0))) if pct > 0 else 0
+    if abs_cap > 0 and pct_cap > 0:
+        return min(abs_cap, pct_cap)
+    return abs_cap or pct_cap
+
+
 class EconomyError(Exception):
     """Base economy error."""
 
@@ -426,6 +444,9 @@ class EconomyDB:
                 """
             )
             # Safe schema migration for existing DBs
+            w_cols = {r["name"] for r in conn.execute("PRAGMA table_info(wallets)").fetchall()}
+            if "last_bank_withdraw_ts" not in w_cols:
+                conn.execute("ALTER TABLE wallets ADD COLUMN last_bank_withdraw_ts INTEGER NOT NULL DEFAULT 0")
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(shop_items)").fetchall()}
             if "effect_code" not in cols:
                 conn.execute("ALTER TABLE shop_items ADD COLUMN effect_code TEXT")
@@ -507,6 +528,7 @@ class EconomyDB:
                 "last_daily_date": None,
                 "last_work_ts": 0,
                 "last_rob_ts": 0,
+                "last_bank_withdraw_ts": 0,
             }
         bal = int(row["balance"])
         bank = int(row["bank"])
@@ -514,6 +536,7 @@ class EconomyDB:
         won_cnt = int(row["games_won"])
         total_won = int(row["total_won"])
         total_wagered = int(row["total_wagered"])
+        keys = row.keys()
         return {
             "guild_id": row["guild_id"],
             "user_id": row["user_id"],
@@ -533,6 +556,7 @@ class EconomyDB:
             "last_daily_date": row["last_daily_date"],
             "last_work_ts": int(row["last_work_ts"]),
             "last_rob_ts": int(row["last_rob_ts"]),
+            "last_bank_withdraw_ts": int(row["last_bank_withdraw_ts"]) if "last_bank_withdraw_ts" in keys else 0,
         }
 
     # --- Wallet Reads ---
@@ -821,6 +845,10 @@ class EconomyDB:
         *,
         direction: str,
         max_bank: int = 0,
+        max_bank_pct: int = 0,
+        safe_floor: int = 500,
+        withdraw_fee_pct: int = 0,
+        withdraw_cooldown_sec: int = 0,
     ) -> dict[str, Any]:
         amt = int(amount)
         if amt <= 0:
@@ -832,49 +860,81 @@ class EconomyDB:
             row = self._ensure_wallet_row(conn, gid, uid, now)
             bal = int(row["balance"])
             bank = int(row["bank"])
+            keys = row.keys()
+            last_wd = int(row["last_bank_withdraw_ts"]) if "last_bank_withdraw_ts" in keys else 0
+
+            fee = 0
+            received = amt
+            eff_fee_pct = 0
+            next_wd_ts = 0
 
             if direction == "deposit":
                 if bal < amt:
                     raise InsufficientFundsError(bal, amt, f"Ví không đủ tiền để gửi (hiện có {bal:,}).")
-                cap = max(0, int(max_bank or 0))
+                cap = compute_effective_bank_cap(
+                    bal + bank,
+                    max_bank_balance=max_bank,
+                    max_bank_pct=max_bank_pct,
+                    safe_floor=safe_floor,
+                )
                 if cap > 0:
                     remaining = max(0, cap - bank)
                     if remaining <= 0:
-                        raise EconomyError(f"Ngân hàng của bạn đã đạt mức tối đa ({cap:,}). Không thể gửi thêm!")
+                        pct_hint = f" ({int(max_bank_pct)}% tổng tài sản)" if int(max_bank_pct or 0) > 0 else ""
+                        raise EconomyError(f"Ngân hàng của bạn đã đạt mức tối đa ({cap:,}{pct_hint}). Không thể gửi thêm!")
                     if bank + amt > cap:
+                        pct_hint = f" ({int(max_bank_pct)}% tổng tài sản)" if int(max_bank_pct or 0) > 0 else ""
                         raise EconomyError(
-                            f"Số tiền gửi vượt quá giới hạn Ngân hàng tối đa ({cap:,}). Bạn chỉ có thể gửi thêm tối đa {remaining:,}."
+                            f"Số tiền gửi vượt quá giới hạn Ngân hàng ({cap:,}{pct_hint}). Bạn chỉ có thể gửi thêm tối đa {remaining:,}."
                         )
                 new_bal = bal - amt
                 new_bank = bank + amt
+                new_wd_ts = last_wd
             elif direction == "withdraw":
+                wd_cd = max(0, int(withdraw_cooldown_sec or 0))
+                if wd_cd > 0 and last_wd > 0 and (now - last_wd) < wd_cd:
+                    raise CooldownError(wd_cd - (now - last_wd))
                 if bank < amt:
                     raise InsufficientFundsError(bank, amt, f"Ngân hàng không đủ tiền để rút (hiện có {bank:,}).")
-                new_bal = bal + amt
+                eff_fee_pct = max(0, min(25, int(withdraw_fee_pct or 0)))
+                fee = (amt * eff_fee_pct) // 100
+                if fee >= amt:
+                    fee = amt - 1
+                received = amt - fee
+                new_bal = bal + received
                 new_bank = bank - amt
+                new_wd_ts = now
+                next_wd_ts = (now + wd_cd) if wd_cd > 0 else 0
             else:
                 raise ValueError("direction phải là 'deposit' hoặc 'withdraw'.")
 
             conn.execute(
-                "UPDATE wallets SET balance = ?, bank = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
-                (new_bal, new_bank, now, gid, uid),
+                "UPDATE wallets SET balance = ?, bank = ?, last_bank_withdraw_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (new_bal, new_bank, new_wd_ts, now, gid, uid),
             )
             self._insert_tx(
                 conn,
                 gid=gid,
                 uid=uid,
-                delta=-amt if direction == "deposit" else amt,
+                delta=-amt if direction == "deposit" else received,
                 balance_after=new_bal,
                 tx_type=f"bank_{direction}",
                 source="bank",
-                meta={"bank_after": new_bank},
+                meta={"bank_after": new_bank, "gross": amt, "fee": fee, "fee_pct": eff_fee_pct}
+                if direction == "withdraw"
+                else {"bank_after": new_bank},
                 now=now,
             )
             updated = conn.execute(
                 "SELECT * FROM wallets WHERE guild_id = ? AND user_id = ?",
                 (gid, uid),
             ).fetchone()
-            return self._row_to_wallet(updated, gid, uid)
+            res = self._row_to_wallet(updated, gid, uid)
+            res["fee"] = fee
+            res["fee_pct"] = eff_fee_pct
+            res["received"] = received
+            res["next_withdraw_ts"] = next_wd_ts
+            return res
 
     # --- Internal Locked Buff & Effect Helpers ---
 

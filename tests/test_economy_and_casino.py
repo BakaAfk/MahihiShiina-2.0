@@ -20,7 +20,14 @@ from cogs.Casino.game_logic import (
 )
 from cogs.Casino.taixiu_live import analyze_taixiu_cau
 from utils.destiny_data import REALMS, compute_modifiers, roll_innate_destinies
-from utils.economy_db import CooldownError, EconomyDB, EconomyError, InsufficientFundsError, ShopError
+from utils.economy_db import (
+    CooldownError,
+    EconomyDB,
+    EconomyError,
+    InsufficientFundsError,
+    ShopError,
+    compute_effective_bank_cap,
+)
 
 
 class TestEconomyDB(unittest.TestCase):
@@ -381,6 +388,41 @@ class TestEconomyDB(unittest.TestCase):
         self.db.credit(self.gid, 70, 25000)
         special_buy = self.db.buy_shop_item(self.gid, 70, items["mute_special_30m"]["id"], discount_pct=10)
         self.assertEqual(special_buy["item"]["price"], 20000)
+
+    def test_bank_pct_cap_safe_floor_withdraw_fee_and_cooldown(self):
+        # Safe floor protects newbies (400 net_worth * 65% = 260, but safe_floor=500 -> cap=500)
+        self.assertEqual(compute_effective_bank_cap(400, max_bank_balance=0, max_bank_pct=65, safe_floor=500), 500)
+        # Combined abs_cap and pct_cap takes minimum
+        self.assertEqual(compute_effective_bank_cap(10000, max_bank_balance=8000, max_bank_pct=65, safe_floor=500), 6500)
+        self.assertEqual(compute_effective_bank_cap(10000, max_bank_balance=5000, max_bank_pct=65, safe_floor=500), 5000)
+
+        # Khí Vận bank_pct_bonus + bank_fee_reduce_pct caps
+        mods = compute_modifiers(["tu_bao_bon", "kim_chung_trao", "ngan_kho_chuyen_gia"])
+        self.assertEqual(mods["bank_pct_bonus"], 20)
+        self.assertEqual(mods["bank_fee_reduce_pct"], 100)
+
+        # Deposit capped at 65% of 2,000 = 1,300
+        self.db.credit(self.gid, 80, 2000)
+        with self.assertRaises(EconomyError):
+            self.db.bank_move(self.gid, 80, 1400, direction="deposit", max_bank_pct=65, safe_floor=500)
+        dep = self.db.bank_move(self.gid, 80, 1300, direction="deposit", max_bank_pct=65, safe_floor=500)
+        self.assertEqual(dep["bank"], 1300)
+        self.assertEqual(dep["balance"], 700)
+
+        # Withdraw applies 2% fee and enforces cooldown
+        wd = self.db.bank_move(
+            self.gid, 80, 1000, direction="withdraw", withdraw_fee_pct=2, withdraw_cooldown_sec=900
+        )
+        self.assertEqual(wd["fee"], 20)
+        self.assertEqual(wd["received"], 980)
+        self.assertEqual(wd["bank"], 300)
+        self.assertEqual(wd["balance"], 1680)
+        self.assertGreater(wd["next_withdraw_ts"], 0)
+
+        with self.assertRaises(CooldownError):
+            self.db.bank_move(
+                self.gid, 80, 100, direction="withdraw", withdraw_fee_pct=2, withdraw_cooldown_sec=900
+            )
 
 
 class TestCasinoGameLogic(unittest.TestCase):

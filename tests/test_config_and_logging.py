@@ -43,13 +43,19 @@ class TestConfigManager(unittest.TestCase):
             {
                 "ECONOMY_CONFIG.daily_base": 400,
                 "ECONOMY_CONFIG.bank_max_balance": 50000,
+                "ECONOMY_CONFIG.bank_max_pct": 70,
+                "ECONOMY_CONFIG.bank_withdraw_fee_pct": 3,
+                "ECONOMY_CONFIG.bank_withdraw_cooldown_sec": 600,
                 "CULTIVATION_CONFIG.chat_event_chance": 1.2,
                 "CASINO_CONFIG.pvp_house_rake_pct": 5,
                 "FEATURE_FLAGS.poketwo_ping": False,
             }
         )
-        self.assertEqual(len(changes), 5)
+        self.assertEqual(len(changes), 8)
         self.assertEqual(config.get_nested("CULTIVATION_CONFIG.chat_event_chance"), 1.2)
+        self.assertEqual(config.get_nested("ECONOMY_CONFIG.bank_max_pct"), 70)
+        self.assertEqual(config.get_nested("ECONOMY_CONFIG.bank_withdraw_fee_pct"), 3)
+        self.assertEqual(config.get_nested("ECONOMY_CONFIG.bank_withdraw_cooldown_sec"), 600)
         self.assertEqual(config.get_nested("ECONOMY_CONFIG.daily_base"), 400)
         self.assertEqual(config.get_nested("ECONOMY_CONFIG.bank_max_balance"), 50000)
         self.assertEqual(config.get_nested("CASINO_CONFIG.pvp_house_rake_pct"), 5)
@@ -75,6 +81,9 @@ class TestConfigManager(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             config.update_config_patch({"CASINO_CONFIG.pvp_house_rake_pct": 50})
+
+        with self.assertRaises(ValueError):
+            config.update_config_patch({"ECONOMY_CONFIG.bank_withdraw_fee_pct": 40})
 
 
 class TestLoggingAndPrivacy(unittest.TestCase):

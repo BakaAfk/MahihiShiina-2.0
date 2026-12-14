@@ -15,6 +15,7 @@ from utils.economy_db import (
     CooldownError,
     EconomyError,
     InsufficientFundsError,
+    compute_effective_bank_cap,
     currency_name,
     fmt_coins,
     get_economy_db,
@@ -87,6 +88,43 @@ class EconomyCommands(commands.Cog):
             return False
         return True
 
+    def _compute_user_bank_rules_sync(self, guild_id: int, user_id: int, net_worth: int) -> dict[str, int]:
+        eco_cfg = config.get_setting("ECONOMY_CONFIG", {}) or {}
+        abs_cap = int(eco_cfg.get("bank_max_balance", 0) or 0)
+        base_pct = int(eco_cfg.get("bank_max_pct", 0) or 0)
+        safe_floor = int(eco_cfg.get("bank_min_safe_floor", 500) or 0)
+        base_fee = int(eco_cfg.get("bank_withdraw_fee_pct", 0) or 0)
+        wd_cd = int(eco_cfg.get("bank_withdraw_cooldown_sec", 0) or 0)
+
+        eff_pct = base_pct
+        eff_fee = base_fee
+        if config.is_feature_enabled("cultivation", True):
+            mods = self.db.get_destiny_modifiers(guild_id, user_id)
+            if abs_cap > 0:
+                cap_pct = int(mods.get("bank_cap_pct", 0))
+                if cap_pct > 0:
+                    abs_cap = int(round(abs_cap * (1.0 + cap_pct / 100.0)))
+            if 0 < base_pct < 100:
+                eff_pct = min(85, base_pct + int(mods.get("bank_pct_bonus", 0)))
+            if base_fee > 0:
+                fee_red = int(mods.get("bank_fee_reduce_pct", 0))
+                eff_fee = max(0, int(round(base_fee * (1.0 - fee_red / 100.0))))
+
+        effective_cap = compute_effective_bank_cap(
+            net_worth,
+            max_bank_balance=abs_cap,
+            max_bank_pct=eff_pct,
+            safe_floor=safe_floor,
+        )
+        return {
+            "abs_cap": abs_cap,
+            "eff_pct": eff_pct,
+            "safe_floor": safe_floor,
+            "effective_cap": effective_cap,
+            "eff_fee": eff_fee,
+            "wd_cd": wd_cd,
+        }
+
     async def _run_balance(self, inter: disnake.ApplicationCommandInteraction, member: disnake.Member | None):
         if not await self._ensure_enabled(inter):
             return
@@ -112,17 +150,17 @@ class EconomyCommands(commands.Cog):
             thumbnail=target.display_avatar.url,
             requester=inter.author,
         )
-        max_bank = int(config.get_nested("ECONOMY_CONFIG.bank_max_balance", 0) or 0)
-        cult_on = config.is_feature_enabled("cultivation", True)
+        bank_rules = await asyncio.to_thread(
+            self._compute_user_bank_rules_sync, inter.guild.id, target.id, wallet["net_worth"]
+        )
         cult_prof = None
-        if cult_on:
+        if config.is_feature_enabled("cultivation", True):
             cult_prof = await asyncio.to_thread(self.db.get_cultivation_profile, inter.guild.id, target.id)
-            if max_bank > 0:
-                cap_pct = int(cult_prof["modifiers"].get("bank_cap_pct", 0))
-                max_bank = int(round(max_bank * (1.0 + cap_pct / 100.0)))
+        eff_cap = bank_rules["effective_cap"]
+        pct_label = f" ({bank_rules['eff_pct']}% tổng TS)" if bank_rules["eff_pct"] > 0 else ""
         bank_str = (
-            f"**{fmt_coins(wallet['bank'])}** / `{fmt_coins(max_bank)}`"
-            if max_bank > 0
+            f"**{fmt_coins(wallet['bank'])}** / `{fmt_coins(eff_cap)}`{pct_label}"
+            if eff_cap > 0
             else f"**{fmt_coins(wallet['bank'])}**"
         )
         embed.add_field(name="Ví tiền mặt", value=f"**{fmt_coins(wallet['balance'])}**", inline=True)
@@ -298,18 +336,17 @@ class EconomyCommands(commands.Cog):
         if not await self._ensure_enabled(inter):
             return
         wallet = await asyncio.to_thread(self.db.get_wallet, inter.guild.id, inter.author.id)
-        max_bank = int(config.get_nested("ECONOMY_CONFIG.bank_max_balance", 0) or 0)
-        if max_bank > 0 and config.is_feature_enabled("cultivation", True):
-            mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, inter.author.id)
-            cap_pct = int(mods.get("bank_cap_pct", 0))
-            if cap_pct > 0:
-                max_bank = int(round(max_bank * (1.0 + cap_pct / 100.0)))
+        rules = await asyncio.to_thread(
+            self._compute_user_bank_rules_sync, inter.guild.id, inter.author.id, wallet["net_worth"]
+        )
+        eff_cap = rules["effective_cap"]
         try:
-            if amount.strip().lower() in ("all", "max") and max_bank > 0:
-                remaining = max(0, max_bank - wallet["bank"])
+            if amount.strip().lower() in ("all", "max") and eff_cap > 0:
+                remaining = max(0, eff_cap - wallet["bank"])
                 if remaining <= 0:
+                    pct_hint = f" ({rules['eff_pct']}% tổng tài sản)" if rules["eff_pct"] > 0 else ""
                     raise EconomyError(
-                        f"Ngân hàng của bạn đã đạt giới hạn tối đa (**{fmt_coins(max_bank)}**). Không thể gửi thêm!"
+                        f"Ngân hàng của bạn đã đạt giới hạn tối đa (**{fmt_coins(eff_cap)}**{pct_hint}). Không thể gửi thêm!"
                     )
                 if wallet["balance"] <= 0:
                     raise InsufficientFundsError(wallet["balance"], 1, "Ví của bạn hiện không có coin để gửi.")
@@ -324,7 +361,9 @@ class EconomyCommands(commands.Cog):
                 inter.author.id,
                 parsed,
                 direction="deposit",
-                max_bank=max_bank,
+                max_bank=rules["abs_cap"],
+                max_bank_pct=rules["eff_pct"],
+                safe_floor=rules["safe_floor"],
             )
         except EconomyError as exc:
             await send_error(inter, str(exc))
@@ -335,9 +374,10 @@ class EconomyCommands(commands.Cog):
             f"Đã chuyển **{fmt_coins(parsed)}** vào tài khoản ngân hàng an toàn.",
             requester=inter.author,
         )
+        pct_hint = f" ({rules['eff_pct']}% tổng TS)" if rules["eff_pct"] > 0 else ""
         bank_after_str = (
-            f"**{fmt_coins(updated['bank'])}** / `{fmt_coins(max_bank)}`"
-            if max_bank > 0
+            f"**{fmt_coins(updated['bank'])}** / `{fmt_coins(eff_cap)}`{pct_hint}"
+            if eff_cap > 0
             else f"**{fmt_coins(updated['bank'])}**"
         )
         embed.add_field(name="Ví tiền mặt", value=f"**{fmt_coins(updated['balance'])}**", inline=True)
@@ -353,20 +393,43 @@ class EconomyCommands(commands.Cog):
         if not await self._ensure_enabled(inter):
             return
         wallet = await asyncio.to_thread(self.db.get_wallet, inter.guild.id, inter.author.id)
+        rules = await asyncio.to_thread(
+            self._compute_user_bank_rules_sync, inter.guild.id, inter.author.id, wallet["net_worth"]
+        )
         try:
             parsed = _parse_amount(amount, wallet["bank"])
             if parsed <= 0:
                 raise InsufficientFundsError(wallet["bank"], 1, "Ngân hàng của bạn hiện không có coin để rút.")
             updated = await asyncio.to_thread(
-                self.db.bank_move, inter.guild.id, inter.author.id, parsed, direction="withdraw"
+                self.db.bank_move,
+                inter.guild.id,
+                inter.author.id,
+                parsed,
+                direction="withdraw",
+                withdraw_fee_pct=rules["eff_fee"],
+                withdraw_cooldown_sec=rules["wd_cd"],
             )
+        except CooldownError as exc:
+            await inter.response.send_message(
+                embed=warning_embed(
+                    "Ngân hàng đang tạm khóa lượt rút",
+                    f"Bạn vừa rút tiền gần đây. Có thể rút tiếp sau **{format_duration(exc.remaining_seconds)}**.",
+                    requester=inter.author,
+                ),
+                ephemeral=True,
+            )
+            return
         except EconomyError as exc:
             await send_error(inter, str(exc))
             return
 
+        fee = int(updated.get("fee", 0) or 0)
+        received = int(updated.get("received", parsed))
+        fee_note = f" *(Phí rút {updated.get('fee_pct', 0)}%: `-{fmt_coins(fee)}`, thực nhận **{fmt_coins(received)}**)*" if fee > 0 else ""
+        cd_note = f"\nLượt rút kế tiếp: <t:{updated['next_withdraw_ts']}:R>." if updated.get("next_withdraw_ts") else ""
         embed = success_embed(
             "Đã rút tiền từ Ngân hàng",
-            f"Đã rút **{fmt_coins(parsed)}** về ví tiền mặt.",
+            f"Đã rút **{fmt_coins(parsed)}** về ví tiền mặt.{fee_note}{cd_note}",
             requester=inter.author,
         )
         embed.add_field(name="Ví tiền mặt", value=f"**{fmt_coins(updated['balance'])}**", inline=True)

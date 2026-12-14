@@ -308,6 +308,22 @@
               <span>Giới hạn Ngân hàng tối đa (0 = không giới hạn)</span>
               <input type="number" min="0" max="1000000000" class="input-text cfg-field" data-path="ECONOMY_CONFIG.bank_max_balance" data-kind="int" />
             </label>
+            <label class="field">
+              <span>Giới hạn Bank theo % tổng tài sản (0 = tắt)</span>
+              <input type="number" min="0" max="100" class="input-text cfg-field" data-path="ECONOMY_CONFIG.bank_max_pct" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Sàn bảo vệ Bank tân thủ</span>
+              <input type="number" min="0" max="100000" class="input-text cfg-field" data-path="ECONOMY_CONFIG.bank_min_safe_floor" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Phí rút Ngân hàng (%)</span>
+              <input type="number" min="0" max="25" class="input-text cfg-field" data-path="ECONOMY_CONFIG.bank_withdraw_fee_pct" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Cooldown rút Ngân hàng (giây, 0 = tắt)</span>
+              <input type="number" min="0" max="86400" class="input-text cfg-field" data-path="ECONOMY_CONFIG.bank_withdraw_cooldown_sec" data-kind="int" />
+            </label>
           </div>
           <label class="switch-row" style="margin-top: 12px;">
             <span>Cho phép lệnh <code>/rob</code></span>

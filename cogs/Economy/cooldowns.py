@@ -70,6 +70,16 @@ class CooldownCommands(commands.Cog):
         rob_next = int(wallet["last_rob_ts"]) + rob_cd
         rob_line = f"Hồi lại <t:{rob_next}:R>" if (wallet["last_rob_ts"] > 0 and rob_next > now) else "**Sẵn sàng ngay**"
 
+        wd_cd = int(eco_cfg.get("bank_withdraw_cooldown_sec", 900) or 0)
+        last_wd = int(wallet.get("last_bank_withdraw_ts", 0) or 0)
+        wd_next = last_wd + wd_cd
+        if wd_cd <= 0:
+            wd_line = "**Không giới hạn**"
+        elif last_wd > 0 and wd_next > now:
+            wd_line = f"Hồi lại <t:{wd_next}:R>"
+        else:
+            wd_line = "**Sẵn sàng ngay**"
+
         # Live activity RAM cooldowns
         act_cog = self.bot.get_cog("EconomyActivityEngine")
         chat_line = "**Sẵn sàng**"
@@ -96,6 +106,7 @@ class CooldownCommands(commands.Cog):
                 f"**/daily:** {daily_line}\n"
                 f"**/work:** {work_line}\n"
                 f"**/rob:** {rob_line}\n"
+                f"**/withdraw (Ngân hàng):** {wd_line}\n"
                 f"**Chat Coin:** {chat_line} • **Reaction Coin:** {react_line}"
             ),
             inline=False,
