@@ -76,10 +76,6 @@ class Tops(commands.Cog):
     async def top(self, inter: disnake.ApplicationCommandInteraction):
         await self._run_top(inter)
 
-    @commands.slash_command(name="lb", description="Alias của /top — Bảng xếp hạng Top yêu trường")
-    async def lb(self, inter: disnake.ApplicationCommandInteraction):
-        await self._run_top(inter)
-
 
 def setup(bot: commands.Bot):
     bot.add_cog(Tops(bot))

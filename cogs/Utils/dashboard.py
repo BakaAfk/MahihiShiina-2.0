@@ -95,10 +95,6 @@ class DashboardCommand(commands.Cog):
     async def dash(self, inter: disnake.ApplicationCommandInteraction):
         await self._run_dashboard(inter)
 
-    @commands.slash_command(name="stats", description="Alias của /dashboard — Xem nhanh thống kê server")
-    async def stats(self, inter: disnake.ApplicationCommandInteraction):
-        await self._run_dashboard(inter)
-
 
 def setup(bot: commands.Bot):
     bot.add_cog(DashboardCommand(bot))

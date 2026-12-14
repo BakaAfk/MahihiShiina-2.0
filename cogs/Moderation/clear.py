@@ -77,18 +77,7 @@ class Clear(commands.Cog):
     ):
         await self._run_clear(inter, amount, member)
 
-    @commands.slash_command(name="purge", description="Alias của /clear — Xóa nhanh tin nhắn trong kênh hiện tại")
-    @commands.has_permissions(manage_messages=True)
-    async def purge(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        amount: int = commands.Param(ge=1, le=1000, description="Số lượng tin nhắn muốn xóa"),
-        member: disnake.Member = commands.Param(default=None, description="Chỉ xóa tin nhắn của thành viên này (tùy chọn)"),
-    ):
-        await self._run_clear(inter, amount, member)
-
     @clear.error
-    @purge.error
     async def clear_error(self, inter: disnake.ApplicationCommandInteraction, error):
         if isinstance(error, commands.MissingPermissions):
             await send_error(inter, "Bạn cần quyền `Manage Messages` để sử dụng lệnh này.", title="Thiếu quyền hạn")

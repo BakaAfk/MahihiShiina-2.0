@@ -1,4 +1,4 @@
-"""Staff slash commands for the Advanced Threaded Modmail system (/modmail & alias /mm)."""
+"""Staff slash commands for the Advanced Threaded Modmail system (/modmail)."""
 
 from __future__ import annotations
 
@@ -329,69 +329,6 @@ class ModmailCommands(commands.Cog):
 
     @modmail.sub_command(name="snippet", description="Quản lý hoặc gửi mẫu trả lời nhanh (Snippet)")
     async def modmail_snippet(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        action: str = commands.Param(choices=["list", "save", "send", "delete"], description="Thao tác với snippet"),
-        name: str = commands.Param(default=None, description="Tên snippet"),
-        content: str = commands.Param(default=None, description="Nội dung snippet (khi chọn save)"),
-    ):
-        await self._run_snippet(inter, action, name, content)
-
-    # Alias command group: /mm
-    @commands.slash_command(name="mm", description="Alias của /modmail — Quản lý hệ thống Modmail")
-    async def mm(self, inter: disnake.ApplicationCommandInteraction):
-        pass
-
-    @mm.sub_command(name="open", description="Mở một thread Modmail mới với người dùng")
-    async def mm_open(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        user: disnake.User = commands.Param(description="Người dùng cần liên hệ"),
-        reason: str = commands.Param(default=None, description="Chủ đề / lý do mở ticket"),
-    ):
-        await self._run_open(inter, user, reason)
-
-    @mm.sub_command(name="close", description="Đóng thread Modmail hiện tại và lưu transcript")
-    async def mm_close(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        reason: str = commands.Param(default="Đã giải quyết xong", description="Lý do đóng ticket"),
-    ):
-        await self._run_close(inter, reason)
-
-    @mm.sub_command(name="reply", description="Trả lời người dùng trong thread Modmail")
-    async def mm_reply(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        message: str = commands.Param(description="Nội dung phản hồi"),
-        anonymous: bool = commands.Param(default=None, description="Gửi ẩn danh dưới tên Ban quản trị"),
-        attachment: disnake.Attachment = commands.Param(default=None, description="Tệp đính kèm (tùy chọn)"),
-    ):
-        await self._run_reply(inter, message, anonymous, attachment)
-
-    @mm.sub_command(name="list", description="Xem danh sách các Modmail ticket đang mở")
-    async def mm_list(self, inter: disnake.ApplicationCommandInteraction):
-        await self._run_list(inter)
-
-    @mm.sub_command(name="block", description="Chặn một người dùng gửi tin nhắn Modmail")
-    async def mm_block(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        user: disnake.User = commands.Param(description="Người dùng cần chặn"),
-        reason: str = commands.Param(default="Spam / lạm dụng Modmail", description="Lý do chặn"),
-    ):
-        await self._run_block(inter, user, reason)
-
-    @mm.sub_command(name="unblock", description="Gỡ chặn Modmail cho người dùng")
-    async def mm_unblock(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        user: disnake.User = commands.Param(description="Người dùng cần gỡ chặn"),
-    ):
-        await self._run_unblock(inter, user)
-
-    @mm.sub_command(name="snippet", description="Quản lý hoặc gửi mẫu trả lời nhanh (Snippet)")
-    async def mm_snippet(
         self,
         inter: disnake.ApplicationCommandInteraction,
         action: str = commands.Param(choices=["list", "save", "send", "delete"], description="Thao tác với snippet"),

@@ -169,10 +169,6 @@ class BanCommands(commands.Cog):
     async def banlist(self, inter: disnake.ApplicationCommandInteraction):
         await self._run_banlist(inter)
 
-    @commands.slash_command(name="bans", description="Alias của /banlist — Xem danh sách thành viên đang bị ban")
-    async def bans(self, inter: disnake.ApplicationCommandInteraction):
-        await self._run_banlist(inter)
-
 
 def setup(bot: commands.Bot):
     bot.add_cog(BanCommands(bot))

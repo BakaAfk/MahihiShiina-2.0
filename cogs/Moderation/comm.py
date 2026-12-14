@@ -62,20 +62,7 @@ class Communication(commands.Cog):
     ):
         await self._run_comm(inter, user, message, attachment)
 
-    @commands.slash_command(name="dm", description="Alias của /comm — Gửi tin nhắn riêng (DM) tới người dùng")
-    @commands.has_permissions(administrator=True)
-    async def dm(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        user: disnake.User = commands.Param(description="Người nhận DM"),
-        *,
-        message: str = commands.Param(description="Nội dung tin nhắn"),
-        attachment: disnake.Attachment = commands.Param(default=None, description="Tệp đính kèm (tùy chọn)"),
-    ):
-        await self._run_comm(inter, user, message, attachment)
-
     @comm.error
-    @dm.error
     async def comm_error(self, inter: disnake.ApplicationCommandInteraction, error):
         if isinstance(error, commands.MissingPermissions):
             await send_error(inter, "Bạn cần quyền `Administrator` để sử dụng lệnh này.", title="Thiếu quyền hạn")

@@ -128,15 +128,6 @@ class Records(commands.Cog):
     ):
         await self._run_record(inter, scope, target)
 
-    @commands.slash_command(name="rec", description="Alias của /record — Xem bảng kỷ lục Karuta")
-    async def rec(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        scope: str = commands.Param(choices=["server", "user"], description="Chọn loại kỷ lục muốn xem"),
-        target: disnake.User = commands.Param(default=None, description="Người dùng muốn xem kỷ lục (tùy chọn)"),
-    ):
-        await self._run_record(inter, scope, target)
-
 
 def setup(bot: commands.Bot):
     bot.add_cog(Records(bot))

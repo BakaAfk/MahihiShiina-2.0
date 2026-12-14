@@ -119,10 +119,6 @@ class ServerInfo(commands.Cog):
     async def si(self, inter: disnake.ApplicationCommandInteraction):
         await self._run_serverinfo(inter)
 
-    @commands.slash_command(name="sinfo", description="Alias của /serverinfo — Xem thông tin server")
-    async def sinfo(self, inter: disnake.ApplicationCommandInteraction):
-        await self._run_serverinfo(inter)
-
 
 def setup(bot: commands.Bot):
     bot.add_cog(ServerInfo(bot))

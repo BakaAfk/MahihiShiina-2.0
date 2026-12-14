@@ -151,14 +151,6 @@ class UserInfo(commands.Cog):
     ):
         await self._run_userinfo(inter, user)
 
-    @commands.slash_command(name="whois", description="Alias của /userinfo — Xem hồ sơ thành viên")
-    async def whois(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        user: disnake.Member = commands.Param(default=None, description="Thành viên cần xem (mặc định là bạn)"),
-    ):
-        await self._run_userinfo(inter, user)
-
 
 def setup(bot: commands.Bot):
     bot.add_cog(UserInfo(bot))

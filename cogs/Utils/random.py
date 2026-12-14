@@ -59,14 +59,6 @@ class RandomNumber(commands.Cog):
     ):
         await self._run_random(inter, value)
 
-    @commands.slash_command(name="roll", description="Alias của /random — Random số từ 0 đến value")
-    async def roll(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        value: int = commands.Param(default=100, description="Giá trị tối đa (>= 0)", ge=0),
-    ):
-        await self._run_random(inter, value)
-
 
 def setup(bot: commands.Bot):
     bot.add_cog(RandomNumber(bot))

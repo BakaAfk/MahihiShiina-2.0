@@ -37,14 +37,6 @@ class ConvertHex(commands.Cog):
     ):
         await self._run_hex(inter, hex_string)
 
-    @commands.slash_command(name="hex", description="Alias của /hex2text — Chuyển đổi chuỗi Hex sang văn bản")
-    async def hex_alias(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        hex_string: str = commands.Param(description="Chuỗi hex cần giải mã"),
-    ):
-        await self._run_hex(inter, hex_string)
-
 
 def setup(bot: commands.Bot):
     bot.add_cog(ConvertHex(bot))

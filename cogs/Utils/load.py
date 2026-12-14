@@ -61,10 +61,6 @@ class Stat(commands.Cog):
     async def load(self, inter: disnake.ApplicationCommandInteraction):
         await self._run_load(inter)
 
-    @commands.slash_command(name="status", description="Alias của /load — Kiểm tra hiệu năng hệ thống")
-    async def status(self, inter: disnake.ApplicationCommandInteraction):
-        await self._run_load(inter)
-
 
 def setup(bot: commands.Bot):
     bot.add_cog(Stat(bot))

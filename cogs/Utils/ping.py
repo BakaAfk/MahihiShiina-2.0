@@ -42,10 +42,6 @@ class PingCommand(commands.Cog):
     async def ping(self, inter: disnake.ApplicationCommandInteraction):
         await self._run_ping(inter)
 
-    @commands.slash_command(name="latency", description="Alias của /ping — Check độ trễ của bot")
-    async def latency(self, inter: disnake.ApplicationCommandInteraction):
-        await self._run_ping(inter)
-
 
 def setup(bot: commands.Bot):
     bot.add_cog(PingCommand(bot))

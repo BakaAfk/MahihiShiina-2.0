@@ -118,10 +118,6 @@ class TowerOfKarma(commands.Cog):
     async def forceend(self, inter: disnake.ApplicationCommandInteraction):
         await self._run_forceend(inter)
 
-    @commands.slash_command(name="endtok", description="Alias của /forceend — Kết thúc trận Tower of Karma")
-    async def endtok(self, inter: disnake.ApplicationCommandInteraction):
-        await self._run_forceend(inter)
-
     @commands.slash_command(name="tok", description="Thách đấu minigame Tower of Karma PvP (cược coin thật hoặc 0 để giao hữu)")
     async def tok(
         self,

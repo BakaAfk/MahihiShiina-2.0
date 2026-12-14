@@ -40,18 +40,7 @@ class SetNickname(commands.Cog):
     ):
         await self._run_setnick(inter, nickname, user)
 
-    @commands.slash_command(name="nick", description="Alias của /setnick — Đổi nickname cho thành viên")
-    @commands.has_permissions(manage_nicknames=True)
-    async def nick(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        nickname: str = commands.Param(description="Nickname mới (tối đa 32 ký tự)", max_length=32),
-        user: disnake.Member = commands.Param(default=None, description="Thành viên cần đổi nickname"),
-    ):
-        await self._run_setnick(inter, nickname, user)
-
     @setnick.error
-    @nick.error
     async def setnick_error(self, inter: disnake.ApplicationCommandInteraction, error):
         if isinstance(error, commands.MissingPermissions):
             await send_error(inter, "Bạn cần quyền `Manage Nicknames` để sử dụng lệnh này.", title="Thiếu quyền hạn")

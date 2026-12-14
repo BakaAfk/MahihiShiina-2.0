@@ -1035,24 +1035,7 @@ class ActivityTracker(commands.Cog):
     ):
         await self._run_sync_history(inter, action)
 
-    @commands.slash_command(
-        name="backfill",
-        description="Alias của /sync_history — Quản lý đồng bộ lịch sử tin nhắn an toàn (Admin)",
-    )
-    @commands.has_permissions(administrator=True)
-    async def backfill(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        action: str = commands.Param(
-            default="status",
-            choices=["status", "start", "pause", "rescan"],
-            description="status: xem tiến độ | start: chạy tiếp | pause: tạm dừng | rescan: quét lại từ đầu",
-        ),
-    ):
-        await self._run_sync_history(inter, action)
-
     @sync_history.error
-    @backfill.error
     async def sync_history_error(self, inter: disnake.ApplicationCommandInteraction, error):
         if isinstance(error, commands.MissingPermissions):
             await send_error(inter, "Bạn cần quyền `Administrator` để dùng lệnh này.", title="Thiếu quyền hạn")

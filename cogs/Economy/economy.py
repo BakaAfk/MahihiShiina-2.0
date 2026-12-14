@@ -207,14 +207,6 @@ class EconomyCommands(commands.Cog):
     ):
         await self._run_balance(inter, member)
 
-    @commands.slash_command(name="wallet", description="Alias của /balance — Xem ví tiền")
-    async def wallet(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        member: disnake.Member = commands.Param(default=None, description="Thành viên muốn xem"),
-    ):
-        await self._run_balance(inter, member)
-
     @commands.slash_command(name="daily", description="Điểm danh hằng ngày nhận coin và tích chuỗi streak")
     async def daily(self, inter: disnake.ApplicationCommandInteraction):
         if not await self._ensure_enabled(inter):
@@ -691,18 +683,6 @@ class EconomyCommands(commands.Cog):
 
     @commands.slash_command(name="richest", description="Xem bảng xếp hạng giàu nhất & cao thủ Casino")
     async def richest(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        mode: str = commands.Param(
-            default="net_worth",
-            choices={"Tổng tài sản": "net_worth", "Lãi Casino": "casino_profit", "Thu nhập Activity": "activity"},
-            description="Tiêu chí xếp hạng",
-        ),
-    ):
-        await self._run_richest(inter, mode)
-
-    @commands.slash_command(name="ecotop", description="Alias của /richest — Xem bảng xếp hạng Economy")
-    async def ecotop(
         self,
         inter: disnake.ApplicationCommandInteraction,
         mode: str = commands.Param(

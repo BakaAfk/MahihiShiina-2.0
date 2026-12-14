@@ -181,10 +181,6 @@ class HelpCommand(commands.Cog):
     async def help(self, inter: disnake.ApplicationCommandInteraction):
         await self._run_help(inter)
 
-    @commands.slash_command(name="cmds", description="Alias của /help — Hiển thị danh sách câu lệnh")
-    async def cmds(self, inter: disnake.ApplicationCommandInteraction):
-        await self._run_help(inter)
-
 
 def setup(bot: commands.Bot):
     bot.add_cog(HelpCommand(bot))

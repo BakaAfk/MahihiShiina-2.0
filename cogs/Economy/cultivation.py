@@ -49,6 +49,46 @@ def _progress_bar(cur: int, target: int, width: int = 14) -> str:
     return f"`{'█' * filled}{'░' * (width - filled)}` **{ratio * 100:.1f}%**"
 
 
+def _format_destiny_modifiers(mods: dict) -> str:
+    """Render the combined active effects from innate, breakthrough, and acquired destinies."""
+    labels = {
+        "activity_coin_pct": "% coin Chat/Voice/Reaction",
+        "exp_pct": "% Tu Vi nhận được",
+        "work_reward_pct": "% thưởng /work",
+        "daily_reward_pct": "% thưởng /daily",
+        "work_cd_reduce_pct": "% giảm hồi chiêu /work",
+        "rob_cd_reduce_pct": "% giảm hồi chiêu /rob",
+        "rob_chance_bonus": "% tỉ lệ /rob",
+        "rob_fine_delta_pct": "% thay đổi tiền phạt /rob",
+        "rob_defense_reduce_pct": "% giảm tiền bị cướp",
+        "rob_vulnerability_bonus": "% tăng tiền cướp được",
+        "bank_cap_pct": "% trần Ngân hàng",
+        "bank_pct_bonus": "% hạn mức Ngân hàng",
+        "bank_fee_reduce_pct": "% giảm phí rút Bank",
+        "pay_tax_reduce_pct": "% giảm thuế /pay",
+        "shop_discount_pct": "% giảm giá Shop",
+        "pve_cashback_pct": "% hoàn tiền thua PvE",
+        "buff_duration_pct": "% thời lượng bùa Shop",
+        "ky_ngo_good_bonus_pct": "% cơ hội Kỳ Ngộ tốt",
+        "ky_ngo_debuff_reduce_pct": "% giảm Kỳ Ngộ xấu",
+        "voice_group_bonus_pct": "% thưởng Voice nhóm",
+    }
+    lines = [f"• **{int(mods.get(key, 0)):+d}{label}**" for key, label in labels.items() if int(mods.get(key, 0)) != 0]
+
+    cashback_cap = int(mods.get("pve_cashback_cap", 0))
+    if cashback_cap:
+        lines.append(f"• **{fmt_coins(cashback_cap)}** giới hạn hoàn tiền PvE mỗi ván")
+
+    special_effects = {
+        "has_daily_reversal": "Tự hoàn cược PvE 1 lần/ngày",
+        "has_hap_tinh": "Nhận 150 Tu Vi khi bị /rob",
+        "has_than_tai_streak": "Thưởng Hộp Quà mỗi chuỗi /daily chia hết cho 5",
+        "has_bach_chien": "Thưởng chuỗi thắng PvE",
+    }
+    lines.extend(f"• {label}" for key, label in special_effects.items() if mods.get(key))
+    return "\n".join(lines) if lines else "*(Chưa có chỉ số cộng thêm từ Khí Vận / Nghịch Thiên / Kỳ Ngộ)*"
+
+
 class InnateInitView(disnake.ui.View):
     """Interactive 3-roll selector for first-time Tiên Thiên Khí Vận initialization."""
 
@@ -696,6 +736,12 @@ class CultivationCommands(commands.Cog):
             else "*(Không có Hậu Thiên Khí Vận nào đang hiệu lực)*"
         )
         embed.add_field(name=f"3. Hậu Thiên Khí Vận / Kỳ Ngộ ({len(prof['acquired'])}/2)", value=acq_txt, inline=False)
+
+        embed.add_field(
+            name="4. Tổng chỉ số Khí Vận / Nghịch Thiên / Kỳ Ngộ",
+            value=_format_destiny_modifiers(prof["modifiers"]),
+            inline=False,
+        )
 
         await inter.response.send_message(embed=embed)
 

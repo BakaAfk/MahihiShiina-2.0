@@ -212,14 +212,6 @@ class AFK(commands.Cog):
     ):
         await self._run_removeafk(inter, user)
 
-    @commands.slash_command(name="unafk", description="Alias của /removeafk — Gỡ bỏ trạng thái AFK")
-    async def unafk(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        user: disnake.Member = commands.Param(default=None, description="Thành viên cần gỡ AFK"),
-    ):
-        await self._run_removeafk(inter, user)
-
 
 def setup(bot: commands.Bot):
     bot.add_cog(AFK(bot))

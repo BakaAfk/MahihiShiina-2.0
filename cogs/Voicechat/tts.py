@@ -179,20 +179,6 @@ class TTSs(commands.Cog):
     ):
         await self._run_tts(inter, text, channel, language)
 
-    @commands.slash_command(name="say", description="Alias của /tts — Đọc văn bản trong kênh Voice")
-    async def say(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        text: str = commands.Param(description="Nội dung để phát TTS"),
-        channel: disnake.VoiceChannel = commands.Param(
-            default=None, description="Kênh voice để bot tham gia (tùy chọn)"
-        ),
-        language: str = commands.Param(
-            default="vi", description="Mã ngôn ngữ (mặc định: vi — tiếng Việt)"
-        ),
-    ):
-        await self._run_tts(inter, text, channel, language)
-
 
 def setup(bot: commands.Bot):
     bot.add_cog(TTSs(bot))
