@@ -10,8 +10,8 @@ from disnake.ext import commands
 
 import config
 from utils.destiny_data import RARITY_META
-from utils.economy_db import get_economy_db
-from utils.ui import Theme, make_embed, send_error
+from utils.economy_db import compute_effective_cooldown, get_economy_db
+from utils.ui import Theme, format_duration, make_embed, send_error
 
 
 class CooldownCommands(commands.Cog):
@@ -46,8 +46,15 @@ class CooldownCommands(commands.Cog):
         )
 
         eco_cfg = config.get_setting("ECONOMY_CONFIG", {}) or {}
-        work_cd = int(eco_cfg.get("work_cooldown_sec", 1800))
-        rob_cd = int(eco_cfg.get("rob_cooldown_sec", 7200))
+        cult_on = config.is_feature_enabled("cultivation", True)
+        mods = cult_prof.get("modifiers", {}) if cult_on else {}
+
+        base_work_cd = int(eco_cfg.get("work_cooldown_sec", 1800))
+        base_rob_cd = int(eco_cfg.get("rob_cooldown_sec", 7200))
+        work_cd_red = int(mods.get("work_cd_reduce_pct", 0))
+        rob_cd_red = int(mods.get("rob_cd_reduce_pct", 0))
+        work_cd = compute_effective_cooldown(base_work_cd, work_cd_red)
+        rob_cd = compute_effective_cooldown(base_rob_cd, rob_cd_red)
         msg_cd = int(eco_cfg.get("msg_cooldown_sec", 60))
         react_cd = int(eco_cfg.get("reaction_cooldown_sec", 30))
 
@@ -64,11 +71,17 @@ class CooldownCommands(commands.Cog):
         else:
             daily_line = f"**Sẵn sàng ngay** *(Streak: **{wallet['daily_streak']} ngày**)*"
 
-        work_next = int(wallet["last_work_ts"]) + work_cd
-        work_line = f"Hồi lại <t:{work_next}:R>" if (wallet["last_work_ts"] > 0 and work_next > now) else "**Sẵn sàng ngay**"
+        def _fmt_cmd_cd(last_ts: int, cd: int, red: int) -> str:
+            next_ts = last_ts + cd
+            if last_ts > 0 and next_ts > now:
+                red_note = f" • Khí Vận -{red}%" if red > 0 else ""
+                return f"Hồi lại <t:{next_ts}:R> *(còn **{format_duration(next_ts - now)}**{red_note})*"
+            if red > 0:
+                return f"**Sẵn sàng ngay** *(CD: {format_duration(cd)} • Khí Vận -{red}%)*"
+            return "**Sẵn sàng ngay**"
 
-        rob_next = int(wallet["last_rob_ts"]) + rob_cd
-        rob_line = f"Hồi lại <t:{rob_next}:R>" if (wallet["last_rob_ts"] > 0 and rob_next > now) else "**Sẵn sàng ngay**"
+        work_line = _fmt_cmd_cd(int(wallet["last_work_ts"]), work_cd, work_cd_red)
+        rob_line = _fmt_cmd_cd(int(wallet["last_rob_ts"]), rob_cd, rob_cd_red)
 
         wd_cd = int(eco_cfg.get("bank_withdraw_cooldown_sec", 900) or 0)
         last_wd = int(wallet.get("last_bank_withdraw_ts", 0) or 0)
@@ -148,7 +161,7 @@ class CooldownCommands(commands.Cog):
             value="\n".join(passive_lines),
             inline=False,
         )
-        if config.is_feature_enabled("cultivation", True):
+        if cult_on:
             r_info = cult_prof["realm"]
             acq_lines = [
                 f"{RARITY_META.get(a['rarity'], RARITY_META['green'])['emoji']} **{a['name']}** — {a['summary']} *(hết <t:{a['expires_at']}:R>)*"
