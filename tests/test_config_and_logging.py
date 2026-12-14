@@ -136,32 +136,36 @@ class TestLoggingAndPrivacy(unittest.TestCase):
         self.assertEqual(pruned, 1)
         self.assertEqual(self.db.query_logs(gid)["total"], 1)
 
-    def test_strict_privacy_blocks_vent_and_ignored_user(self):
+    def test_privacy_exempt_channels_and_users(self):
         gid = 9999
+        exempt_ch = 999000111
+        exempt_uid = 999000222
+        config.LOG_EXEMPT_CHANNEL_IDS.add(exempt_ch)
+        config.LOG_EXEMPT_USER_IDS.add(exempt_uid)
 
         async def _run():
-            # VENT_CHANNEL_ID must NEVER be logged into logs.db
-            vent_res = await emit_log(
+            # Exempt channel must NEVER be logged into logs.db
+            ch_res = await emit_log(
                 None,
                 guild_id=gid,
                 category="message",
                 action="message_delete",
                 actor_id=55555,
-                channel_id=config.VENT_CHANNEL_ID,
-                title="Secret vent",
+                channel_id=exempt_ch,
+                title="Private channel",
                 summary="Must never be stored",
                 send_to_discord=False,
                 db=self.db,
             )
-            self.assertIsNone(vent_res)
+            self.assertIsNone(ch_res)
 
-            # IGNORE_LOG_USER_ID must be skipped when respect_ignore_user=True
+            # Exempt user must be skipped when respect_ignore_user=True
             ignored_res = await emit_log(
                 None,
                 guild_id=gid,
                 category="message",
                 action="message_edit",
-                actor_id=config.IGNORE_LOG_USER_ID,
+                actor_id=exempt_uid,
                 channel_id=12345,
                 title="Ignored user",
                 summary="Should be skipped",
@@ -186,7 +190,11 @@ class TestLoggingAndPrivacy(unittest.TestCase):
             )
             self.assertIsNotNone(ok_res)
 
-        asyncio.run(_run())
+        try:
+            asyncio.run(_run())
+        finally:
+            config.LOG_EXEMPT_CHANNEL_IDS.discard(exempt_ch)
+            config.LOG_EXEMPT_USER_IDS.discard(exempt_uid)
         all_logs = self.db.query_logs(gid)
         self.assertEqual(all_logs["total"], 1)
         self.assertEqual(all_logs["items"][0]["title"], "Normal delete")
