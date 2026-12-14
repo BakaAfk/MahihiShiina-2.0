@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 import json
 from pathlib import Path
+import random
 import sqlite3
 import threading
 import time
@@ -23,6 +24,21 @@ from utils.destiny_data import (
     compute_modifiers,
     get_next_realm_info,
     get_realm_info,
+)
+from utils.pathway_data import (
+    DIGESTION_GAIN_MAX,
+    DIGESTION_GAIN_MIN,
+    DIGESTION_TRIGGER_CHANCE,
+    LOSE_CONTROL_DIGESTION_PENALTY,
+    MATERIAL_DROP_CHANCE,
+    MATERIAL_PITY_WORKS,
+    POTION_PITY_WORKS,
+    SEQUENCE_RULES,
+    compute_breakthrough_chance,
+    get_job_def,
+    get_pathway_def,
+    get_sequence_info,
+    roll_pathway_potion_drop,
 )
 
 VN_TZ = timezone(timedelta(hours=7))
@@ -240,6 +256,24 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
         "max_per_user": 10,
         "effect_meta": {},
     },
+    {
+        "effect_code": "pathway_switch",
+        "name": "Thuốc Chuyển Đổi Con Đường",
+        "description": "Dùng khi đã thức tỉnh để chuyển sang một Con Đường khác trong kho (giữ nguyên cấp Danh Sách).",
+        "price": 5000,
+        "item_type": "powerup",
+        "max_per_user": 5,
+        "effect_meta": {},
+    },
+    {
+        "effect_code": "cccd_shield",
+        "name": "Bảo Vệ CCCD",
+        "description": "TỰ ĐỘNG chặn 1 lần bị người khác /tromcccd đem cắm nhà cái.",
+        "price": 1500,
+        "item_type": "powerup",
+        "max_per_user": 5,
+        "effect_meta": {},
+    },
 ]
 
 
@@ -441,12 +475,48 @@ class EconomyDB:
 
                 CREATE INDEX IF NOT EXISTS idx_destinies_user_layer
                     ON user_destinies (guild_id, user_id, layer);
+
+                CREATE TABLE IF NOT EXISTS user_pathways (
+                    guild_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    job_id TEXT,
+                    pathway_id TEXT,
+                    sequence_num INTEGER,
+                    digestion INTEGER NOT NULL DEFAULT 0,
+                    materials INTEGER NOT NULL DEFAULT 0,
+                    stash_json TEXT NOT NULL DEFAULT '[]',
+                    seen_intro INTEGER NOT NULL DEFAULT 0,
+                    potion_pity INTEGER NOT NULL DEFAULT 0,
+                    material_pity INTEGER NOT NULL DEFAULT 0,
+                    works_completed INTEGER NOT NULL DEFAULT 0,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (guild_id, user_id)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_pathways_guild_rank
+                    ON user_pathways (guild_id, sequence_num ASC, digestion DESC);
+
+                CREATE TABLE IF NOT EXISTS cccd_loans (
+                    guild_id TEXT NOT NULL,
+                    owner_id TEXT NOT NULL,
+                    borrower_id TEXT NOT NULL,
+                    borrowed_amount INTEGER NOT NULL,
+                    redeem_total INTEGER NOT NULL,
+                    debt_remaining INTEGER NOT NULL,
+                    due_ts INTEGER NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (guild_id, owner_id)
+                );
                 """
             )
             # Safe schema migration for existing DBs
             w_cols = {r["name"] for r in conn.execute("PRAGMA table_info(wallets)").fetchall()}
             if "last_bank_withdraw_ts" not in w_cols:
                 conn.execute("ALTER TABLE wallets ADD COLUMN last_bank_withdraw_ts INTEGER NOT NULL DEFAULT 0")
+            if "last_tromcccd_ts" not in w_cols:
+                conn.execute("ALTER TABLE wallets ADD COLUMN last_tromcccd_ts INTEGER NOT NULL DEFAULT 0")
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(shop_items)").fetchall()}
             if "effect_code" not in cols:
                 conn.execute("ALTER TABLE shop_items ADD COLUMN effect_code TEXT")
@@ -634,6 +704,7 @@ class EconomyDB:
                     meta=meta,
                     now=now,
                 )
+            self._apply_cccd_garnish_locked(conn, gid, uid, amt, new_bal, now)
             updated = conn.execute(
                 "SELECT * FROM wallets WHERE guild_id = ? AND user_id = ?",
                 (gid, uid),
@@ -829,10 +900,13 @@ class EconomyDB:
                 meta={"gross": amt, "tax": tax, "received": received},
                 now=now,
             )
+            garnish = self._apply_cccd_garnish_locked(conn, gid, tid, received, new_r_bal, now)
             return {
                 "amount": amt,
                 "tax": tax,
                 "received": received,
+                "receiver_garnished": garnish["garnished"],
+                "receiver_debt_remaining": garnish["debt_remaining"],
                 "sender_balance": new_s_bal,
                 "receiver_balance": new_r_bal,
             }
@@ -1230,12 +1304,15 @@ class EconomyDB:
                 meta={"streak": new_streak, "date": today_str, "freeze_used": freeze_used},
                 now=now,
             )
+            garnish = self._apply_cccd_garnish_locked(conn, gid, uid, reward, new_bal, now)
             return {
                 "reward": reward,
                 "streak": new_streak,
-                "balance": new_bal,
+                "balance": garnish["balance_after"],
                 "date": today_str,
                 "freeze_used": freeze_used,
+                "garnished": garnish["garnished"],
+                "debt_remaining": garnish["debt_remaining"],
             }
 
     def reset_work_cooldown(self, guild_id: int | str, user_id: int | str) -> None:
@@ -1289,7 +1366,14 @@ class EconomyDB:
                 meta={"job": job_title},
                 now=now,
             )
-            return {"reward": amt, "balance": new_bal, "next_work_ts": now + cd}
+            garnish = self._apply_cccd_garnish_locked(conn, gid, uid, amt, new_bal, now)
+            return {
+                "reward": amt,
+                "balance": garnish["balance_after"],
+                "next_work_ts": now + cd,
+                "garnished": garnish["garnished"],
+                "debt_remaining": garnish["debt_remaining"],
+            }
 
     def execute_rob(
         self,
@@ -3422,6 +3506,696 @@ class EconomyDB:
                     "exp": 0,
                     "innate": lst,
                 }
+        return out
+
+    # ------------------------------------------------------------------
+    # CCCD Pawn / Steal & "Anh Thơ Nụ" Automatic Debt Garnishment
+    # ------------------------------------------------------------------
+    def _apply_cccd_garnish_locked(
+        self,
+        conn: sqlite3.Connection,
+        gid: str,
+        uid: str,
+        incoming_amount: int,
+        current_balance: int,
+        now: int,
+    ) -> dict[str, Any]:
+        """If user has an overdue CCCD loan (past 2h), Anh Thơ Nụ automatically seizes incoming coins."""
+        loan = conn.execute(
+            "SELECT * FROM cccd_loans WHERE guild_id = ? AND owner_id = ?",
+            (gid, uid),
+        ).fetchone()
+        if loan is None or int(loan["debt_remaining"]) <= 0 or now < int(loan["due_ts"]):
+            return {"garnished": 0, "debt_remaining": int(loan["debt_remaining"]) if loan else 0, "balance_after": current_balance}
+
+        debt = int(loan["debt_remaining"])
+        take = min(max(0, int(incoming_amount)), max(0, int(current_balance)), debt)
+        if take <= 0:
+            return {"garnished": 0, "debt_remaining": debt, "balance_after": current_balance}
+
+        new_bal = current_balance - take
+        new_debt = debt - take
+        conn.execute(
+            "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+            (new_bal, now, gid, uid),
+        )
+        if new_debt <= 0:
+            conn.execute("DELETE FROM cccd_loans WHERE guild_id = ? AND owner_id = ?", (gid, uid))
+        else:
+            conn.execute(
+                "UPDATE cccd_loans SET debt_remaining = ?, updated_at = ? WHERE guild_id = ? AND owner_id = ?",
+                (new_debt, now, gid, uid),
+            )
+        self._insert_tx(
+            conn,
+            gid=gid,
+            uid=uid,
+            delta=-take,
+            balance_after=new_bal,
+            tx_type="cccd_garnish",
+            source="anh_tho_nu",
+            counterparty_id=loan["borrower_id"],
+            meta={"debt_remaining": new_debt, "redeem_total": int(loan["redeem_total"])},
+            now=now,
+        )
+        return {"garnished": take, "debt_remaining": new_debt, "balance_after": new_bal}
+
+    def get_cccd_loan(self, guild_id: int | str, owner_id: int | str, *, now_override: int | None = None) -> dict[str, Any] | None:
+        gid, uid = str(guild_id), str(owner_id)
+        now = int(now_override) if now_override is not None else int(time.time())
+        with self._lock, self._connect(write=False) as conn:
+            row = conn.execute(
+                "SELECT * FROM cccd_loans WHERE guild_id = ? AND owner_id = ?",
+                (gid, uid),
+            ).fetchone()
+        if row is None or int(row["debt_remaining"]) <= 0:
+            return None
+        due_ts = int(row["due_ts"])
+        return {
+            "owner_id": row["owner_id"],
+            "borrower_id": row["borrower_id"],
+            "borrowed_amount": int(row["borrowed_amount"]),
+            "redeem_total": int(row["redeem_total"]),
+            "debt_remaining": int(row["debt_remaining"]),
+            "due_ts": due_ts,
+            "is_overdue": now >= due_ts,
+            "remaining_sec": max(0, due_ts - now),
+            "created_at": int(row["created_at"]),
+        }
+
+    def _execute_pawn_locked(
+        self,
+        conn: sqlite3.Connection,
+        gid: str,
+        bid: str,
+        oid: str,
+        *,
+        rate_pct: int,
+        redeem_pct: int,
+        due_seconds: int,
+        min_payout: int,
+        source: str,
+        now: int,
+    ) -> dict[str, Any]:
+        if bid == oid:
+            raise EconomyError("Không thể tự mượn hoặc tự trộm CCCD của chính mình.")
+        existing = conn.execute(
+            "SELECT 1 FROM cccd_loans WHERE guild_id = ? AND owner_id = ?",
+            (gid, oid),
+        ).fetchone()
+        if existing is not None:
+            raise EconomyError("CCCD của người này hiện đang bị cắm ở nhà cái rồi!")
+
+        owner_w = self._ensure_wallet_row(conn, gid, oid, now)
+        net_worth = int(owner_w["balance"]) + int(owner_w["bank"])
+        payout = int(round(net_worth * (rate_pct / 100.0)))
+        if payout < min_payout:
+            raise EconomyError(
+                f"Tài sản của người này quá thấp (10% chỉ được `{payout:,}` — cần tối thiểu `{min_payout:,}` để cắm CCCD)."
+            )
+        redeem_total = max(payout + 1, int(round(payout * (redeem_pct / 100.0))))
+        due_ts = now + max(60, int(due_seconds))
+
+        borrower_w = self._ensure_wallet_row(conn, gid, bid, now)
+        new_b_bal = int(borrower_w["balance"]) + payout
+        conn.execute(
+            "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+            (new_b_bal, now, gid, bid),
+        )
+        self._insert_tx(
+            conn,
+            gid=gid,
+            uid=bid,
+            delta=payout,
+            balance_after=new_b_bal,
+            tx_type="cccd_pawn",
+            source=source,
+            counterparty_id=oid,
+            meta={"owner_net_worth": net_worth, "redeem_total": redeem_total},
+            now=now,
+        )
+        garnish = self._apply_cccd_garnish_locked(conn, gid, bid, payout, new_b_bal, now)
+
+        conn.execute(
+            """
+            INSERT INTO cccd_loans
+                (guild_id, owner_id, borrower_id, borrowed_amount, redeem_total, debt_remaining, due_ts, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (gid, oid, bid, payout, redeem_total, redeem_total, due_ts, now, now),
+        )
+        return {
+            "borrowed_amount": payout,
+            "redeem_total": redeem_total,
+            "due_ts": due_ts,
+            "owner_net_worth": net_worth,
+            "borrower_balance": garnish["balance_after"],
+            "borrower_garnished": garnish["garnished"],
+        }
+
+    def pawn_cccd(
+        self,
+        guild_id: int | str,
+        borrower_id: int | str,
+        owner_id: int | str,
+        *,
+        rate_pct: int = 10,
+        redeem_pct: int = 120,
+        due_seconds: int = 7200,
+        min_payout: int = 10,
+        now_override: int | None = None,
+    ) -> dict[str, Any]:
+        gid, bid, oid = str(guild_id), str(borrower_id), str(owner_id)
+        now = int(now_override) if now_override is not None else int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            return self._execute_pawn_locked(
+                conn,
+                gid,
+                bid,
+                oid,
+                rate_pct=rate_pct,
+                redeem_pct=redeem_pct,
+                due_seconds=due_seconds,
+                min_payout=min_payout,
+                source="muoncccd",
+                now=now,
+            )
+
+    def attempt_steal_cccd(
+        self,
+        guild_id: int | str,
+        thief_id: int | str,
+        owner_id: int | str,
+        *,
+        success_chance: float = 0.30,
+        cooldown_sec: int = 7200,
+        rate_pct: int = 10,
+        redeem_pct: int = 120,
+        due_seconds: int = 7200,
+        min_payout: int = 10,
+        rng: random.Random | None = None,
+        now_override: int | None = None,
+    ) -> dict[str, Any]:
+        r = rng or random
+        gid, tid, oid = str(guild_id), str(thief_id), str(owner_id)
+        if tid == oid:
+            raise EconomyError("Không thể tự trộm CCCD của chính mình.")
+        now = int(now_override) if now_override is not None else int(time.time())
+        cd = max(60, int(cooldown_sec))
+
+        with self._lock, self._connect(write=True) as conn:
+            thief_w = self._ensure_wallet_row(conn, gid, tid, now)
+            last_ts = int(thief_w["last_tromcccd_ts"])
+            if last_ts > 0 and (now - last_ts) < cd:
+                raise CooldownError(cd - (now - last_ts))
+
+            # Validate target before consuming cooldown
+            existing = conn.execute(
+                "SELECT 1 FROM cccd_loans WHERE guild_id = ? AND owner_id = ?",
+                (gid, oid),
+            ).fetchone()
+            if existing is not None:
+                raise EconomyError("CCCD của người này hiện đang bị cắm ở nhà cái rồi!")
+
+            owner_w = self._ensure_wallet_row(conn, gid, oid, now)
+            net_worth = int(owner_w["balance"]) + int(owner_w["bank"])
+            payout = int(round(net_worth * (rate_pct / 100.0)))
+            if payout < min_payout:
+                raise EconomyError(
+                    f"Tài sản của mục tiêu quá thấp (10% chỉ được `{payout:,}` — cần tối thiểu `{min_payout:,}`)."
+                )
+
+            conn.execute(
+                "UPDATE wallets SET last_tromcccd_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (now, now, gid, tid),
+            )
+
+            # Check target's Bảo Vệ CCCD shield
+            if self._consume_inventory_by_effect_locked(conn, gid, oid, "cccd_shield") is not None:
+                return {
+                    "success": False,
+                    "blocked_by_shield": True,
+                    "next_steal_ts": now + cd,
+                }
+
+            if r.random() >= float(success_chance):
+                return {
+                    "success": False,
+                    "blocked_by_shield": False,
+                    "next_steal_ts": now + cd,
+                }
+
+            pawn_res = self._execute_pawn_locked(
+                conn,
+                gid,
+                tid,
+                oid,
+                rate_pct=rate_pct,
+                redeem_pct=redeem_pct,
+                due_seconds=due_seconds,
+                min_payout=min_payout,
+                source="tromcccd",
+                now=now,
+            )
+            return {
+                "success": True,
+                "blocked_by_shield": False,
+                "next_steal_ts": now + cd,
+                **pawn_res,
+            }
+
+    def redeem_cccd(self, guild_id: int | str, owner_id: int | str) -> dict[str, Any]:
+        gid, oid = str(guild_id), str(owner_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            loan = conn.execute(
+                "SELECT * FROM cccd_loans WHERE guild_id = ? AND owner_id = ?",
+                (gid, oid),
+            ).fetchone()
+            if loan is None or int(loan["debt_remaining"]) <= 0:
+                raise EconomyError("CCCD của bạn hiện không bị cầm cố.")
+
+            debt = int(loan["debt_remaining"])
+            w = self._ensure_wallet_row(conn, gid, oid, now)
+            bal = int(w["balance"])
+            bank = int(w["bank"])
+            if bal + bank < debt:
+                raise InsufficientFundsError(bal + bank, debt)
+
+            from_wallet = min(bal, debt)
+            from_bank = debt - from_wallet
+            new_bal = bal - from_wallet
+            new_bank = bank - from_bank
+
+            conn.execute(
+                "UPDATE wallets SET balance = ?, bank = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (new_bal, new_bank, now, gid, oid),
+            )
+            conn.execute("DELETE FROM cccd_loans WHERE guild_id = ? AND owner_id = ?", (gid, oid))
+            self._insert_tx(
+                conn,
+                gid=gid,
+                uid=oid,
+                delta=-debt,
+                balance_after=new_bal,
+                tx_type="cccd_redeem",
+                source="chuoccccd",
+                counterparty_id=loan["borrower_id"],
+                meta={"from_wallet": from_wallet, "from_bank": from_bank},
+                now=now,
+            )
+            return {
+                "paid": debt,
+                "from_wallet": from_wallet,
+                "from_bank": from_bank,
+                "balance": new_bal,
+                "bank": new_bank,
+            }
+
+    # ------------------------------------------------------------------
+    # Mundane Jobs & Secret Beyonder Pathway (Quỷ Bí Chi Chủ) system
+    # ------------------------------------------------------------------
+    def _ensure_pathway_row(self, conn: sqlite3.Connection, gid: str, uid: str, now: int) -> sqlite3.Row:
+        row = conn.execute(
+            "SELECT * FROM user_pathways WHERE guild_id = ? AND user_id = ?",
+            (gid, uid),
+        ).fetchone()
+        if row is None:
+            conn.execute(
+                """
+                INSERT INTO user_pathways (guild_id, user_id, created_at, updated_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (gid, uid, now, now),
+            )
+            row = conn.execute(
+                "SELECT * FROM user_pathways WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchone()
+        return row
+
+    @staticmethod
+    def _parse_stash(raw: str | None) -> list[str]:
+        if not raw:
+            return []
+        try:
+            data = json.loads(raw)
+            if isinstance(data, list):
+                return [str(x) for x in data if get_pathway_def(str(x)) is not None]
+        except Exception:
+            pass
+        return []
+
+    @classmethod
+    def _format_pathway_row(cls, row: sqlite3.Row | None) -> dict[str, Any]:
+        if row is None:
+            return {
+                "job_id": None,
+                "pathway_id": None,
+                "sequence_num": None,
+                "digestion": 0,
+                "materials": 0,
+                "stash": [],
+                "seen_intro": False,
+                "potion_pity": 0,
+                "material_pity": 0,
+                "works_completed": 0,
+                "seq_info": get_sequence_info(None, None),
+            }
+        pid = row["pathway_id"]
+        seq = int(row["sequence_num"]) if row["sequence_num"] is not None else None
+        return {
+            "job_id": row["job_id"],
+            "pathway_id": pid,
+            "sequence_num": seq,
+            "digestion": int(row["digestion"]),
+            "materials": int(row["materials"]),
+            "stash": cls._parse_stash(row["stash_json"]),
+            "seen_intro": bool(row["seen_intro"]),
+            "potion_pity": int(row["potion_pity"]),
+            "material_pity": int(row["material_pity"]),
+            "works_completed": int(row["works_completed"]),
+            "seq_info": get_sequence_info(pid, seq),
+        }
+
+    def get_pathway_profile(self, guild_id: int | str, user_id: int | str) -> dict[str, Any]:
+        gid, uid = str(guild_id), str(user_id)
+        with self._lock, self._connect(write=False) as conn:
+            row = conn.execute(
+                "SELECT * FROM user_pathways WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchone()
+        return self._format_pathway_row(row)
+
+    def set_mundane_job(self, guild_id: int | str, user_id: int | str, job_id: str) -> dict[str, Any]:
+        jdef = get_job_def(job_id)
+        if jdef is None:
+            raise EconomyError(f"Nghề nghiệp không hợp lệ: `{job_id}`.")
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            self._ensure_pathway_row(conn, gid, uid, now)
+            conn.execute(
+                "UPDATE user_pathways SET job_id = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (jdef.id, now, gid, uid),
+            )
+            row = conn.execute(
+                "SELECT * FROM user_pathways WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchone()
+        return self._format_pathway_row(row)
+
+    def process_work_pathway_tick(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        *,
+        potion_pity_max: int = POTION_PITY_WORKS,
+        digestion_chance: float = DIGESTION_TRIGGER_CHANCE,
+        material_chance: float = MATERIAL_DROP_CHANCE,
+        material_pity_max: int = MATERIAL_PITY_WORKS,
+        rng: random.Random | None = None,
+    ) -> dict[str, Any]:
+        """Process secret potion drop (with 80-work pity), digestion roll, and characteristic drop after /work."""
+        r = rng or random
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            row = self._ensure_pathway_row(conn, gid, uid, now)
+            job_id = row["job_id"]
+            pathway_id = row["pathway_id"]
+            seq = int(row["sequence_num"]) if row["sequence_num"] is not None else None
+            digestion = int(row["digestion"])
+            materials = int(row["materials"])
+            stash = self._parse_stash(row["stash_json"])
+            seen_intro = int(row["seen_intro"])
+            potion_pity = int(row["potion_pity"]) + 1
+            mat_pity = int(row["material_pity"])
+            works = int(row["works_completed"]) + 1
+
+            is_beyonder = pathway_id is not None and seq is not None
+            guaranteed_potion = potion_pity >= max(1, int(potion_pity_max))
+            dropped_pdef = roll_pathway_potion_drop(
+                job_id,
+                is_beyonder=is_beyonder,
+                current_pathway_id=pathway_id,
+                guaranteed=guaranteed_potion,
+                rng=r,
+            )
+
+            dropped_potion_id: str | None = None
+            first_discovery = False
+            if dropped_pdef is not None:
+                dropped_potion_id = dropped_pdef.id
+                stash.append(dropped_pdef.id)
+                potion_pity = 0
+                if not seen_intro:
+                    first_discovery = True
+                    seen_intro = 1
+
+            digestion_added = 0
+            dropped_material = False
+            if is_beyonder and seq is not None and seq > 0:
+                if digestion < 100 and r.random() < float(digestion_chance):
+                    gain = r.randint(DIGESTION_GAIN_MIN, DIGESTION_GAIN_MAX)
+                    new_dig = min(100, digestion + gain)
+                    digestion_added = new_dig - digestion
+                    digestion = new_dig
+
+                mat_pity += 1
+                if mat_pity >= max(1, int(material_pity_max)) or r.random() < float(material_chance):
+                    materials += 1
+                    dropped_material = True
+                    mat_pity = 0
+
+            conn.execute(
+                """
+                UPDATE user_pathways
+                SET digestion = ?, materials = ?, stash_json = ?, seen_intro = ?,
+                    potion_pity = ?, material_pity = ?, works_completed = ?, updated_at = ?
+                WHERE guild_id = ? AND user_id = ?
+                """,
+                (
+                    digestion,
+                    materials,
+                    json.dumps(stash, ensure_ascii=False),
+                    seen_intro,
+                    potion_pity,
+                    mat_pity,
+                    works,
+                    now,
+                    gid,
+                    uid,
+                ),
+            )
+            updated = conn.execute(
+                "SELECT * FROM user_pathways WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchone()
+
+        return {
+            "profile": self._format_pathway_row(updated),
+            "dropped_potion_id": dropped_potion_id,
+            "first_discovery": first_discovery,
+            "hit_pity": guaranteed_potion and dropped_potion_id is not None,
+            "digestion_added": digestion_added,
+            "dropped_material": dropped_material,
+        }
+
+    def drink_stashed_potion(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        pathway_id: str,
+    ) -> dict[str, Any]:
+        """Drink a stashed potion while mortal to awaken as a Sequence 9 Phi Phàm Nhân."""
+        pdef = get_pathway_def(pathway_id)
+        if pdef is None:
+            raise EconomyError("Ma Dược không hợp lệ.")
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            row = self._ensure_pathway_row(conn, gid, uid, now)
+            if row["pathway_id"] is not None:
+                raise EconomyError(
+                    "Bạn đã là Phi Phàm Nhân rồi! Để đổi sang Con Đường khác, hãy mua **Thuốc Chuyển Đổi Con Đường (5,000)** ở `/shop` và dùng `/pathway switch`."
+                )
+            stash = self._parse_stash(row["stash_json"])
+            if pdef.id not in stash:
+                raise EconomyError("Trong kho của bạn không có Ma Dược của Con Đường này.")
+            stash.remove(pdef.id)
+            conn.execute(
+                """
+                UPDATE user_pathways
+                SET pathway_id = ?, sequence_num = 9, digestion = 0, materials = 0,
+                    stash_json = ?, updated_at = ?
+                WHERE guild_id = ? AND user_id = ?
+                """,
+                (pdef.id, json.dumps(stash, ensure_ascii=False), now, gid, uid),
+            )
+            updated = conn.execute(
+                "SELECT * FROM user_pathways WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchone()
+        return {"pathway_id": pdef.id, "profile": self._format_pathway_row(updated)}
+
+    def switch_pathway_with_item(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        target_pathway_id: str,
+    ) -> dict[str, Any]:
+        """Consume 1 Thuốc Chuyển Đổi Con Đường + 1 stashed potion to switch Pathway while keeping current Sequence."""
+        pdef = get_pathway_def(target_pathway_id)
+        if pdef is None:
+            raise EconomyError("Con Đường mục tiêu không hợp lệ.")
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            row = self._ensure_pathway_row(conn, gid, uid, now)
+            cur_pid = row["pathway_id"]
+            if cur_pid is None or row["sequence_num"] is None:
+                raise EconomyError("Bạn chưa uống Ma Dược nào — hãy dùng `/pathway awaken` để thức tỉnh miễn phí trước!")
+            if cur_pid == pdef.id:
+                raise EconomyError("Bạn đang ở chính Con Đường này rồi.")
+            stash = self._parse_stash(row["stash_json"])
+            if pdef.id not in stash:
+                raise EconomyError("Trong kho của bạn chưa có Ma Dược của Con Đường này.")
+
+            if self._consume_inventory_by_effect_locked(conn, gid, uid, "pathway_switch") is None:
+                raise EconomyError(
+                    "Bạn cần có **Thuốc Chuyển Đổi Con Đường** (mua trong `/shop` giá **5,000**) để đổi Con Đường!"
+                )
+
+            stash.remove(pdef.id)
+            conn.execute(
+                """
+                UPDATE user_pathways
+                SET pathway_id = ?, stash_json = ?, updated_at = ?
+                WHERE guild_id = ? AND user_id = ?
+                """,
+                (pdef.id, json.dumps(stash, ensure_ascii=False), now, gid, uid),
+            )
+            updated = conn.execute(
+                "SELECT * FROM user_pathways WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchone()
+        return {
+            "old_pathway_id": cur_pid,
+            "new_pathway_id": pdef.id,
+            "sequence_num": int(updated["sequence_num"]),
+            "profile": self._format_pathway_row(updated),
+        }
+
+    def advance_pathway(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        *,
+        rng: random.Random | None = None,
+    ) -> dict[str, Any]:
+        """Attempt breakthrough from current Sequence to Sequence - 1 with decreasing max caps."""
+        r = rng or random
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            row = self._ensure_pathway_row(conn, gid, uid, now)
+            pid = row["pathway_id"]
+            if not pid or row["sequence_num"] is None:
+                raise EconomyError("Bạn chưa trở thành Phi Phàm Nhân. Hãy uống Ma Dược bằng `/pathway awaken` trước!")
+            cur_seq = int(row["sequence_num"])
+            if cur_seq <= 0:
+                raise EconomyError("Bạn đã đạt **Danh Sách 0 — Chân Thần**, đỉnh cao tối thượng của Con Đường này!")
+
+            next_seq = cur_seq - 1
+            needed = SEQUENCE_RULES[next_seq]["materials_needed"]
+            materials = int(row["materials"])
+            digestion = int(row["digestion"])
+            if materials < needed:
+                raise EconomyError(
+                    f"Cần **{needed}** Đặc Tính Phi Phàm để đột phá Danh Sách {next_seq} (bạn mới có **{materials}**)."
+                )
+
+            chance_pct = compute_breakthrough_chance(next_seq, digestion)
+            success = (r.random() * 100.0) < chance_pct
+            if success:
+                conn.execute(
+                    """
+                    UPDATE user_pathways
+                    SET sequence_num = ?, digestion = 0, materials = ?, material_pity = 0, updated_at = ?
+                    WHERE guild_id = ? AND user_id = ?
+                    """,
+                    (next_seq, materials - needed, now, gid, uid),
+                )
+                updated = conn.execute(
+                    "SELECT * FROM user_pathways WHERE guild_id = ? AND user_id = ?",
+                    (gid, uid),
+                ).fetchone()
+                return {
+                    "success": True,
+                    "lost_control": False,
+                    "chance_pct": chance_pct,
+                    "pathway_id": pid,
+                    "old_seq": cur_seq,
+                    "new_seq": next_seq,
+                    "materials_spent": needed,
+                    "profile": self._format_pathway_row(updated),
+                }
+
+            new_dig = max(0, digestion - LOSE_CONTROL_DIGESTION_PENALTY)
+            new_mat = max(0, materials - 1)
+            conn.execute(
+                """
+                UPDATE user_pathways
+                SET digestion = ?, materials = ?, updated_at = ?
+                WHERE guild_id = ? AND user_id = ?
+                """,
+                (new_dig, new_mat, now, gid, uid),
+            )
+            updated = conn.execute(
+                "SELECT * FROM user_pathways WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchone()
+            return {
+                "success": False,
+                "lost_control": True,
+                "chance_pct": chance_pct,
+                "pathway_id": pid,
+                "old_seq": cur_seq,
+                "new_seq": cur_seq,
+                "materials_spent": 1,
+                "profile": self._format_pathway_row(updated),
+            }
+
+    def get_pathway_leaderboard(self, guild_id: int | str, limit: int = 10) -> list[dict[str, Any]]:
+        gid = str(guild_id)
+        lim = max(1, min(25, int(limit)))
+        with self._lock, self._connect(write=False) as conn:
+            rows = conn.execute(
+                """
+                SELECT user_id, job_id, pathway_id, sequence_num, digestion, materials, works_completed
+                FROM user_pathways
+                WHERE guild_id = ? AND pathway_id IS NOT NULL AND sequence_num IS NOT NULL
+                ORDER BY sequence_num ASC, digestion DESC, works_completed DESC
+                LIMIT ?
+                """,
+                (gid, lim),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            seq = int(r["sequence_num"])
+            out.append(
+                {
+                    "user_id": r["user_id"],
+                    "job_id": r["job_id"],
+                    "pathway_id": r["pathway_id"],
+                    "sequence_num": seq,
+                    "digestion": int(r["digestion"]),
+                    "materials": int(r["materials"]),
+                    "works_completed": int(r["works_completed"]),
+                    "seq_info": get_sequence_info(r["pathway_id"], seq),
+                }
+            )
         return out
 
 

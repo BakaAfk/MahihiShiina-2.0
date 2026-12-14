@@ -67,6 +67,20 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "daily_event_chance": 6.0,
         "event_cooldown_sec": 21600,
     },
+    "PATHWAY_CONFIG": {
+        "potion_pity_works": 80,
+        "digestion_chance": 0.65,
+        "material_drop_chance": 0.35,
+        "material_pity_works": 4,
+    },
+    "CCCD_CONFIG": {
+        "pawn_pct": 10,
+        "redeem_pct": 120,
+        "due_seconds": 7200,
+        "steal_success_chance": 0.30,
+        "steal_cooldown_sec": 7200,
+        "min_payout": 10,
+    },
     "ECONOMY_CONFIG": {
         "currency_name": "Shiina Coin",
         "currency_symbol": "SC",
@@ -230,6 +244,17 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "CULTIVATION_CONFIG.work_event_chance": {"type": "float", "min": 0.0, "max": 50.0},
     "CULTIVATION_CONFIG.daily_event_chance": {"type": "float", "min": 0.0, "max": 50.0},
     "CULTIVATION_CONFIG.event_cooldown_sec": {"type": "int", "min": 600, "max": 172800},
+    # Pathway & CCCD
+    "PATHWAY_CONFIG.potion_pity_works": {"type": "int", "min": 1, "max": 500},
+    "PATHWAY_CONFIG.digestion_chance": {"type": "float", "min": 0.05, "max": 1.0},
+    "PATHWAY_CONFIG.material_drop_chance": {"type": "float", "min": 0.05, "max": 1.0},
+    "PATHWAY_CONFIG.material_pity_works": {"type": "int", "min": 1, "max": 50},
+    "CCCD_CONFIG.pawn_pct": {"type": "int", "min": 1, "max": 50},
+    "CCCD_CONFIG.redeem_pct": {"type": "int", "min": 100, "max": 300},
+    "CCCD_CONFIG.due_seconds": {"type": "int", "min": 60, "max": 86400},
+    "CCCD_CONFIG.steal_success_chance": {"type": "float", "min": 0.05, "max": 0.95},
+    "CCCD_CONFIG.steal_cooldown_sec": {"type": "int", "min": 60, "max": 86400},
+    "CCCD_CONFIG.min_payout": {"type": "int", "min": 1, "max": 10000},
     # Economy
     "ECONOMY_CONFIG.currency_name": {"type": "str", "min_len": 1, "max_len": 32},
     "ECONOMY_CONFIG.currency_symbol": {"type": "str", "min_len": 1, "max_len": 8},
