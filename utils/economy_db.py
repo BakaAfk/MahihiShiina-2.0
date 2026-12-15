@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
+import hashlib
 import json
 from pathlib import Path
 import random
@@ -140,7 +141,7 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
     {
         "effect_code": "rob_shield",
         "name": "Khiên Chống Cướp",
-        "description": "TỰ ĐỘNG kích hoạt khi có người /rob bạn: có 70% chặn cướp và phản phạt 1.5x (30% vỡ khiên).",
+        "description": "TỰ ĐỘNG kích hoạt khi có người /rob bạn: có tỉ lệ chặn cướp và phản phạt 1.5x (tỉ lệ chặn theo cấu hình server).",
         "price": 500,
         "item_type": "powerup",
         "max_per_user": 3,
@@ -284,7 +285,7 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
     {
         "effect_code": "cccd_shield",
         "name": "Bảo Vệ CCCD",
-        "description": "TỰ ĐỘNG kích hoạt khi có người /id steal đúng biệt danh: 70% chặn đứng (30% vỡ khiên).",
+        "description": "TỰ ĐỘNG kích hoạt khi có người /id steal đúng biệt danh: có tỉ lệ chặn đứng (tỉ lệ chặn theo cấu hình server).",
         "price": 1500,
         "item_type": "powerup",
         "max_per_user": 5,
@@ -3683,7 +3684,7 @@ class EconomyDB:
                 (gid, did),
             ).fetchone()
             if existing is not None:
-                raise EconomyError("CCCD của bạn hiện đang bị thế chấp/cầm cố rồi, hãy `/redeem_id` trước.")
+                raise EconomyError("CCCD của bạn hiện đang bị thế chấp/cầm cố rồi, hãy `/id redeem` trước.")
 
             lender_w = self._ensure_wallet_row(conn, gid, lid, now)
             l_bal = int(lender_w["balance"])
@@ -3709,7 +3710,7 @@ class EconomyDB:
                 delta=-amt,
                 balance_after=new_l_bal,
                 tx_type="cccd_lend",
-                source="borrow_id",
+                source="id_borrow",
                 counterparty_id=did,
                 meta={"interest_pct": pct, "redeem_total": redeem_total, "due_ts": due_ts},
                 now=now,
@@ -3721,7 +3722,7 @@ class EconomyDB:
                 delta=amt,
                 balance_after=new_d_bal,
                 tx_type="cccd_borrow",
-                source="borrow_id",
+                source="id_borrow",
                 counterparty_id=lid,
                 meta={"interest_pct": pct, "redeem_total": redeem_total, "due_ts": due_ts},
                 now=now,
@@ -3837,7 +3838,7 @@ class EconomyDB:
                 redeem_pct=redeem_pct,
                 due_seconds=due_seconds,
                 min_payout=min_payout,
-                source="muoncccd",
+                source="id_borrow",
                 now=now,
             )
 
@@ -3873,6 +3874,59 @@ class EconomyDB:
             )
         return {"alias": cleaned, "next_alias_ts": now + cd}
 
+    _SECRET_ALIAS_POOL: tuple[str, ...] = (
+        "cơm chuột",
+        "trọng loan",
+        "dũng gầy",
+        "cò đất",
+        "anh nụ",
+        "minh huy",
+        "tùng ốm",
+        "bánh mì",
+        "trà đá",
+        "mì tôm",
+        "xúc xắc",
+        "bát phở",
+        "cà phê",
+        "hột vịt",
+        "sương mù",
+        "nhà dệt",
+        "đa cấp",
+        "tiền ảo",
+        "quỷ bí",
+        "thằng hề",
+        "cánh cửa",
+        "kẻ trộm",
+        "học đồ",
+        "thái dương",
+    )
+
+    @classmethod
+    def _default_secret_alias(cls, gid: str, uid: str) -> str:
+        digest = hashlib.sha256(f"{gid}:{uid}:cccd_alias_v1".encode("utf-8")).digest()
+        idx = int.from_bytes(digest[:4], "big") % len(cls._SECRET_ALIAS_POOL)
+        return cls._SECRET_ALIAS_POOL[idx]
+
+    def get_cccd_alias(self, guild_id: int | str, user_id: int | str) -> dict[str, Any]:
+        """Return the user's current CCCD alias (custom or deterministic random secret alias)."""
+        gid, uid = str(guild_id), str(user_id)
+        with self._lock, self._connect(write=False) as conn:
+            row = conn.execute(
+                "SELECT cccd_alias, last_alias_ts FROM wallets WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchone()
+        if row is not None and row["cccd_alias"] and str(row["cccd_alias"]).strip():
+            return {
+                "alias": str(row["cccd_alias"]).strip(),
+                "is_custom": True,
+                "last_alias_ts": int(row["last_alias_ts"] or 0),
+            }
+        return {
+            "alias": self._default_secret_alias(gid, uid),
+            "is_custom": False,
+            "last_alias_ts": int(row["last_alias_ts"] or 0) if row is not None else 0,
+        }
+
     def get_cccd_alias_quiz(
         self,
         guild_id: int | str,
@@ -3881,11 +3935,10 @@ class EconomyDB:
         fallback_name: str = "",
         rng: random.Random | None = None,
     ) -> dict[str, Any]:
-        """Build a 3-choice alias quiz for /id steal using target's alias + 2 other server aliases."""
+        """Build a 3-choice alias quiz for /id steal without ever leaking display_name."""
+        del fallback_name  # Never leak Discord display_name as the quiz answer
         r = rng or random
         gid, tid = str(guild_id), str(target_id)
-        fallback_words = " ".join(str(fallback_name or "").strip().split()).split(" ")[:2]
-        default_target = " ".join(fallback_words)[:24] if fallback_words and fallback_words[0] else f"member {tid[-4:]}"
 
         with self._lock, self._connect(write=False) as conn:
             t_row = conn.execute(
@@ -3894,8 +3947,8 @@ class EconomyDB:
             ).fetchone()
             target_alias = (
                 str(t_row["cccd_alias"]).strip()
-                if t_row is not None and t_row["cccd_alias"]
-                else default_target
+                if t_row is not None and t_row["cccd_alias"] and str(t_row["cccd_alias"]).strip()
+                else self._default_secret_alias(gid, tid)
             )
             other_rows = conn.execute(
                 """
@@ -3914,15 +3967,8 @@ class EconomyDB:
         r.shuffle(decoy_pool)
         decoys = decoy_pool[:2]
 
-        # Fill remaining decoys if fewer than 2 other members have set aliases in this server
-        fallback_decoys = [
-            "cơm chuột",
-            "trọng loan",
-            "dũng gầy",
-            "cò đất",
-            "anh nụ",
-            "minh huy",
-        ]
+        # Fill remaining decoys from the same secret alias pool so all 3 choices look indistinguishable
+        fallback_decoys = list(self._SECRET_ALIAS_POOL)
         r.shuffle(fallback_decoys)
         existing_lower = {target_alias.lower(), *(d.lower() for d in decoys)}
         for cand in fallback_decoys:
@@ -4071,7 +4117,7 @@ class EconomyDB:
                 redeem_pct=redeem_pct,
                 due_seconds=due_seconds,
                 min_payout=min_payout,
-                source="steal_id",
+                source="id_steal",
                 now=now,
             )
             return {
@@ -4120,7 +4166,7 @@ class EconomyDB:
                 delta=-debt,
                 balance_after=new_bal,
                 tx_type="cccd_redeem",
-                source="redeem_id",
+                source="id_redeem",
                 counterparty_id=lender_id or loan["borrower_id"],
                 meta={"from_wallet": from_wallet, "from_bank": from_bank, "loan_kind": loan_kind},
                 now=now,
@@ -4139,7 +4185,7 @@ class EconomyDB:
                     delta=debt,
                     balance_after=new_l_bal,
                     tx_type="cccd_repaid",
-                    source="redeem_id",
+                    source="id_redeem",
                     counterparty_id=oid,
                     meta={"paid": debt},
                     now=now,

@@ -278,6 +278,14 @@ class TestPathwayAndCccdDB(unittest.TestCase):
         self.assertEqual(len(set(quiz["choices"])), 3)
         self.assertIn("nhã nhã", quiz["choices"])
 
+        # User who has NOT set a custom alias must NOT leak their Discord display_name!
+        unset_info = self.db.get_cccd_alias(self.gid, 599)
+        self.assertFalse(unset_info["is_custom"])
+        unset_quiz = self.db.get_cccd_alias_quiz(self.gid, 599, fallback_name="Nguyen Van A", rng=random.Random(9))
+        self.assertEqual(unset_quiz["target_alias"], unset_info["alias"])
+        self.assertNotIn("Nguyen Van", unset_quiz["choices"])
+        self.assertEqual(len(set(unset_quiz["choices"])), 3)
+
         # Rob Shield 70% block vs 30% pierced
         robber, victim = 601, 602
         self.db.credit(self.gid, robber, 2000)

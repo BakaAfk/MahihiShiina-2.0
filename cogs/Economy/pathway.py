@@ -1,4 +1,4 @@
-"""Mundane Jobs (/job), Secret Beyonder Pathways (/pathway), and admin config (/pathway_config)."""
+"""Mundane Jobs & Secret Beyonder Pathways (/pathway job|profile|awaken|advance|switch|config)."""
 
 from __future__ import annotations
 
@@ -497,6 +497,7 @@ class PathwayCommands(commands.Cog):
         name="config",
         description="Xem hoặc chỉnh cấu hình tỉ lệ rơi Ma Dược, tiêu hóa & bảo hiểm Pathway (Admin)",
     )
+    @commands.has_permissions(manage_guild=True)
     async def pathway_config(
         self,
         inter: disnake.ApplicationCommandInteraction,
@@ -509,9 +510,6 @@ class PathwayCommands(commands.Cog):
     ):
         if inter.guild is None:
             await send_error(inter, "Lệnh này chỉ sử dụng trong server.")
-            return
-        if not inter.author.guild_permissions.manage_guild:
-            await send_error(inter, "Bạn cần quyền `Manage Server` để dùng lệnh này.", title="Thiếu quyền hạn")
             return
         if setting is None or value is None:
             cfg = config.get_setting("PATHWAY_CONFIG", {}) or {}
@@ -534,6 +532,13 @@ class PathwayCommands(commands.Cog):
             requester=inter.author,
         )
         await inter.response.send_message(embed=embed, ephemeral=True)
+
+    @pathway_config.error
+    async def pathway_config_error(self, inter: disnake.ApplicationCommandInteraction, error):
+        if isinstance(error, commands.MissingPermissions):
+            await send_error(inter, "Bạn cần quyền `Manage Server` để dùng lệnh này.", title="Thiếu quyền hạn")
+        else:
+            await send_error(inter, f"Đã xảy ra lỗi: `{error}`")
 
 
 def setup(bot: commands.Bot):

@@ -147,9 +147,12 @@ class CooldownCommands(commands.Cog):
             inline=False,
         )
 
+        cccd_cfg = config.get_setting("CCCD_CONFIG", {}) or {}
+        rob_block_pct = int(round(float(eco_cfg.get("rob_shield_block_chance", 0.70)) * 100))
+        cccd_block_pct = int(round(float(cccd_cfg.get("cccd_shield_block_chance", 0.70)) * 100))
         passive_lines = [
-            f"**Khiên Chống Cướp** *(Tự kích hoạt 70%)*: `{counts.get('rob_shield', 0)}`",
-            f"**Bảo Vệ CCCD** *(Tự kích hoạt 70%)*: `{counts.get('cccd_shield', 0)}`",
+            f"**Khiên Chống Cướp** *(Tự kích hoạt {rob_block_pct}%)*: `{counts.get('rob_shield', 0)}`",
+            f"**Bảo Vệ CCCD** *(Tự kích hoạt {cccd_block_pct}%)*: `{counts.get('cccd_shield', 0)}`",
             f"**Đóng Băng Streak Daily** *(Tự kích hoạt)*: `{counts.get('streak_freeze', 0)}`",
             f"**Bảo Hiểm Casino 1 Ván** *(Tự kích hoạt)*: `{counts.get('casino_insurance', 0)}`",
             f"**Bùa Đạo Chích (+20% /rob)** *(Tự kích hoạt)*: `{counts.get('rob_charm', 0)}`",

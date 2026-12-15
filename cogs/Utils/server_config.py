@@ -55,6 +55,7 @@ ECONOMY_SETTING_CHOICES = [
     "rob_steal_max_pct",
     "rob_fine_pct",
     "rob_cooldown_sec",
+    "rob_shield_block_chance",
     "bank_max_balance",
     "bank_max_pct",
     "bank_min_safe_floor",

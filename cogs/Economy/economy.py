@@ -128,7 +128,7 @@ def parse_due_duration_seconds(raw: str, *, min_sec: int = 60, max_sec: int = 60
 
 
 class BorrowIdDebtorSignView(disnake.ui.View):
-    """Step 2 of /borrow_id: Debtor confirms the interest rate & due date proposed by the lender."""
+    """Step 2 of /id borrow: Debtor confirms the interest rate & due date proposed by the lender."""
 
     def __init__(
         self,
@@ -314,7 +314,7 @@ class LenderLoanTermsModal(disnake.ui.Modal):
 
 
 class BorrowIdLenderView(disnake.ui.View):
-    """Step 1 of /borrow_id: Debtor asks Lender for a loan; Lender sets interest & due date or declines."""
+    """Step 1 of /id borrow: Debtor asks Lender for a loan; Lender sets interest & due date or declines."""
 
     def __init__(self, db, guild_id: int, debtor: disnake.abc.User, lender: disnake.abc.User, amount: int, cccd_cfg: dict):
         super().__init__(timeout=120)
@@ -1466,17 +1466,35 @@ class EconomyCommands(commands.Cog):
 
     @id_group.sub_command(
         name="alias",
-        description="Đặt biệt danh CCCD (tối đa 2 từ, đổi được sau mỗi 2 giờ)",
+        description="Xem hoặc đặt biệt danh CCCD (tối đa 2 từ, đổi được sau mỗi 2 giờ)",
     )
     async def id_alias(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        name: str = commands.Param(description="Biệt danh CCCD tối đa 2 từ (ví dụ: nhã nhã)"),
+        name: str = commands.Param(
+            default=None,
+            description="Biệt danh CCCD tối đa 2 từ (bỏ trống để xem biệt danh hiện tại)",
+        ),
     ):
         if not await self._ensure_enabled(inter):
             return
         cccd_cfg = config.get_setting("CCCD_CONFIG", {}) or {}
         alias_cd = int(cccd_cfg.get("alias_cooldown_sec", 7200))
+        if name is None:
+            info = await asyncio.to_thread(self.db.get_cccd_alias, inter.guild.id, inter.author.id)
+            kind_note = (
+                "*(biệt danh do bạn tự đặt)*"
+                if info["is_custom"]
+                else "*(biệt danh bí mật ngẫu nhiên — bạn có thể đổi ngay bằng `/id alias name:<2 từ>`)*"
+            )
+            embed = info_embed(
+                "Biệt danh CCCD hiện tại",
+                f"Biệt danh bí mật trên CCCD của bạn là: **`{info['alias']}`** {kind_note}\n"
+                f"*(Tin nhắn này chỉ mình bạn thấy.)*",
+                requester=inter.author,
+            )
+            await inter.response.send_message(embed=embed, ephemeral=True)
+            return
         try:
             res = await asyncio.to_thread(
                 self.db.set_cccd_alias,
@@ -1681,6 +1699,7 @@ class EconomyCommands(commands.Cog):
         name="config",
         description="Xem hoặc chỉnh cấu hình CCCD, tỉ lệ trộm, tỉ lệ khiên & hồi chiêu biệt danh (Admin)",
     )
+    @commands.has_permissions(manage_guild=True)
     async def id_config(
         self,
         inter: disnake.ApplicationCommandInteraction,
@@ -1693,9 +1712,6 @@ class EconomyCommands(commands.Cog):
     ):
         if inter.guild is None:
             await send_error(inter, "Lệnh này chỉ sử dụng trong server.")
-            return
-        if not inter.author.guild_permissions.manage_guild:
-            await send_error(inter, "Bạn cần quyền `Manage Server` để dùng lệnh này.", title="Thiếu quyền hạn")
             return
         if setting is None or value is None:
             cfg = config.get_setting("CCCD_CONFIG", {}) or {}
@@ -1720,6 +1736,13 @@ class EconomyCommands(commands.Cog):
             requester=inter.author,
         )
         await inter.response.send_message(embed=embed, ephemeral=True)
+
+    @id_config.error
+    async def id_config_error(self, inter: disnake.ApplicationCommandInteraction, error):
+        if isinstance(error, commands.MissingPermissions):
+            await send_error(inter, "Bạn cần quyền `Manage Server` để dùng lệnh này.", title="Thiếu quyền hạn")
+        else:
+            await send_error(inter, f"Đã xảy ra lỗi: `{error}`")
 
 
 def setup(bot: commands.Bot):
