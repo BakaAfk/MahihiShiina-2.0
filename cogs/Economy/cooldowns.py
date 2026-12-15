@@ -148,11 +148,12 @@ class CooldownCommands(commands.Cog):
         )
 
         passive_lines = [
-            f"**Khiên Chống Cướp** *(Tự kích hoạt)*: `{counts.get('rob_shield', 0)}`",
+            f"**Khiên Chống Cướp** *(Tự kích hoạt 70%)*: `{counts.get('rob_shield', 0)}`",
+            f"**Bảo Vệ CCCD** *(Tự kích hoạt 70%)*: `{counts.get('cccd_shield', 0)}`",
             f"**Đóng Băng Streak Daily** *(Tự kích hoạt)*: `{counts.get('streak_freeze', 0)}`",
             f"**Bảo Hiểm Casino 1 Ván** *(Tự kích hoạt)*: `{counts.get('casino_insurance', 0)}`",
             f"**Bùa Đạo Chích (+20% /rob)** *(Tự kích hoạt)*: `{counts.get('rob_charm', 0)}`",
-            f"**Cà Phê Tăng Ca (Reset /work)**: `{counts.get('work_reset', 0)}`",
+            f"**Cà Phê Tăng Ca (Reset /work)**: `{counts.get('work_reset', 0)}` • **Thuốc Chuyển Đổi Con Đường**: `{counts.get('pathway_switch', 0)}`",
             f"**Vé Đổi Biệt Danh**: `{counts.get('nick_prank', 0)}` • **Gô bồ ban**: `{counts.get('mute_special_30m', 0)}`",
             f"**Tẩy Tủy Đan**: `{counts.get('tay_tuy_dan', 0)}` • **Định Mệnh Thạch**: `{counts.get('dinh_menh_thach', 0)}` • **Cải Mệnh Phù**: `{counts.get('cai_menh_phu', 0)}` • **Tịnh Tâm Đan**: `{counts.get('tinh_tam_dan', 0)}`",
         ]

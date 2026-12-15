@@ -260,14 +260,14 @@ class PathwayCommands(commands.Cog):
         return True
 
     # ------------------------------------------------------------------
-    # /job choose (100% mundane, keeps Pathways secret)
+    # /pathway (single top-level command group: job, profile, awaken, advance, switch, config)
     # ------------------------------------------------------------------
-    @commands.slash_command(name="job", description="Quản lý nghề nghiệp khi đi /work")
-    async def job_group(self, inter: disnake.ApplicationCommandInteraction):
+    @commands.slash_command(name="pathway", description="Quản lý nghề nghiệp /work và hồ sơ Con Đường Phi Phàm")
+    async def pathway_group(self, inter: disnake.ApplicationCommandInteraction):
         pass
 
-    @job_group.sub_command(name="choose", description="Chọn nghề nghiệp cho lệnh /work")
-    async def job_choose(self, inter: disnake.ApplicationCommandInteraction):
+    @pathway_group.sub_command(name="job", description="Chọn nghề nghiệp cho lệnh /work")
+    async def pathway_job(self, inter: disnake.ApplicationCommandInteraction):
         if not await self._ensure_enabled(inter):
             return
         prof = await asyncio.to_thread(self.db.get_pathway_profile, inter.guild.id, inter.author.id)
@@ -290,13 +290,6 @@ class PathwayCommands(commands.Cog):
         )
         view = JobChooseView(self.db, inter.guild.id, inter.author.id, prof["job_id"])
         await inter.response.send_message(embed=embed, view=view, ephemeral=True)
-
-    # ------------------------------------------------------------------
-    # /pathway (ephemeral / private)
-    # ------------------------------------------------------------------
-    @commands.slash_command(name="pathway", description="Xem hồ sơ riêng tư về Ma Dược và Con Đường Phi Phàm")
-    async def pathway_group(self, inter: disnake.ApplicationCommandInteraction):
-        pass
 
     @pathway_group.sub_command(name="profile", description="Xem hồ sơ Phi Phàm, kho Ma Dược và tiến độ tiêu hóa (riêng tư)")
     async def pathway_profile(self, inter: disnake.ApplicationCommandInteraction):
@@ -324,7 +317,7 @@ class PathwayCommands(commands.Cog):
             description=(
                 f"Nghề hiện tại: **{cur_job.name}**\n"
                 if cur_job
-                else "Nghề hiện tại: *Chưa chọn (`/job choose`)*\n"
+                else "Nghề hiện tại: *Chưa chọn (`/pathway job`)*\n"
             )
             + f"Tổng số lần `/work`: **{prof['works_completed']:,}** • Bảo hiểm Ma Dược: **`{prof['potion_pity']}/{pity_max}`**",
             color=Theme.VOICE,
@@ -500,13 +493,9 @@ class PathwayCommands(commands.Cog):
         view = PotionSelectView(self.db, inter.guild.id, inter.author.id, other_potions, mode="switch")
         await inter.response.send_message(embed=embed, view=view, ephemeral=True)
 
-    # ------------------------------------------------------------------
-    # Admin Config Command (/pathway_config)
-    # ------------------------------------------------------------------
-    @commands.slash_command(
-        name="pathway_config",
-        description="Xem hoặc chỉnh sửa cấu hình tỉ lệ rơi Ma Dược, tiêu hóa & bảo hiểm Pathway (Admin)",
-        default_member_permissions=disnake.Permissions(manage_guild=True),
+    @pathway_group.sub_command(
+        name="config",
+        description="Xem hoặc chỉnh cấu hình tỉ lệ rơi Ma Dược, tiêu hóa & bảo hiểm Pathway (Admin)",
     )
     async def pathway_config(
         self,
@@ -520,6 +509,9 @@ class PathwayCommands(commands.Cog):
     ):
         if inter.guild is None:
             await send_error(inter, "Lệnh này chỉ sử dụng trong server.")
+            return
+        if not inter.author.guild_permissions.manage_guild:
+            await send_error(inter, "Bạn cần quyền `Manage Server` để dùng lệnh này.", title="Thiếu quyền hạn")
             return
         if setting is None or value is None:
             cfg = config.get_setting("PATHWAY_CONFIG", {}) or {}

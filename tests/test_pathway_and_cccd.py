@@ -215,24 +215,96 @@ class TestPathwayAndCccdDB(unittest.TestCase):
         self.assertEqual(shield_item["price"], 1500)
         self.db.buy_shop_item(self.gid, victim, shield_item["id"])
 
-        # First attempt blocked by Bảo Vệ CCCD shield
-        res1 = self.db.attempt_steal_cccd(self.gid, thief, victim, now_override=10000)
+        class FixedRng(random.Random):
+            def __init__(self, seq):
+                super().__init__(0)
+                self._it = iter(seq)
+
+            def random(self):
+                return next(self._it)
+
+        # Wrong alias guess fails immediately and does NOT consume target's cccd_shield
+        wrong_res = self.db.attempt_steal_cccd(
+            self.gid, thief, victim, guessed_correctly=False, now_override=1000
+        )
+        self.assertFalse(wrong_res["success"])
+        self.assertTrue(wrong_res["wrong_alias"])
+        self.assertEqual(self.db.count_inventory_by_effect(self.gid, victim, "cccd_shield"), 1)
+
+        # Correct alias guess + RNG 0.50 (< 0.70) -> blocked by Bảo Vệ CCCD shield
+        res1 = self.db.attempt_steal_cccd(
+            self.gid, thief, victim, guessed_correctly=True, shield_block_chance=0.70, rng=FixedRng([0.50]), now_override=10000
+        )
         self.assertTrue(res1["blocked_by_shield"])
         self.assertFalse(res1["success"])
+        self.assertEqual(self.db.count_inventory_by_effect(self.gid, victim, "cccd_shield"), 0)
 
         # Immediate second attempt hits cooldown
         with self.assertRaises(CooldownError):
             self.db.attempt_steal_cccd(self.gid, thief, victim, now_override=10100)
 
-        # After cooldown, shield is gone -> low RNG (< 0.30) succeeds!
-        class WinRng(random.Random):
-            def random(self):
-                return 0.10
-
-        res2 = self.db.attempt_steal_cccd(self.gid, thief, victim, rng=WinRng(), now_override=20000)
+        # Buy another shield -> RNG 0.85 (>= 0.70) pierces shield, then RNG 0.10 (< 0.30) succeeds!
+        self.db.credit(self.gid, victim, 2000)
+        self.db.buy_shop_item(self.gid, victim, shield_item["id"])
+        res2 = self.db.attempt_steal_cccd(
+            self.gid,
+            thief,
+            victim,
+            guessed_correctly=True,
+            shield_block_chance=0.70,
+            rng=FixedRng([0.85, 0.10]),
+            now_override=20000,
+        )
         self.assertTrue(res2["success"])
         self.assertFalse(res2["blocked_by_shield"])
+        self.assertTrue(res2["shield_broken"])
         self.assertIsNotNone(self.db.get_cccd_loan(self.gid, victim))
+
+    def test_cccd_alias_and_3_choice_quiz_and_rob_shield_70_pct(self):
+        # 1-2 word alias validation + 2h cooldown
+        r1 = self.db.set_cccd_alias(self.gid, 501, "nhã nhã", cooldown_sec=7200, now_override=1000)
+        self.assertEqual(r1["alias"], "nhã nhã")
+        with self.assertRaises(CooldownError):
+            self.db.set_cccd_alias(self.gid, 501, "nhã mới", cooldown_sec=7200, now_override=2000)
+        with self.assertRaises(EconomyError):
+            self.db.set_cccd_alias(self.gid, 502, "một hai ba", cooldown_sec=7200, now_override=1000)
+
+        self.db.set_cccd_alias(self.gid, 502, "dũng gầy", cooldown_sec=7200, now_override=1000)
+        self.db.set_cccd_alias(self.gid, 503, "cò đất", cooldown_sec=7200, now_override=1000)
+
+        quiz = self.db.get_cccd_alias_quiz(self.gid, 501, rng=random.Random(7))
+        self.assertEqual(quiz["target_alias"], "nhã nhã")
+        self.assertEqual(len(quiz["choices"]), 3)
+        self.assertEqual(len(set(quiz["choices"])), 3)
+        self.assertIn("nhã nhã", quiz["choices"])
+
+        # Rob Shield 70% block vs 30% pierced
+        robber, victim = 601, 602
+        self.db.credit(self.gid, robber, 2000)
+        self.db.credit(self.gid, victim, 2000)
+        self.db.seed_default_shop_items(self.gid)
+        self.db.grant_inventory_by_effect(self.gid, victim, "rob_shield", 1)
+
+        class PierceRng(random.Random):
+            def random(self):
+                return 0.85
+
+        rob_res = self.db.execute_rob(
+            self.gid,
+            robber,
+            victim,
+            success=True,
+            steal_pct=20,
+            fine_pct=25,
+            min_target_wallet=100,
+            cooldown_sec=60,
+            shield_block_chance=0.70,
+            rng=PierceRng(),
+        )
+        self.assertTrue(rob_res["success"])
+        self.assertFalse(rob_res["shield_triggered"])
+        self.assertTrue(rob_res["shield_broken"])
+        self.assertEqual(self.db.count_inventory_by_effect(self.gid, victim, "rob_shield"), 0)
 
     def test_pathway_and_cccd_runtime_config_patch(self):
         orig_cfg_file = config.CONFIG_FILE
@@ -247,9 +319,12 @@ class TestPathwayAndCccdDB(unittest.TestCase):
                     "PATHWAY_CONFIG.potion_pity_works": 50,
                     "CCCD_CONFIG.steal_success_chance": 0.45,
                     "CCCD_CONFIG.steal_cooldown_sec": 3600,
+                    "CCCD_CONFIG.cccd_shield_block_chance": 0.65,
+                    "CCCD_CONFIG.alias_cooldown_sec": 3600,
+                    "ECONOMY_CONFIG.rob_shield_block_chance": 0.65,
                 }
             )
-            self.assertEqual(len(changes), 5)
+            self.assertEqual(len(changes), 8)
             self.assertEqual(config.get_nested("PATHWAY_CONFIG.digestion_chance"), 0.80)
             self.assertEqual(config.get_nested("CCCD_CONFIG.steal_success_chance"), 0.45)
             self.assertEqual(config.get_nested("CCCD_CONFIG.steal_cooldown_sec"), 3600)

@@ -140,7 +140,7 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
     {
         "effect_code": "rob_shield",
         "name": "Khiên Chống Cướp",
-        "description": "TỰ ĐỘNG kích hoạt khi có người /rob bạn: chặn cướp và phản phạt 1.5x cho bạn.",
+        "description": "TỰ ĐỘNG kích hoạt khi có người /rob bạn: có 70% chặn cướp và phản phạt 1.5x (30% vỡ khiên).",
         "price": 500,
         "item_type": "powerup",
         "max_per_user": 3,
@@ -284,7 +284,7 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
     {
         "effect_code": "cccd_shield",
         "name": "Bảo Vệ CCCD",
-        "description": "TỰ ĐỘNG chặn 1 lần bị người khác /steal_id đem cắm nhà cái.",
+        "description": "TỰ ĐỘNG kích hoạt khi có người /id steal đúng biệt danh: 70% chặn đứng (30% vỡ khiên).",
         "price": 1500,
         "item_type": "powerup",
         "max_per_user": 5,
@@ -535,6 +535,10 @@ class EconomyDB:
                 conn.execute("ALTER TABLE wallets ADD COLUMN last_bank_withdraw_ts INTEGER NOT NULL DEFAULT 0")
             if "last_tromcccd_ts" not in w_cols:
                 conn.execute("ALTER TABLE wallets ADD COLUMN last_tromcccd_ts INTEGER NOT NULL DEFAULT 0")
+            if "cccd_alias" not in w_cols:
+                conn.execute("ALTER TABLE wallets ADD COLUMN cccd_alias TEXT")
+            if "last_alias_ts" not in w_cols:
+                conn.execute("ALTER TABLE wallets ADD COLUMN last_alias_ts INTEGER NOT NULL DEFAULT 0")
             cccd_cols = {r["name"] for r in conn.execute("PRAGMA table_info(cccd_loans)").fetchall()}
             if "lender_id" not in cccd_cols:
                 conn.execute("ALTER TABLE cccd_loans ADD COLUMN lender_id TEXT")
@@ -1409,7 +1413,10 @@ class EconomyDB:
         fine_pct: int,
         min_target_wallet: int,
         cooldown_sec: int,
+        shield_block_chance: float = 1.0,
+        rng: random.Random | None = None,
     ) -> dict[str, Any]:
+        r = rng or random
         gid = str(guild_id)
         rid, tid = str(robber_id), str(target_id)
         if rid == tid:
@@ -1433,56 +1440,60 @@ class EconomyDB:
                     "Tiền trong ngân hàng không thể bị cướp!"
                 )
 
-            # Auto-trigger Rob Shield if target owns one
+            # Auto-trigger Rob Shield if target owns one (configurable block chance, default 70% in runtime)
+            shield_broken = False
             shield_item = self._consume_inventory_by_effect_locked(conn, gid, tid, "rob_shield")
             if shield_item is not None:
-                eff_fine_pct = min(90, max(1, int(round(int(fine_pct) * 1.5))))
-                fine = max(1, (r_bal * eff_fine_pct) // 100) if r_bal > 0 else 0
-                fine = min(fine, r_bal)
-                new_r_bal = r_bal - fine
-                new_t_bal = t_bal + fine
-                conn.execute(
-                    "UPDATE wallets SET balance = ?, last_rob_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
-                    (new_r_bal, now, now, gid, rid),
-                )
-                conn.execute(
-                    "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
-                    (new_t_bal, now, gid, tid),
-                )
-                if fine > 0:
-                    self._insert_tx(
-                        conn,
-                        gid=gid,
-                        uid=rid,
-                        delta=-fine,
-                        balance_after=new_r_bal,
-                        tx_type="rob_shield_penalty",
-                        source="rob",
-                        counterparty_id=tid,
-                        meta={"fine_pct": eff_fine_pct},
-                        now=now,
+                if r.random() < float(shield_block_chance):
+                    eff_fine_pct = min(90, max(1, int(round(int(fine_pct) * 1.5))))
+                    fine = max(1, (r_bal * eff_fine_pct) // 100) if r_bal > 0 else 0
+                    fine = min(fine, r_bal)
+                    new_r_bal = r_bal - fine
+                    new_t_bal = t_bal + fine
+                    conn.execute(
+                        "UPDATE wallets SET balance = ?, last_rob_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                        (new_r_bal, now, now, gid, rid),
                     )
-                    self._insert_tx(
-                        conn,
-                        gid=gid,
-                        uid=tid,
-                        delta=fine,
-                        balance_after=new_t_bal,
-                        tx_type="rob_shield_reflect",
-                        source="rob",
-                        counterparty_id=rid,
-                        meta={"fine_pct": eff_fine_pct},
-                        now=now,
+                    conn.execute(
+                        "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                        (new_t_bal, now, gid, tid),
                     )
-                return {
-                    "success": False,
-                    "shield_triggered": True,
-                    "shield_remaining": shield_item["remaining_qty"],
-                    "amount": fine,
-                    "robber_balance": new_r_bal,
-                    "target_balance": new_t_bal,
-                    "next_rob_ts": now + cd,
-                }
+                    if fine > 0:
+                        self._insert_tx(
+                            conn,
+                            gid=gid,
+                            uid=rid,
+                            delta=-fine,
+                            balance_after=new_r_bal,
+                            tx_type="rob_shield_penalty",
+                            source="rob",
+                            counterparty_id=tid,
+                            meta={"fine_pct": eff_fine_pct},
+                            now=now,
+                        )
+                        self._insert_tx(
+                            conn,
+                            gid=gid,
+                            uid=tid,
+                            delta=fine,
+                            balance_after=new_t_bal,
+                            tx_type="rob_shield_reflect",
+                            source="rob",
+                            counterparty_id=rid,
+                            meta={"fine_pct": eff_fine_pct},
+                            now=now,
+                        )
+                    return {
+                        "success": False,
+                        "shield_triggered": True,
+                        "shield_broken": False,
+                        "shield_remaining": shield_item["remaining_qty"],
+                        "amount": fine,
+                        "robber_balance": new_r_bal,
+                        "target_balance": new_t_bal,
+                        "next_rob_ts": now + cd,
+                    }
+                shield_broken = True
 
             if success:
                 stolen = max(1, (t_bal * int(steal_pct)) // 100)
@@ -1524,6 +1535,7 @@ class EconomyDB:
                 return {
                     "success": True,
                     "shield_triggered": False,
+                    "shield_broken": shield_broken,
                     "amount": stolen,
                     "robber_balance": new_r_bal,
                     "target_balance": new_t_bal,
@@ -1570,6 +1582,7 @@ class EconomyDB:
                 return {
                     "success": False,
                     "shield_triggered": False,
+                    "shield_broken": shield_broken,
                     "amount": fine,
                     "robber_balance": new_r_bal,
                     "target_balance": new_t_bal,
@@ -3828,13 +3841,153 @@ class EconomyDB:
                 now=now,
             )
 
+    def set_cccd_alias(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        raw_alias: str,
+        *,
+        cooldown_sec: int = 7200,
+        now_override: int | None = None,
+    ) -> dict[str, Any]:
+        """Set a 1-to-2 word CCCD alias (cooldown default 2h)."""
+        cleaned = " ".join(str(raw_alias or "").strip().split())
+        words = cleaned.split(" ") if cleaned else []
+        if not words or len(words) > 2:
+            raise EconomyError("Biệt danh CCCD phải gồm từ **1 đến 2 từ** (ví dụ: `nhã nhã`).")
+        if len(cleaned) > 24:
+            raise EconomyError("Biệt danh CCCD tối đa **24 ký tự**.")
+
+        gid, uid = str(guild_id), str(user_id)
+        now = int(now_override) if now_override is not None else int(time.time())
+        cd = max(60, int(cooldown_sec))
+
+        with self._lock, self._connect(write=True) as conn:
+            row = self._ensure_wallet_row(conn, gid, uid, now)
+            last_ts = int(row["last_alias_ts"] or 0)
+            if last_ts > 0 and (now - last_ts) < cd:
+                raise CooldownError(cd - (now - last_ts))
+            conn.execute(
+                "UPDATE wallets SET cccd_alias = ?, last_alias_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (cleaned, now, now, gid, uid),
+            )
+        return {"alias": cleaned, "next_alias_ts": now + cd}
+
+    def get_cccd_alias_quiz(
+        self,
+        guild_id: int | str,
+        target_id: int | str,
+        *,
+        fallback_name: str = "",
+        rng: random.Random | None = None,
+    ) -> dict[str, Any]:
+        """Build a 3-choice alias quiz for /id steal using target's alias + 2 other server aliases."""
+        r = rng or random
+        gid, tid = str(guild_id), str(target_id)
+        fallback_words = " ".join(str(fallback_name or "").strip().split()).split(" ")[:2]
+        default_target = " ".join(fallback_words)[:24] if fallback_words and fallback_words[0] else f"member {tid[-4:]}"
+
+        with self._lock, self._connect(write=False) as conn:
+            t_row = conn.execute(
+                "SELECT cccd_alias FROM wallets WHERE guild_id = ? AND user_id = ?",
+                (gid, tid),
+            ).fetchone()
+            target_alias = (
+                str(t_row["cccd_alias"]).strip()
+                if t_row is not None and t_row["cccd_alias"]
+                else default_target
+            )
+            other_rows = conn.execute(
+                """
+                SELECT DISTINCT cccd_alias
+                FROM wallets
+                WHERE guild_id = ? AND user_id != ? AND cccd_alias IS NOT NULL AND TRIM(cccd_alias) != ''
+                """,
+                (gid, tid),
+            ).fetchall()
+
+        decoy_pool = [
+            str(row["cccd_alias"]).strip()
+            for row in other_rows
+            if str(row["cccd_alias"]).strip().lower() != target_alias.lower()
+        ]
+        r.shuffle(decoy_pool)
+        decoys = decoy_pool[:2]
+
+        # Fill remaining decoys if fewer than 2 other members have set aliases in this server
+        fallback_decoys = [
+            "cơm chuột",
+            "trọng loan",
+            "dũng gầy",
+            "cò đất",
+            "anh nụ",
+            "minh huy",
+        ]
+        r.shuffle(fallback_decoys)
+        existing_lower = {target_alias.lower(), *(d.lower() for d in decoys)}
+        for cand in fallback_decoys:
+            if len(decoys) >= 2:
+                break
+            if cand.lower() not in existing_lower:
+                decoys.append(cand)
+                existing_lower.add(cand.lower())
+
+        choices = [target_alias, *decoys[:2]]
+        r.shuffle(choices)
+        return {"target_alias": target_alias, "choices": choices}
+
+    def check_steal_cccd_ready(
+        self,
+        guild_id: int | str,
+        thief_id: int | str,
+        owner_id: int | str,
+        *,
+        cooldown_sec: int = 7200,
+        rate_pct: int = 10,
+        min_payout: int = 10,
+        now_override: int | None = None,
+    ) -> dict[str, Any]:
+        """Validate thief cooldown and target eligibility before showing the 3-choice alias quiz."""
+        gid, tid, oid = str(guild_id), str(thief_id), str(owner_id)
+        if tid == oid:
+            raise EconomyError("Không thể tự trộm CCCD của chính mình.")
+        now = int(now_override) if now_override is not None else int(time.time())
+        cd = max(60, int(cooldown_sec))
+        with self._lock, self._connect(write=False) as conn:
+            t_row = conn.execute(
+                "SELECT last_tromcccd_ts FROM wallets WHERE guild_id = ? AND user_id = ?",
+                (gid, tid),
+            ).fetchone()
+            last_ts = int(t_row["last_tromcccd_ts"]) if t_row is not None else 0
+            if last_ts > 0 and (now - last_ts) < cd:
+                raise CooldownError(cd - (now - last_ts))
+            existing = conn.execute(
+                "SELECT 1 FROM cccd_loans WHERE guild_id = ? AND owner_id = ?",
+                (gid, oid),
+            ).fetchone()
+            if existing is not None:
+                raise EconomyError("CCCD của người này hiện đang bị cắm ở nhà cái rồi.")
+            o_row = conn.execute(
+                "SELECT balance, bank FROM wallets WHERE guild_id = ? AND user_id = ?",
+                (gid, oid),
+            ).fetchone()
+            net_worth = (int(o_row["balance"]) + int(o_row["bank"])) if o_row is not None else 0
+            payout = int(round(net_worth * (rate_pct / 100.0)))
+            if payout < min_payout:
+                raise EconomyError(
+                    f"Tài sản của mục tiêu quá thấp ({rate_pct}% chỉ được `{payout:,}` — cần tối thiểu `{min_payout:,}`)."
+                )
+        return {"net_worth": net_worth, "est_payout": payout}
+
     def attempt_steal_cccd(
         self,
         guild_id: int | str,
         thief_id: int | str,
         owner_id: int | str,
         *,
+        guessed_correctly: bool = True,
         success_chance: float = 0.30,
+        shield_block_chance: float = 0.70,
         cooldown_sec: int = 7200,
         rate_pct: int = 10,
         redeem_pct: int = 120,
@@ -3869,7 +4022,7 @@ class EconomyDB:
             payout = int(round(net_worth * (rate_pct / 100.0)))
             if payout < min_payout:
                 raise EconomyError(
-                    f"Tài sản của mục tiêu quá thấp (10% chỉ được `{payout:,}` — cần tối thiểu `{min_payout:,}`)."
+                    f"Tài sản của mục tiêu quá thấp ({rate_pct}% chỉ được `{payout:,}` — cần tối thiểu `{min_payout:,}`)."
                 )
 
             conn.execute(
@@ -3877,18 +4030,35 @@ class EconomyDB:
                 (now, now, gid, tid),
             )
 
-            # Check target's Bảo Vệ CCCD shield
-            if self._consume_inventory_by_effect_locked(conn, gid, oid, "cccd_shield") is not None:
+            # Wrong alias guess -> immediate fail, does NOT consume target's cccd_shield
+            if not guessed_correctly:
                 return {
                     "success": False,
-                    "blocked_by_shield": True,
+                    "wrong_alias": True,
+                    "blocked_by_shield": False,
+                    "shield_broken": False,
                     "next_steal_ts": now + cd,
                 }
+
+            # Check target's Bảo Vệ CCCD shield (default 70% block, 30% pierced)
+            shield_broken = False
+            if self._consume_inventory_by_effect_locked(conn, gid, oid, "cccd_shield") is not None:
+                if r.random() < float(shield_block_chance):
+                    return {
+                        "success": False,
+                        "wrong_alias": False,
+                        "blocked_by_shield": True,
+                        "shield_broken": False,
+                        "next_steal_ts": now + cd,
+                    }
+                shield_broken = True
 
             if r.random() >= float(success_chance):
                 return {
                     "success": False,
+                    "wrong_alias": False,
                     "blocked_by_shield": False,
+                    "shield_broken": shield_broken,
                     "next_steal_ts": now + cd,
                 }
 
@@ -3901,12 +4071,14 @@ class EconomyDB:
                 redeem_pct=redeem_pct,
                 due_seconds=due_seconds,
                 min_payout=min_payout,
-                source="tromcccd",
+                source="steal_id",
                 now=now,
             )
             return {
                 "success": True,
+                "wrong_alias": False,
                 "blocked_by_shield": False,
+                "shield_broken": shield_broken,
                 "next_steal_ts": now + cd,
                 **pawn_res,
             }

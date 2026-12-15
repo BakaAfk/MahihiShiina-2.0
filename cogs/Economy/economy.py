@@ -90,6 +90,8 @@ ID_CONFIG_KEYS = {
     "max_interest_pct": "CCCD_CONFIG.max_interest_pct",
     "min_due_seconds": "CCCD_CONFIG.min_due_seconds",
     "max_due_seconds": "CCCD_CONFIG.max_due_seconds",
+    "cccd_shield_block_chance": "CCCD_CONFIG.cccd_shield_block_chance",
+    "alias_cooldown_sec": "CCCD_CONFIG.alias_cooldown_sec",
 }
 
 _DURATION_PART_RE = re.compile(r"(\d+)\s*([smhdgp]|phut|phút|gio|giờ|ngay|ngày)?", re.IGNORECASE)
@@ -198,7 +200,7 @@ class BorrowIdDebtorSignView(disnake.ui.View):
                 f"{self.debtor.mention} đã thế chấp **CCCD** cho {self.lender.mention} để vay tiền thành công.\n\n"
                 f"- **Số tiền vay:** **+{fmt_coins(res['borrowed_amount'])}** *(chuyển từ ví {self.lender.mention})*\n"
                 f"- **Lãi suất:** `{res['interest_pct']}%` -> **Tổng phải trả:** **{fmt_coins(res['redeem_total'])}**\n"
-                f"- **Hạn trả (`/redeem_id`):** <t:{res['due_ts']}:R>\n"
+                f"- **Hạn trả (`/id redeem`):** <t:{res['due_ts']}:R>\n"
                 f"- Quá hạn chưa trả sẽ bị **Anh Thơ Nụ siết nợ** tự động thu họ từ mọi khoản thu của {self.debtor.mention} chuyển về cho {self.lender.mention}."
             ),
             requester=interaction.author,
@@ -351,6 +353,172 @@ class BorrowIdLenderView(disnake.ui.View):
         )
 
 
+class StealIdAliasQuizView(disnake.ui.View):
+    """Interactive 3-choice alias verification quiz for /id steal."""
+
+    def __init__(
+        self,
+        cog: "EconomyCommands",
+        guild_id: int,
+        thief: disnake.abc.User,
+        target: disnake.abc.User,
+        *,
+        target_alias: str,
+        choices: list[str],
+        cccd_cfg: dict,
+    ):
+        super().__init__(timeout=20)
+        self.cog = cog
+        self.guild_id = guild_id
+        self.thief = thief
+        self.target = target
+        self.target_alias = target_alias
+        self.cccd_cfg = cccd_cfg
+        self._resolved = False
+        self.message: disnake.Message | None = None
+
+        for label in choices:
+            btn = disnake.ui.Button(label=label[:80], style=disnake.ButtonStyle.primary)
+            btn.callback = self._make_cb(label)
+            self.add_item(btn)
+
+    def _release_session(self):
+        self.cog._active_steal_sessions.discard((self.guild_id, self.thief.id))
+
+    async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
+        if interaction.author.id != self.thief.id:
+            await interaction.response.send_message(
+                f"Chỉ {self.thief.mention} mới có quyền chọn đáp án cho lượt trộm này.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    def _make_cb(self, chosen_alias: str):
+        async def _cb(interaction: disnake.MessageInteraction):
+            if self._resolved:
+                return
+            self._resolved = True
+            self._release_session()
+            for item in self.children:
+                item.disabled = True
+
+            guessed_correctly = chosen_alias.strip().lower() == self.target_alias.strip().lower()
+            rate_pct = int(self.cccd_cfg.get("pawn_pct", 10))
+            redeem_pct = int(self.cccd_cfg.get("redeem_pct", 120))
+            due_seconds = int(self.cccd_cfg.get("due_seconds", 7200))
+            try:
+                res = await asyncio.to_thread(
+                    self.cog.db.attempt_steal_cccd,
+                    self.guild_id,
+                    self.thief.id,
+                    self.target.id,
+                    guessed_correctly=guessed_correctly,
+                    success_chance=float(self.cccd_cfg.get("steal_success_chance", 0.30)),
+                    shield_block_chance=float(self.cccd_cfg.get("cccd_shield_block_chance", 0.70)),
+                    cooldown_sec=int(self.cccd_cfg.get("steal_cooldown_sec", 7200)),
+                    rate_pct=rate_pct,
+                    redeem_pct=redeem_pct,
+                    due_seconds=due_seconds,
+                    min_payout=int(self.cccd_cfg.get("min_payout", 10)),
+                )
+            except EconomyError as exc:
+                await interaction.response.edit_message(
+                    embed=warning_embed("Không thể trộm CCCD", str(exc), requester=interaction.author),
+                    view=self,
+                )
+                return
+
+            if res.get("wrong_alias"):
+                embed = warning_embed(
+                    "Đoán sai biệt danh — Trộm thất bại",
+                    (
+                        f"{self.thief.mention} chọn **{chosen_alias}** nhưng đó không phải biệt danh trên CCCD của {self.target.mention}.\n"
+                        f"Phi vụ thất bại ngay lập tức. Thử lại <t:{res['next_steal_ts']}:R>."
+                    ),
+                    requester=interaction.author,
+                )
+                await interaction.response.edit_message(embed=embed, view=self)
+                return
+
+            if res.get("blocked_by_shield"):
+                embed = warning_embed(
+                    "Bị Bảo Vệ CCCD chặn đứng",
+                    (
+                        f"{self.thief.mention} đoán đúng biệt danh của {self.target.mention}, "
+                        f"nhưng vật phẩm **Bảo Vệ CCCD** đã tự động kích hoạt chặn đứng pha trộm. "
+                        f"Thử lại <t:{res['next_steal_ts']}:R>."
+                    ),
+                    requester=interaction.author,
+                )
+                await interaction.response.edit_message(content=self.target.mention, embed=embed, view=self)
+                return
+
+            broken_note = (
+                "\n*Vật phẩm **Bảo Vệ CCCD** của mục tiêu đã bị xuyên phá và vỡ vụn.*"
+                if res.get("shield_broken")
+                else ""
+            )
+            if not res.get("success"):
+                embed = warning_embed(
+                    "Trộm CCCD thất bại",
+                    (
+                        f"{self.thief.mention} đoán đúng biệt danh của {self.target.mention} nhưng lúc rút ví lại bị phát hiện.{broken_note}\n"
+                        f"Thử lại <t:{res['next_steal_ts']}:R>."
+                    ),
+                    requester=interaction.author,
+                )
+                await interaction.response.edit_message(embed=embed, view=self)
+                return
+
+            embed = success_embed(
+                "Trộm CCCD và cắm nhà cái thành công",
+                (
+                    f"{self.thief.mention} đã đoán đúng biệt danh, trộm trót lọt CCCD của {self.target.mention} và đem cắm nhà cái.{broken_note}\n\n"
+                    f"- {self.thief.mention} nhận **+{fmt_coins(res['borrowed_amount'])}** *({rate_pct}% tổng tài sản ví + bank)*.\n"
+                    f"- {self.target.mention} phải dùng `/id redeem` trả **{fmt_coins(res['redeem_total'])}** *({redeem_pct}%)* trước <t:{res['due_ts']}:R>.\n"
+                    f"- Quá hạn **{format_duration(due_seconds)}** chưa chuộc sẽ bị **Anh Thơ Nụ siết nợ** tự động thu họ mỗi khi có tiền."
+                ),
+                requester=interaction.author,
+            )
+            await interaction.response.edit_message(content=self.target.mention, embed=embed, view=self)
+
+        return _cb
+
+    async def on_timeout(self):
+        if self._resolved:
+            return
+        self._resolved = True
+        self._release_session()
+        for item in self.children:
+            item.disabled = True
+        try:
+            await asyncio.to_thread(
+                self.cog.db.attempt_steal_cccd,
+                self.guild_id,
+                self.thief.id,
+                self.target.id,
+                guessed_correctly=False,
+                cooldown_sec=int(self.cccd_cfg.get("steal_cooldown_sec", 7200)),
+                rate_pct=int(self.cccd_cfg.get("pawn_pct", 10)),
+                min_payout=int(self.cccd_cfg.get("min_payout", 10)),
+            )
+        except Exception:
+            pass
+        if self.message is not None:
+            try:
+                await self.message.edit(
+                    embed=warning_embed(
+                        "Hết thời gian chọn biệt danh",
+                        f"{self.thief.mention} chần chừ quá 20 giây nên bị phát hiện và chạy mất dép.",
+                        requester=self.thief,
+                    ),
+                    view=self,
+                )
+            except Exception:
+                pass
+
+
 class PotionDiscoveryView(disnake.ui.View):
     """Private (ephemeral) buttons shown when a mortal discovers a mysterious potion during /work."""
 
@@ -413,6 +581,7 @@ class EconomyCommands(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.db = get_economy_db()
+        self._active_steal_sessions: set[tuple[int, int]] = set()
 
     async def _ensure_enabled(self, inter: disnake.ApplicationCommandInteraction) -> bool:
         if inter.guild is None:
@@ -551,7 +720,7 @@ class EconomyCommands(commands.Cog):
                     f"**CCCD đang bị thế chấp/cầm cố**{lender_note}\n"
                     f"Cần chuộc: **{fmt_coins(cccd_loan['debt_remaining'])}** • Hạn: <t:{cccd_loan['due_ts']}:R>"
                 )
-            embed.add_field(name="Tình trạng CCCD (/redeem_id)", value=cccd_txt, inline=False)
+            embed.add_field(name="Tình trạng CCCD (/id redeem)", value=cccd_txt, inline=False)
         await inter.response.send_message(embed=embed)
 
     @commands.slash_command(name="balance", description="Xem số dư ví, ngân hàng và thống kê Economy")
@@ -705,7 +874,7 @@ class EconomyCommands(commands.Cog):
             if res.get("garnished", 0) > 0
             else ""
         )
-        job_tip = "\n*Mẹo: Dùng `/job choose` để chọn nghề nghiệp của riêng bạn.*" if jdef is None else ""
+        job_tip = "\n*Mẹo: Dùng `/pathway job` để chọn nghề nghiệp của riêng bạn.*" if jdef is None else ""
 
         embed = success_embed(
             "Hoàn thành công việc",
@@ -994,6 +1163,7 @@ class EconomyCommands(commands.Cog):
             if def_red > 0:
                 steal_pct = max(1, int(round(steal_pct * (1.0 - def_red / 100.0))))
 
+        rob_shield_block_chance = float(eco_cfg.get("rob_shield_block_chance", 0.70))
         try:
             res = await asyncio.to_thread(
                 self.db.execute_rob,
@@ -1005,6 +1175,7 @@ class EconomyCommands(commands.Cog):
                 fine_pct=fine_pct,
                 min_target_wallet=min_wallet,
                 cooldown_sec=cd,
+                shield_block_chance=rob_shield_block_chance,
             )
         except CooldownError as exc:
             cd_note = f" *(đã áp dụng Khí Vận -{rob_cd_red}%)*" if rob_cd_red > 0 else ""
@@ -1027,6 +1198,11 @@ class EconomyCommands(commands.Cog):
             hap_tinh_note = f"\n🌀 **Hấp Tinh Đại Pháp**: {member.mention} hấp thụ **+{ht_exp['added_exp']:,} Tu Vi**!"
 
         charm_note = "\n*(Đã dùng **Bùa Đạo Chích** +20% tỉ lệ thành công)*" if charm_used else ""
+        shield_broken_note = (
+            "\n*(**Khiên Chống Cướp** của mục tiêu đã bị xuyên phá và vỡ vụn)*"
+            if res.get("shield_broken")
+            else ""
+        )
         if res.get("shield_triggered"):
             embed = make_embed(
                 title="Bị Chặn Bởi Khiên Chống Cướp!",
@@ -1042,7 +1218,7 @@ class EconomyCommands(commands.Cog):
         elif res["success"]:
             embed = make_embed(
                 title="Phi vụ thành công",
-                description=f"{inter.author.mention} đã lấy gọn **{fmt_coins(res['amount'])}** từ ví của {member.mention}!{charm_note}{hap_tinh_note}",
+                description=f"{inter.author.mention} đã lấy gọn **{fmt_coins(res['amount'])}** từ ví của {member.mention}!{charm_note}{shield_broken_note}{hap_tinh_note}",
                 color=Theme.WARNING,
                 requester=inter.author,
             )
@@ -1056,7 +1232,7 @@ class EconomyCommands(commands.Cog):
             )
             embed = make_embed(
                 title="Phi vụ thất bại",
-                description=f"{inter.author.mention} bị bắt quả tang khi định cướp {member.mention} và {fine_text}.{charm_note}{hap_tinh_note}",
+                description=f"{inter.author.mention} bị bắt quả tang khi định cướp {member.mention} và {fine_text}.{charm_note}{shield_broken_note}{hap_tinh_note}",
                 color=Theme.ERROR,
                 requester=inter.author,
             )
@@ -1279,13 +1455,66 @@ class EconomyCommands(commands.Cog):
         else:
             await send_error(inter, f"Đã xảy ra lỗi: `{error}`")
 
-    # --- CCCD Collateral Loan, Steal & Redeem ---
+    # --- /id Command Group (borrow, steal, redeem, alias, config) ---
 
     @commands.slash_command(
-        name="borrow_id",
-        description="Thế chấp CCCD của bạn để xin vay tiền từ một chủ nợ (chủ nợ tự chọn lãi suất và thời hạn)",
+        name="id",
+        description="Hệ thống CCCD: đặt biệt danh, thế chấp vay tiền, trộm CCCD và chuộc CCCD",
     )
-    async def borrow_id(
+    async def id_group(self, inter: disnake.ApplicationCommandInteraction):
+        pass
+
+    @id_group.sub_command(
+        name="alias",
+        description="Đặt biệt danh CCCD (tối đa 2 từ, đổi được sau mỗi 2 giờ)",
+    )
+    async def id_alias(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        name: str = commands.Param(description="Biệt danh CCCD tối đa 2 từ (ví dụ: nhã nhã)"),
+    ):
+        if not await self._ensure_enabled(inter):
+            return
+        cccd_cfg = config.get_setting("CCCD_CONFIG", {}) or {}
+        alias_cd = int(cccd_cfg.get("alias_cooldown_sec", 7200))
+        try:
+            res = await asyncio.to_thread(
+                self.db.set_cccd_alias,
+                inter.guild.id,
+                inter.author.id,
+                name,
+                cooldown_sec=alias_cd,
+            )
+        except CooldownError as exc:
+            await inter.response.send_message(
+                embed=warning_embed(
+                    "Chưa thể đổi biệt danh CCCD",
+                    f"Bạn vừa đổi biệt danh gần đây. Hãy thử lại sau **{format_duration(exc.remaining_seconds)}**.",
+                    requester=inter.author,
+                ),
+                ephemeral=True,
+            )
+            return
+        except EconomyError as exc:
+            await send_error(inter, str(exc))
+            return
+
+        embed = success_embed(
+            "Đã cập nhật biệt danh CCCD",
+            (
+                f"Biệt danh CCCD hiện tại của bạn là: **`{res['alias']}`**\n"
+                f"Lần đổi tiếp theo: <t:{res['next_alias_ts']}:R>.\n"
+                f"*(Tin nhắn này chỉ mình bạn thấy để giữ bí mật trước kẻ trộm `/id steal`.)*"
+            ),
+            requester=inter.author,
+        )
+        await inter.response.send_message(embed=embed, ephemeral=True)
+
+    @id_group.sub_command(
+        name="borrow",
+        description="Thế chấp CCCD của bạn để xin vay tiền từ chủ nợ (chủ nợ tự chọn lãi suất và thời hạn)",
+    )
+    async def id_borrow(
         self,
         inter: disnake.ApplicationCommandInteraction,
         lender: disnake.Member = commands.Param(description="Chủ nợ / phú ông bạn muốn xin vay tiền"),
@@ -1301,7 +1530,7 @@ class EconomyCommands(commands.Cog):
         min_payout = int(cccd_cfg.get("min_payout", 10))
         existing = await asyncio.to_thread(self.db.get_cccd_loan, inter.guild.id, inter.author.id)
         if existing is not None:
-            await send_error(inter, "CCCD của bạn hiện đang bị thế chấp/cầm cố rồi, hãy `/redeem_id` trước khi vay mới.")
+            await send_error(inter, "CCCD của bạn hiện đang bị thế chấp/cầm cố rồi, hãy `/id redeem` trước khi vay mới.")
             return
 
         lender_w = await asyncio.to_thread(self.db.get_wallet, inter.guild.id, lender.id)
@@ -1326,7 +1555,7 @@ class EconomyCommands(commands.Cog):
                 f"{inter.author.mention} mang **CCCD** đến xin vay {lender.mention} số tiền **{fmt_coins(amt)}**.\n\n"
                 f"- {lender.mention} có thể bấm **Đặt lãi suất & thời hạn cho vay** để tự chọn mức lãi (%) và hạn trả.\n"
                 f"- Sau khi chủ nợ ra điều kiện, {inter.author.mention} sẽ xem lại và ký xác nhận trước khi giải ngân.\n"
-                f"- Nếu quá hạn không `/redeem_id`, **Anh Thơ Nụ** sẽ tự động thu họ từ mọi nguồn thu của con nợ chuyển trả về cho {lender.mention}."
+                f"- Nếu quá hạn không `/id redeem`, **Anh Thơ Nụ** sẽ tự động thu họ từ mọi nguồn thu của con nợ chuyển trả về cho {lender.mention}."
             ),
             color=Theme.WARNING,
             requester=inter.author,
@@ -1334,11 +1563,11 @@ class EconomyCommands(commands.Cog):
         view = BorrowIdLenderView(self.db, inter.guild.id, inter.author, lender, amt, cccd_cfg)
         await inter.response.send_message(content=lender.mention, embed=embed, view=view)
 
-    @commands.slash_command(
-        name="steal_id",
-        description="Lén trộm CCCD của người khác đem cắm nhà cái lấy tiền (có tỉ lệ thất bại)",
+    @id_group.sub_command(
+        name="steal",
+        description="Đoán đúng biệt danh CCCD (1 trong 3) để có cơ hội trộm CCCD đem cắm nhà cái",
     )
-    async def steal_id(
+    async def id_steal(
         self,
         inter: disnake.ApplicationCommandInteraction,
         member: disnake.Member = commands.Param(description="Mục tiêu muốn trộm CCCD"),
@@ -1349,27 +1578,26 @@ class EconomyCommands(commands.Cog):
             await send_error(inter, "Không thể trộm CCCD của bot hoặc của chính bạn.")
             return
 
+        session_key = (inter.guild.id, inter.author.id)
+        if session_key in self._active_steal_sessions:
+            await send_error(inter, "Bạn đang có một lượt đoán biệt danh `/id steal` chưa hoàn thành.")
+            return
+
         cccd_cfg = config.get_setting("CCCD_CONFIG", {}) or {}
-        rate_pct = int(cccd_cfg.get("pawn_pct", 10))
-        redeem_pct = int(cccd_cfg.get("redeem_pct", 120))
-        due_seconds = int(cccd_cfg.get("due_seconds", 7200))
         try:
-            res = await asyncio.to_thread(
-                self.db.attempt_steal_cccd,
+            await asyncio.to_thread(
+                self.db.check_steal_cccd_ready,
                 inter.guild.id,
                 inter.author.id,
                 member.id,
-                success_chance=float(cccd_cfg.get("steal_success_chance", 0.30)),
                 cooldown_sec=int(cccd_cfg.get("steal_cooldown_sec", 7200)),
-                rate_pct=rate_pct,
-                redeem_pct=redeem_pct,
-                due_seconds=due_seconds,
+                rate_pct=int(cccd_cfg.get("pawn_pct", 10)),
                 min_payout=int(cccd_cfg.get("min_payout", 10)),
             )
         except CooldownError as exc:
             await inter.response.send_message(
                 embed=warning_embed(
-                    "Đang hồi chiêu /steal_id",
+                    "Đang hồi chiêu /id steal",
                     f"Bạn vừa đi trộm CCCD gần đây. Hãy thử lại sau **{format_duration(exc.remaining_seconds)}**.",
                     requester=inter.author,
                 ),
@@ -1380,41 +1608,43 @@ class EconomyCommands(commands.Cog):
             await send_error(inter, str(exc))
             return
 
-        if res.get("blocked_by_shield"):
-            embed = warning_embed(
-                "Bị Bảo Vệ CCCD chặn đứng",
-                f"{inter.author.mention} định lén trộm CCCD của {member.mention}, nhưng vật phẩm **Bảo Vệ CCCD** đã tự động kích hoạt chặn đứng pha trộm.",
-                requester=inter.author,
-            )
-            await inter.response.send_message(content=member.mention, embed=embed)
-            return
-
-        if not res.get("success"):
-            embed = warning_embed(
-                "Trộm CCCD thất bại",
-                f"{inter.author.mention} lén thò tay vào ví của {member.mention} nhưng bị phát hiện. Thử lại <t:{res['next_steal_ts']}:R>.",
-                requester=inter.author,
-            )
-            await inter.response.send_message(embed=embed)
-            return
-
-        embed = success_embed(
-            "Trộm CCCD và cắm nhà cái thành công",
-            (
-                f"{inter.author.mention} đã trộm trót lọt CCCD của {member.mention} và đem cắm nhà cái.\n\n"
-                f"- {inter.author.mention} nhận **+{fmt_coins(res['borrowed_amount'])}** *({rate_pct}% tổng tài sản ví + bank)*.\n"
-                f"- {member.mention} phải dùng `/redeem_id` trả **{fmt_coins(res['redeem_total'])}** *({redeem_pct}%)* trước <t:{res['due_ts']}:R>.\n"
-                f"- Quá hạn **{format_duration(due_seconds)}** chưa chuộc sẽ bị **Anh Thơ Nụ siết nợ** tự động thu họ mỗi khi có tiền."
+        quiz = await asyncio.to_thread(
+            self.db.get_cccd_alias_quiz,
+            inter.guild.id,
+            member.id,
+            fallback_name=member.display_name,
+        )
+        self._active_steal_sessions.add(session_key)
+        view = StealIdAliasQuizView(
+            self,
+            inter.guild.id,
+            inter.author,
+            member,
+            target_alias=quiz["target_alias"],
+            choices=quiz["choices"],
+            cccd_cfg=cccd_cfg,
+        )
+        embed = make_embed(
+            title="Xác minh biệt danh để trộm CCCD",
+            description=(
+                f"{inter.author.mention} đang tiếp cận ví của {member.mention}.\n\n"
+                f"Chọn đúng **biệt danh CCCD** của {member.mention} trong 3 đáp án bên dưới trong vòng **20 giây** "
+                f"để có cơ hội trộm CCCD đem cắm nhà cái!"
             ),
+            color=Theme.WARNING,
             requester=inter.author,
         )
-        await inter.response.send_message(content=member.mention, embed=embed)
+        await inter.response.send_message(embed=embed, view=view)
+        try:
+            view.message = await inter.original_message()
+        except Exception:
+            pass
 
-    @commands.slash_command(
-        name="redeem_id",
+    @id_group.sub_command(
+        name="redeem",
         description="Trả nợ để chuộc lại CCCD đang bị thế chấp/cầm cố và gỡ siết nợ Anh Thơ Nụ",
     )
-    async def redeem_id(self, inter: disnake.ApplicationCommandInteraction):
+    async def id_redeem(self, inter: disnake.ApplicationCommandInteraction):
         if not await self._ensure_enabled(inter):
             return
         try:
@@ -1447,10 +1677,9 @@ class EconomyCommands(commands.Cog):
         embed.add_field(name="Ngân hàng còn lại", value=f"**{fmt_coins(res['bank'])}**", inline=True)
         await inter.response.send_message(embed=embed)
 
-    @commands.slash_command(
-        name="id_config",
-        description="Xem hoặc chỉnh sửa cấu hình vay/trộm CCCD, tỉ lệ trộm, hồi chiêu & giới hạn lãi suất (Admin)",
-        default_member_permissions=disnake.Permissions(manage_guild=True),
+    @id_group.sub_command(
+        name="config",
+        description="Xem hoặc chỉnh cấu hình CCCD, tỉ lệ trộm, tỉ lệ khiên & hồi chiêu biệt danh (Admin)",
     )
     async def id_config(
         self,
@@ -1464,6 +1693,9 @@ class EconomyCommands(commands.Cog):
     ):
         if inter.guild is None:
             await send_error(inter, "Lệnh này chỉ sử dụng trong server.")
+            return
+        if not inter.author.guild_permissions.manage_guild:
+            await send_error(inter, "Bạn cần quyền `Manage Server` để dùng lệnh này.", title="Thiếu quyền hạn")
             return
         if setting is None or value is None:
             cfg = config.get_setting("CCCD_CONFIG", {}) or {}

@@ -92,6 +92,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "max_interest_pct": 200,
         "min_due_seconds": 60,
         "max_due_seconds": 604800,
+        "cccd_shield_block_chance": 0.70,
+        "alias_cooldown_sec": 7200,
     },
     "ECONOMY_CONFIG": {
         "currency_name": "Shiina Coin",
@@ -118,6 +120,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "rob_steal_max_pct": 35,
         "rob_fine_pct": 25,
         "rob_cooldown_sec": 7200,
+        "rob_shield_block_chance": 0.70,
         "bank_max_balance": 0,
         "bank_max_pct": 65,
         "bank_min_safe_floor": 500,
@@ -279,6 +282,8 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "CCCD_CONFIG.max_interest_pct": {"type": "int", "min": 0, "max": 1000},
     "CCCD_CONFIG.min_due_seconds": {"type": "int", "min": 60, "max": 86400},
     "CCCD_CONFIG.max_due_seconds": {"type": "int", "min": 300, "max": 2592000},
+    "CCCD_CONFIG.cccd_shield_block_chance": {"type": "float", "min": 0.05, "max": 1.0},
+    "CCCD_CONFIG.alias_cooldown_sec": {"type": "int", "min": 60, "max": 86400},
     # Economy
     "ECONOMY_CONFIG.currency_name": {"type": "str", "min_len": 1, "max_len": 32},
     "ECONOMY_CONFIG.currency_symbol": {"type": "str", "min_len": 1, "max_len": 8},
@@ -304,6 +309,7 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "ECONOMY_CONFIG.rob_steal_max_pct": {"type": "int", "min": 1, "max": 90},
     "ECONOMY_CONFIG.rob_fine_pct": {"type": "int", "min": 1, "max": 80},
     "ECONOMY_CONFIG.rob_cooldown_sec": {"type": "int", "min": 60, "max": 172800},
+    "ECONOMY_CONFIG.rob_shield_block_chance": {"type": "float", "min": 0.05, "max": 1.0},
     "ECONOMY_CONFIG.bank_max_balance": {"type": "int", "min": 0, "max": 1000000000},
     "ECONOMY_CONFIG.bank_max_pct": {"type": "int", "min": 0, "max": 100},
     "ECONOMY_CONFIG.bank_min_safe_floor": {"type": "int", "min": 0, "max": 100000},

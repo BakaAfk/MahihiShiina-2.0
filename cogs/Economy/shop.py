@@ -327,7 +327,7 @@ class ShopCommands(commands.Cog):
 
         pages = chunk_items(items, 7)
         embeds: list[disnake.Embed] = []
-        passive_codes = {"rob_shield", "streak_freeze", "casino_insurance", "rob_charm"}
+        passive_codes = {"rob_shield", "cccd_shield", "streak_freeze", "casino_insurance", "rob_charm"}
         for idx, chunk in enumerate(pages, start=1):
             embed = make_embed(
                 title=f"Cửa hàng Server — {inter.guild.name}",
@@ -403,8 +403,10 @@ class ShopCommands(commands.Cog):
                 return
         elif item["item_type"] == "powerup":
             ecode = item.get("effect_code") or ""
-            if ecode in ("rob_shield", "streak_freeze", "casino_insurance", "rob_charm"):
+            if ecode in ("rob_shield", "cccd_shield", "streak_freeze", "casino_insurance", "rob_charm"):
                 extra_note = "\n*Vật phẩm này sẽ **tự động kích hoạt** khi đủ điều kiện (xem trạng thái tại `/cooldowns`).*"
+            elif ecode == "pathway_switch":
+                extra_note = "\n*Dùng lệnh `/pathway switch` để chuyển sang Con Đường khác trong kho (giữ nguyên Danh Sách).*"
             else:
                 extra_note = f"\n*Dùng lệnh `/use` để kích hoạt **{item['name']}** bất cứ lúc nào!*"
 

@@ -307,6 +307,10 @@
               <input type="number" min="60" class="input-text cfg-field" data-path="ECONOMY_CONFIG.rob_cooldown_sec" data-kind="int" />
             </label>
             <label class="field">
+              <span>Tỉ lệ Khiên Chống Cướp chặn được (0.05-1)</span>
+              <input type="number" step="0.05" min="0.05" max="1" class="input-text cfg-field" data-path="ECONOMY_CONFIG.rob_shield_block_chance" data-kind="float" />
+            </label>
+            <label class="field">
               <span>Giới hạn Ngân hàng tối đa (0 = không giới hạn)</span>
               <input type="number" min="0" max="1000000000" class="input-text cfg-field" data-path="ECONOMY_CONFIG.bank_max_balance" data-kind="int" />
             </label>
@@ -463,6 +467,14 @@
             <label class="field">
               <span>Hạn vay P2P tối đa (giây)</span>
               <input type="number" min="300" max="2592000" class="input-text cfg-field" data-path="CCCD_CONFIG.max_due_seconds" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Tỉ lệ Bảo Vệ CCCD chặn được (0.05-1)</span>
+              <input type="number" step="0.05" min="0.05" max="1" class="input-text cfg-field" data-path="CCCD_CONFIG.cccd_shield_block_chance" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Cooldown đổi biệt danh /id alias (giây)</span>
+              <input type="number" min="60" max="86400" class="input-text cfg-field" data-path="CCCD_CONFIG.alias_cooldown_sec" data-kind="int" />
             </label>
           </div>
         </section>
