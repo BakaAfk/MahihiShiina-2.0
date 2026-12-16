@@ -9,10 +9,10 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
-import hashlib
 import json
 from pathlib import Path
 import random
+import secrets
 import sqlite3
 import threading
 import time
@@ -293,6 +293,18 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
     },
 ]
 
+LEGACY_DEFAULT_SHOP_DESCRIPTIONS: dict[str, tuple[str, ...]] = {
+    "rob_shield": (
+        "TỰ ĐỘNG kích hoạt khi có người /rob bạn: chặn cướp và phản phạt 1.5x cho bạn.",
+        "TỰ ĐỘNG kích hoạt khi có người /rob bạn: có 70% chặn cướp và phản phạt 1.5x (30% vỡ khiên).",
+    ),
+    "cccd_shield": (
+        "TỰ ĐỘNG chặn 1 lần bị người khác /tromcccd đem cắm nhà cái.",
+        "TỰ ĐỘNG chặn 1 lần bị người khác /steal_id đem cắm nhà cái.",
+        "TỰ ĐỘNG kích hoạt khi có người /id steal đúng biệt danh: 70% chặn đứng (30% vỡ khiên).",
+    ),
+}
+
 
 class EconomyDB:
     def __init__(self, db_path: str | Path | None = None):
@@ -558,6 +570,27 @@ class EconomyDB:
                 WHERE effect_code = 'mute_special_30m' AND name = 'Vé Câm Nín 30 Phút'
                 """
             )
+            self._sync_legacy_default_shop_descriptions(conn)
+
+    @staticmethod
+    def _sync_legacy_default_shop_descriptions(conn: sqlite3.Connection, guild_id: str | None = None) -> None:
+        """Update untouched legacy default descriptions to current defaults while preserving admin edits."""
+        current_defaults = {entry["effect_code"]: entry["description"] for entry in DEFAULT_SHOP_CATALOG}
+        for code, legacy_descs in LEGACY_DEFAULT_SHOP_DESCRIPTIONS.items():
+            new_desc = current_defaults.get(code)
+            if not new_desc or not legacy_descs:
+                continue
+            placeholders = ", ".join("?" for _ in legacy_descs)
+            if guild_id is not None:
+                conn.execute(
+                    f"UPDATE shop_items SET description = ? WHERE guild_id = ? AND effect_code = ? AND description IN ({placeholders})",
+                    (new_desc, guild_id, code, *legacy_descs),
+                )
+            else:
+                conn.execute(
+                    f"UPDATE shop_items SET description = ? WHERE effect_code = ? AND description IN ({placeholders})",
+                    (new_desc, code, *legacy_descs),
+                )
 
     def _ensure_wallet_row(self, conn: sqlite3.Connection, gid: str, uid: str, now: int) -> sqlite3.Row:
         row = conn.execute(
@@ -2298,6 +2331,7 @@ class EconomyDB:
         now = int(time.time())
         added = 0
         with self._lock, self._connect(write=True) as conn:
+            self._sync_legacy_default_shop_descriptions(conn, gid)
             existing_codes = {
                 r["effect_code"]
                 for r in conn.execute(
@@ -3901,30 +3935,40 @@ class EconomyDB:
         "thái dương",
     )
 
-    @classmethod
-    def _default_secret_alias(cls, gid: str, uid: str) -> str:
-        digest = hashlib.sha256(f"{gid}:{uid}:cccd_alias_v1".encode("utf-8")).digest()
-        idx = int.from_bytes(digest[:4], "big") % len(cls._SECRET_ALIAS_POOL)
-        return cls._SECRET_ALIAS_POOL[idx]
+    def _ensure_cccd_alias_sync(self, gid: str, uid: str) -> tuple[str, bool, int]:
+        """Return (alias, is_custom, last_alias_ts), randomly choosing and persisting a default alias once if unset."""
+        with self._lock:
+            with self._connect(write=False) as conn:
+                row = conn.execute(
+                    "SELECT cccd_alias, last_alias_ts FROM wallets WHERE guild_id = ? AND user_id = ?",
+                    (gid, uid),
+                ).fetchone()
+                if row is not None and row["cccd_alias"] and str(row["cccd_alias"]).strip():
+                    last_ts = int(row["last_alias_ts"] or 0)
+                    return str(row["cccd_alias"]).strip(), last_ts > 0, last_ts
+
+            now = int(time.time())
+            with self._connect(write=True) as conn:
+                w_row = self._ensure_wallet_row(conn, gid, uid, now)
+                if w_row["cccd_alias"] and str(w_row["cccd_alias"]).strip():
+                    last_ts = int(w_row["last_alias_ts"] or 0)
+                    return str(w_row["cccd_alias"]).strip(), last_ts > 0, last_ts
+                chosen = secrets.choice(self._SECRET_ALIAS_POOL)
+                conn.execute(
+                    "UPDATE wallets SET cccd_alias = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (chosen, now, gid, uid),
+                )
+                last_ts = int(w_row["last_alias_ts"] or 0)
+                return chosen, last_ts > 0, last_ts
 
     def get_cccd_alias(self, guild_id: int | str, user_id: int | str) -> dict[str, Any]:
-        """Return the user's current CCCD alias (custom or deterministic random secret alias)."""
+        """Return the user's persisted CCCD alias (generating & storing a random one once if unset)."""
         gid, uid = str(guild_id), str(user_id)
-        with self._lock, self._connect(write=False) as conn:
-            row = conn.execute(
-                "SELECT cccd_alias, last_alias_ts FROM wallets WHERE guild_id = ? AND user_id = ?",
-                (gid, uid),
-            ).fetchone()
-        if row is not None and row["cccd_alias"] and str(row["cccd_alias"]).strip():
-            return {
-                "alias": str(row["cccd_alias"]).strip(),
-                "is_custom": True,
-                "last_alias_ts": int(row["last_alias_ts"] or 0),
-            }
+        alias, is_custom, last_ts = self._ensure_cccd_alias_sync(gid, uid)
         return {
-            "alias": self._default_secret_alias(gid, uid),
-            "is_custom": False,
-            "last_alias_ts": int(row["last_alias_ts"] or 0) if row is not None else 0,
+            "alias": alias,
+            "is_custom": is_custom,
+            "last_alias_ts": last_ts,
         }
 
     def get_cccd_alias_quiz(
@@ -3935,21 +3979,13 @@ class EconomyDB:
         fallback_name: str = "",
         rng: random.Random | None = None,
     ) -> dict[str, Any]:
-        """Build a 3-choice alias quiz for /id steal without ever leaking display_name."""
+        """Build a 3-choice alias quiz for /id steal reading the same persisted alias as /id alias."""
         del fallback_name  # Never leak Discord display_name as the quiz answer
         r = rng or random
         gid, tid = str(guild_id), str(target_id)
+        target_alias, _, _ = self._ensure_cccd_alias_sync(gid, tid)
 
         with self._lock, self._connect(write=False) as conn:
-            t_row = conn.execute(
-                "SELECT cccd_alias FROM wallets WHERE guild_id = ? AND user_id = ?",
-                (gid, tid),
-            ).fetchone()
-            target_alias = (
-                str(t_row["cccd_alias"]).strip()
-                if t_row is not None and t_row["cccd_alias"] and str(t_row["cccd_alias"]).strip()
-                else self._default_secret_alias(gid, tid)
-            )
             other_rows = conn.execute(
                 """
                 SELECT DISTINCT cccd_alias

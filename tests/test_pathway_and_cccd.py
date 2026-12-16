@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 from copy import deepcopy
 from pathlib import Path
 import random
 import tempfile
+import time
+import types
 import unittest
+from unittest.mock import AsyncMock, patch
 
 import config
-from cogs.Economy.economy import parse_due_duration_seconds
+from cogs.Economy.economy import EconomyCommands, StealIdAliasQuizView, parse_due_duration_seconds
+from cogs.Economy.shop import ShopCommands
 from utils.economy_db import CooldownError, EconomyDB, EconomyError, InsufficientFundsError
 from utils.pathway_data import (
     JOBS,
@@ -380,6 +385,191 @@ class TestPathwayAndCccdDB(unittest.TestCase):
         self.assertEqual(self.db.get_wallet(self.gid, debtor)["balance"], 500)
         self.assertEqual(self.db.get_wallet(self.gid, lender)["balance"], 10500)
         self.assertIsNone(self.db.get_cccd_loan(self.gid, debtor))
+
+    def test_random_persisted_default_alias_shared_between_alias_and_quiz(self):
+        # Two different DBs with the exact same (guild_id, user_id) must store whatever random alias
+        # was picked once on first access, rather than deterministically hashing public IDs.
+        db2 = EconomyDB(Path(self._tmpdir.name) / "economy_second.db")
+        uid = 777
+
+        with patch("utils.economy_db.secrets.choice", side_effect=["hột vịt", "sương mù"]):
+            quiz1 = self.db.get_cccd_alias_quiz(self.gid, uid, fallback_name="Public Name", rng=random.Random(1))
+            info2 = db2.get_cccd_alias(self.gid, uid)
+
+        self.assertEqual(quiz1["target_alias"], "hột vịt")
+        self.assertEqual(info2["alias"], "sương mù")
+        self.assertNotEqual(quiz1["target_alias"], info2["alias"])
+
+        # Subsequent /id alias and /id steal reads on the first DB must return the persisted "hột vịt"
+        info1 = self.db.get_cccd_alias(self.gid, uid)
+        self.assertEqual(info1["alias"], "hột vịt")
+        self.assertFalse(info1["is_custom"])
+        quiz1_again = self.db.get_cccd_alias_quiz(self.gid, uid, rng=random.Random(2))
+        self.assertEqual(quiz1_again["target_alias"], "hột vịt")
+
+        # Auto-persisting a default alias must NOT put the user on cooldown for their first custom /id alias
+        custom = self.db.set_cccd_alias(self.gid, uid, "nhã nhã", cooldown_sec=7200, now_override=5000)
+        self.assertEqual(custom["alias"], "nhã nhã")
+        self.assertTrue(self.db.get_cccd_alias(self.gid, uid)["is_custom"])
+
+    def test_id_steal_concurrent_session_guard_and_send_failure_cleanup(self):
+        thief_id, victim_id, poor_id = 801, 802, 803
+        self.db.credit(self.gid, victim_id, 5000)
+
+        bot = types.SimpleNamespace(get_cog=lambda _name: None)
+        cog = EconomyCommands(bot)
+        cog.db = self.db
+
+        def _make_user(uid: int, name: str):
+            return types.SimpleNamespace(
+                id=uid,
+                bot=False,
+                mention=f"<@{uid}>",
+                display_name=name,
+                display_avatar=types.SimpleNamespace(url="https://example.com/a.png"),
+            )
+
+        thief = _make_user(thief_id, "ThiefUser")
+        victim = _make_user(victim_id, "VictimUser")
+        poor_target = _make_user(poor_id, "PoorUser")
+
+        def _make_inter(send_side_effect):
+            return types.SimpleNamespace(
+                guild=types.SimpleNamespace(id=self.gid, name="TestGuild"),
+                author=thief,
+                response=types.SimpleNamespace(
+                    is_done=lambda: False,
+                    send_message=AsyncMock(side_effect=send_side_effect),
+                ),
+                original_message=AsyncMock(return_value=None),
+            )
+
+        async def _run_cases():
+            # Case 1: Init failure (target too poor) must release session reservation
+            err_payloads: list[dict] = []
+            inter_poor = _make_inter(lambda **kw: err_payloads.append(kw))
+            await cog._run_id_steal(inter_poor, poor_target)
+            self.assertNotIn((self.gid, thief_id), cog._active_steal_sessions)
+            self.assertEqual(len(err_payloads), 1)
+
+            # Case 2: Discord rejecting send_message must NOT leave user permanently stuck
+            def _raise_discord_error(**_kw):
+                raise RuntimeError("Discord HTTP 500")
+
+            inter_fail = _make_inter(_raise_discord_error)
+            with self.assertRaises(RuntimeError):
+                await cog._run_id_steal(inter_fail, victim)
+            self.assertNotIn((self.gid, thief_id), cog._active_steal_sessions)
+
+            # Case 3: Two concurrent /id steal calls from the same user -> only ONE opens a quiz
+            orig_check = self.db.check_steal_cccd_ready
+
+            def _slow_check(*args, **kwargs):
+                time.sleep(0.05)
+                return orig_check(*args, **kwargs)
+
+            sent_1: list[dict] = []
+            sent_2: list[dict] = []
+            inter_1 = _make_inter(lambda **kw: sent_1.append(kw))
+            inter_2 = _make_inter(lambda **kw: sent_2.append(kw))
+
+            with patch.object(self.db, "check_steal_cccd_ready", side_effect=_slow_check):
+                await asyncio.gather(
+                    cog._run_id_steal(inter_1, victim),
+                    cog._run_id_steal(inter_2, victim),
+                )
+
+            all_sent = sent_1 + sent_2
+            self.assertEqual(len(all_sent), 2)
+            quiz_msgs = [m for m in all_sent if isinstance(m.get("view"), StealIdAliasQuizView)]
+            reject_msgs = [m for m in all_sent if "view" not in m]
+            self.assertEqual(len(quiz_msgs), 1)
+            self.assertEqual(len(reject_msgs), 1)
+            self.assertIn("chưa hoàn thành", reject_msgs[0]["embed"].description)
+            self.assertIn((self.gid, thief_id), cog._active_steal_sessions)
+
+            # Clean up active view timer before loop exits
+            quiz_view = quiz_msgs[0]["view"]
+            quiz_view._release_session()
+            quiz_view.stop()
+
+        asyncio.run(_run_cases())
+
+    def test_legacy_shield_descriptions_migrated_and_shop_view_pathway_switch_tag(self):
+        gid_default = 9101
+        gid_custom = 9102
+        self.db.seed_default_shop_items(gid_default)
+        self.db.seed_default_shop_items(gid_custom)
+
+        # Simulate pre-existing legacy default descriptions on gid_default, and admin-edited description on gid_custom
+        items_def = {it["effect_code"]: it for it in self.db.list_shop_items(gid_default)}
+        self.db.update_shop_item(
+            gid_default,
+            items_def["rob_shield"]["id"],
+            description="TỰ ĐỘNG kích hoạt khi có người /rob bạn: chặn cướp và phản phạt 1.5x cho bạn.",
+        )
+        self.db.update_shop_item(
+            gid_default,
+            items_def["cccd_shield"]["id"],
+            description="TỰ ĐỘNG chặn 1 lần bị người khác /steal_id đem cắm nhà cái.",
+        )
+
+        items_cus = {it["effect_code"]: it for it in self.db.list_shop_items(gid_custom)}
+        self.db.update_shop_item(
+            gid_custom,
+            items_cus["rob_shield"]["id"],
+            description="Khiên VIP đã được Admin chỉnh sửa riêng.",
+        )
+
+        # Calling seed_default_shop_items (or reopening EconomyDB) must migrate untouched legacy defaults
+        # while keeping admin-edited descriptions intact!
+        self.assertEqual(self.db.seed_default_shop_items(gid_default), 0)
+        self.assertEqual(self.db.seed_default_shop_items(gid_custom), 0)
+
+        after_def = {it["effect_code"]: it for it in self.db.list_shop_items(gid_default)}
+        self.assertNotIn("chặn 1 lần", after_def["cccd_shield"]["description"])
+        self.assertNotIn("/steal_id", after_def["cccd_shield"]["description"])
+        self.assertIn("tỉ lệ chặn theo cấu hình server", after_def["rob_shield"]["description"])
+        self.assertIn("tỉ lệ chặn theo cấu hình server", after_def["cccd_shield"]["description"])
+
+        after_cus = {it["effect_code"]: it for it in self.db.list_shop_items(gid_custom)}
+        self.assertEqual(after_cus["rob_shield"]["description"], "Khiên VIP đã được Admin chỉnh sửa riêng.")
+
+        # Verify /shop view tags pathway_switch with "/pathway switch" instead of "/use"
+        shop_cog = ShopCommands.__new__(ShopCommands)
+        shop_cog.bot = types.SimpleNamespace(get_cog=lambda _name: None)
+        shop_cog.db = self.db
+
+        sent_shop: list[dict] = []
+
+        async def _run_shop():
+            inter = types.SimpleNamespace(
+                guild=types.SimpleNamespace(id=gid_default, name="ShopGuild"),
+                author=types.SimpleNamespace(
+                    id=1,
+                    display_name="Buyer",
+                    display_avatar=types.SimpleNamespace(url="https://example.com/a.png"),
+                ),
+                response=types.SimpleNamespace(
+                    is_done=lambda: False,
+                    send_message=AsyncMock(side_effect=lambda **kw: sent_shop.append(kw)),
+                ),
+            )
+            await shop_cog._run_shop_view(inter)
+            self.assertEqual(len(sent_shop), 1)
+            paginator = sent_shop[0].get("view")
+            all_fields = [f for emb in paginator.embeds for f in emb.fields]
+            if paginator is not None:
+                paginator.stop()
+
+            sw_field = next(f for f in all_fields if "Thuốc Chuyển Đổi Con Đường" in f.name)
+            self.assertIn("`Dùng bằng /pathway switch`", sw_field.value)
+            self.assertNotIn("`Dùng bằng /use`", sw_field.value)
+
+            cccd_field = next(f for f in all_fields if "Bảo Vệ CCCD" in f.name)
+            self.assertIn("`Tự động kích hoạt`", cccd_field.value)
+
+        asyncio.run(_run_shop())
 
 
 if __name__ == "__main__":

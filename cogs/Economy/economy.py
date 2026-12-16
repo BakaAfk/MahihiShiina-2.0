@@ -400,6 +400,7 @@ class StealIdAliasQuizView(disnake.ui.View):
                 return
             self._resolved = True
             self._release_session()
+            self.stop()
             for item in self.children:
                 item.disabled = True
 
@@ -1581,15 +1582,11 @@ class EconomyCommands(commands.Cog):
         view = BorrowIdLenderView(self.db, inter.guild.id, inter.author, lender, amt, cccd_cfg)
         await inter.response.send_message(content=lender.mention, embed=embed, view=view)
 
-    @id_group.sub_command(
-        name="steal",
-        description="Đoán đúng biệt danh CCCD (1 trong 3) để có cơ hội trộm CCCD đem cắm nhà cái",
-    )
-    async def id_steal(
+    async def _run_id_steal(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        member: disnake.Member = commands.Param(description="Mục tiêu muốn trộm CCCD"),
-    ):
+        member: disnake.Member,
+    ) -> None:
         if not await self._ensure_enabled(inter):
             return
         if member.bot or member.id == inter.author.id:
@@ -1601,62 +1598,85 @@ class EconomyCommands(commands.Cog):
             await send_error(inter, "Bạn đang có một lượt đoán biệt danh `/id steal` chưa hoàn thành.")
             return
 
-        cccd_cfg = config.get_setting("CCCD_CONFIG", {}) or {}
-        try:
-            await asyncio.to_thread(
-                self.db.check_steal_cccd_ready,
-                inter.guild.id,
-                inter.author.id,
-                member.id,
-                cooldown_sec=int(cccd_cfg.get("steal_cooldown_sec", 7200)),
-                rate_pct=int(cccd_cfg.get("pawn_pct", 10)),
-                min_payout=int(cccd_cfg.get("min_payout", 10)),
-            )
-        except CooldownError as exc:
-            await inter.response.send_message(
-                embed=warning_embed(
-                    "Đang hồi chiêu /id steal",
-                    f"Bạn vừa đi trộm CCCD gần đây. Hãy thử lại sau **{format_duration(exc.remaining_seconds)}**.",
-                    requester=inter.author,
-                ),
-                ephemeral=True,
-            )
-            return
-        except EconomyError as exc:
-            await send_error(inter, str(exc))
-            return
-
-        quiz = await asyncio.to_thread(
-            self.db.get_cccd_alias_quiz,
-            inter.guild.id,
-            member.id,
-            fallback_name=member.display_name,
-        )
+        # Reserve immediately before the first await so concurrent calls cannot open two quizzes
         self._active_steal_sessions.add(session_key)
-        view = StealIdAliasQuizView(
-            self,
-            inter.guild.id,
-            inter.author,
-            member,
-            target_alias=quiz["target_alias"],
-            choices=quiz["choices"],
-            cccd_cfg=cccd_cfg,
-        )
-        embed = make_embed(
-            title="Xác minh biệt danh để trộm CCCD",
-            description=(
-                f"{inter.author.mention} đang tiếp cận ví của {member.mention}.\n\n"
-                f"Chọn đúng **biệt danh CCCD** của {member.mention} trong 3 đáp án bên dưới trong vòng **20 giây** "
-                f"để có cơ hội trộm CCCD đem cắm nhà cái!"
-            ),
-            color=Theme.WARNING,
-            requester=inter.author,
-        )
-        await inter.response.send_message(embed=embed, view=view)
+        quiz_sent = False
+        view: StealIdAliasQuizView | None = None
+        try:
+            cccd_cfg = config.get_setting("CCCD_CONFIG", {}) or {}
+            try:
+                await asyncio.to_thread(
+                    self.db.check_steal_cccd_ready,
+                    inter.guild.id,
+                    inter.author.id,
+                    member.id,
+                    cooldown_sec=int(cccd_cfg.get("steal_cooldown_sec", 7200)),
+                    rate_pct=int(cccd_cfg.get("pawn_pct", 10)),
+                    min_payout=int(cccd_cfg.get("min_payout", 10)),
+                )
+            except CooldownError as exc:
+                await inter.response.send_message(
+                    embed=warning_embed(
+                        "Đang hồi chiêu /id steal",
+                        f"Bạn vừa đi trộm CCCD gần đây. Hãy thử lại sau **{format_duration(exc.remaining_seconds)}**.",
+                        requester=inter.author,
+                    ),
+                    ephemeral=True,
+                )
+                return
+            except EconomyError as exc:
+                await send_error(inter, str(exc))
+                return
+
+            quiz = await asyncio.to_thread(
+                self.db.get_cccd_alias_quiz,
+                inter.guild.id,
+                member.id,
+                fallback_name=member.display_name,
+            )
+            view = StealIdAliasQuizView(
+                self,
+                inter.guild.id,
+                inter.author,
+                member,
+                target_alias=quiz["target_alias"],
+                choices=quiz["choices"],
+                cccd_cfg=cccd_cfg,
+            )
+            embed = make_embed(
+                title="Xác minh biệt danh để trộm CCCD",
+                description=(
+                    f"{inter.author.mention} đang tiếp cận ví của {member.mention}.\n\n"
+                    f"Chọn đúng **biệt danh CCCD** của {member.mention} trong 3 đáp án bên dưới trong vòng **20 giây** "
+                    f"để có cơ hội trộm CCCD đem cắm nhà cái!"
+                ),
+                color=Theme.WARNING,
+                requester=inter.author,
+            )
+            await inter.response.send_message(embed=embed, view=view)
+            quiz_sent = True
+        finally:
+            if not quiz_sent:
+                if view is not None:
+                    view._resolved = True
+                    view.stop()
+                self._active_steal_sessions.discard(session_key)
+
         try:
             view.message = await inter.original_message()
         except Exception:
             pass
+
+    @id_group.sub_command(
+        name="steal",
+        description="Đoán đúng biệt danh CCCD (1 trong 3) để có cơ hội trộm CCCD đem cắm nhà cái",
+    )
+    async def id_steal(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        member: disnake.Member = commands.Param(description="Mục tiêu muốn trộm CCCD"),
+    ):
+        await self._run_id_steal(inter, member)
 
     @id_group.sub_command(
         name="redeem",

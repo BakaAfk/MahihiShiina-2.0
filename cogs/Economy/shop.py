@@ -310,8 +310,7 @@ class ShopCommands(commands.Cog):
     async def shop_group(self, inter: disnake.ApplicationCommandInteraction):
         pass
 
-    @shop_group.sub_command(name="view", description="Xem danh sách vật phẩm & Role đang mở bán")
-    async def shop_view(self, inter: disnake.ApplicationCommandInteraction):
+    async def _run_shop_view(self, inter: disnake.ApplicationCommandInteraction) -> None:
         if not await self._ensure_enabled(inter):
             return
         items = await asyncio.to_thread(self.db.list_shop_items, inter.guild.id)
@@ -341,7 +340,12 @@ class ShopCommands(commands.Cog):
                     tag = f"Role <@&{item['role_id']}>"
                 elif item["item_type"] == "powerup":
                     ecode = item.get("effect_code") or ""
-                    tag = "Tự động kích hoạt" if ecode in passive_codes else "Dùng bằng /use"
+                    if ecode in passive_codes:
+                        tag = "Tự động kích hoạt"
+                    elif ecode == "pathway_switch":
+                        tag = "Dùng bằng /pathway switch"
+                    else:
+                        tag = "Dùng bằng /use"
                 else:
                     tag = "Vật phẩm"
                 stock_txt = "Vô hạn" if item["stock"] < 0 else f"Còn {item['stock']}"
@@ -357,6 +361,10 @@ class ShopCommands(commands.Cog):
             await inter.response.send_message(embed=embeds[0])
         else:
             await inter.response.send_message(embed=embeds[0], view=EmbedPaginatorView(embeds, author_id=inter.author.id))
+
+    @shop_group.sub_command(name="view", description="Xem danh sách vật phẩm & Role đang mở bán")
+    async def shop_view(self, inter: disnake.ApplicationCommandInteraction):
+        await self._run_shop_view(inter)
 
     @shop_group.sub_command(name="buy", description="Mua vật phẩm, Power-up hoặc Role từ cửa hàng")
     async def shop_buy(
