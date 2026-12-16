@@ -535,6 +535,7 @@ class EconomyDB:
                     sequence_num INTEGER,
                     digestion INTEGER NOT NULL DEFAULT 0,
                     materials INTEGER NOT NULL DEFAULT 0,
+                    ritual_seals INTEGER NOT NULL DEFAULT 0,
                     stash_json TEXT NOT NULL DEFAULT '[]',
                     seen_intro INTEGER NOT NULL DEFAULT 0,
                     potion_pity INTEGER NOT NULL DEFAULT 0,
@@ -547,6 +548,38 @@ class EconomyDB:
 
                 CREATE INDEX IF NOT EXISTS idx_pathways_guild_rank
                     ON user_pathways (guild_id, sequence_num ASC, digestion DESC);
+
+                CREATE TABLE IF NOT EXISTS user_boss_progress (
+                    guild_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    daily_date TEXT NOT NULL DEFAULT '',
+                    tickets_used INTEGER NOT NULL DEFAULT 0,
+                    win_pity INTEGER NOT NULL DEFAULT 0,
+                    total_wins INTEGER NOT NULL DEFAULT 0,
+                    last_create_ts INTEGER NOT NULL DEFAULT 0,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (guild_id, user_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS active_raids (
+                    raid_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    guild_id TEXT NOT NULL,
+                    channel_id TEXT NOT NULL,
+                    message_id TEXT,
+                    host_id TEXT NOT NULL,
+                    boss_id TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'lobby',
+                    fee_per_player INTEGER NOT NULL DEFAULT 0,
+                    participant_ids_json TEXT NOT NULL DEFAULT '[]',
+                    actions_json TEXT NOT NULL DEFAULT '{}',
+                    state_json TEXT,
+                    deadline_ts REAL NOT NULL DEFAULT 0,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_active_raids_status_guild
+                    ON active_raids (status, guild_id);
 
                 CREATE TABLE IF NOT EXISTS cccd_loans (
                     guild_id TEXT NOT NULL,
@@ -574,6 +607,9 @@ class EconomyDB:
                 conn.execute("ALTER TABLE wallets ADD COLUMN cccd_alias TEXT")
             if "last_alias_ts" not in w_cols:
                 conn.execute("ALTER TABLE wallets ADD COLUMN last_alias_ts INTEGER NOT NULL DEFAULT 0")
+            p_cols = {r["name"] for r in conn.execute("PRAGMA table_info(user_pathways)").fetchall()}
+            if "ritual_seals" not in p_cols:
+                conn.execute("ALTER TABLE user_pathways ADD COLUMN ritual_seals INTEGER NOT NULL DEFAULT 0")
             cccd_cols = {r["name"] for r in conn.execute("PRAGMA table_info(cccd_loans)").fetchall()}
             if "lender_id" not in cccd_cols:
                 conn.execute("ALTER TABLE cccd_loans ADD COLUMN lender_id TEXT")
@@ -3345,6 +3381,31 @@ class EconomyDB:
             "modifiers": compute_modifiers(active_codes),
         }
 
+    def _add_cultivation_exp_locked(
+        self,
+        conn: sqlite3.Connection,
+        gid: str,
+        uid: str,
+        base_exp: int,
+        now: int,
+        *,
+        extra_pct: int = 0,
+    ) -> dict[str, Any]:
+        base = max(0, int(base_exp))
+        if base <= 0:
+            return {"added_exp": 0, "exp": 0, "realm_idx": 0}
+        global_mult = float(config.get_nested("CULTIVATION_CONFIG.exp_multiplier", 1.0) or 1.0)
+        c_row = self._ensure_cultivation_row(conn, gid, uid, now)
+        mods = self._compute_modifiers_locked(conn, gid, uid, now)
+        total_pct = int(mods.get("exp_pct", 0)) + max(0, int(extra_pct))
+        added = max(1, int(round(base * global_mult * (1.0 + total_pct / 100.0))))
+        new_exp = int(c_row["exp"]) + added
+        conn.execute(
+            "UPDATE user_cultivation SET exp = ?, last_exp_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+            (new_exp, now, now, gid, uid),
+        )
+        return {"added_exp": added, "exp": new_exp, "realm_idx": int(c_row["realm_idx"])}
+
     def add_cultivation_exp(
         self,
         guild_id: int | str,
@@ -3358,18 +3419,8 @@ class EconomyDB:
             return {"added_exp": 0, "exp": 0, "realm_idx": 0}
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
-        global_mult = float(config.get_nested("CULTIVATION_CONFIG.exp_multiplier", 1.0) or 1.0)
         with self._lock, self._connect(write=True) as conn:
-            c_row = self._ensure_cultivation_row(conn, gid, uid, now)
-            mods = self._compute_modifiers_locked(conn, gid, uid, now)
-            total_pct = int(mods.get("exp_pct", 0)) + max(0, int(extra_pct))
-            added = max(1, int(round(base * global_mult * (1.0 + total_pct / 100.0))))
-            new_exp = int(c_row["exp"]) + added
-            conn.execute(
-                "UPDATE user_cultivation SET exp = ?, last_exp_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
-                (new_exp, now, now, gid, uid),
-            )
-            return {"added_exp": added, "exp": new_exp, "realm_idx": int(c_row["realm_idx"])}
+            return self._add_cultivation_exp_locked(conn, gid, uid, base, now, extra_pct=extra_pct)
 
     def save_innate_destinies(
         self,
@@ -4480,6 +4531,7 @@ class EconomyDB:
                 "sequence_num": None,
                 "digestion": 0,
                 "materials": 0,
+                "ritual_seals": 0,
                 "stash": [],
                 "seen_intro": False,
                 "potion_pity": 0,
@@ -4489,12 +4541,14 @@ class EconomyDB:
             }
         pid = row["pathway_id"]
         seq = int(row["sequence_num"]) if row["sequence_num"] is not None else None
+        seals = int(row["ritual_seals"] or 0) if "ritual_seals" in row.keys() else 0
         return {
             "job_id": row["job_id"],
             "pathway_id": pid,
             "sequence_num": seq,
             "digestion": int(row["digestion"]),
             "materials": int(row["materials"]),
+            "ritual_seals": seals,
             "stash": cls._parse_stash(row["stash_json"]),
             "seen_intro": bool(row["seen_intro"]),
             "potion_pity": int(row["potion_pity"]),
@@ -4734,9 +4788,11 @@ class EconomyDB:
         user_id: int | str,
         *,
         lose_control_penalty: int = LOSE_CONTROL_DIGESTION_PENALTY,
+        seal_bonus_pct: int = 5,
+        max_ritual_seals: int = 3,
         rng: random.Random | None = None,
     ) -> dict[str, Any]:
-        """Attempt breakthrough from current Sequence to Sequence - 1 with decreasing max caps."""
+        """Attempt breakthrough from current Sequence to Sequence - 1 with decreasing max caps & ritual seals."""
         r = rng or random
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
@@ -4753,18 +4809,26 @@ class EconomyDB:
             needed = SEQUENCE_RULES[next_seq]["materials_needed"]
             materials = int(row["materials"])
             digestion = int(row["digestion"])
+            raw_seals = int(row["ritual_seals"] or 0) if "ritual_seals" in row.keys() else 0
+            seals_used = max(0, min(max(0, int(max_ritual_seals)), raw_seals))
             if materials < needed:
                 raise EconomyError(
                     f"Cần **{needed}** Đặc Tính Phi Phàm để đột phá Danh Sách {next_seq} (bạn mới có **{materials}**)."
                 )
 
-            chance_pct = compute_breakthrough_chance(next_seq, digestion)
+            chance_pct = compute_breakthrough_chance(
+                next_seq,
+                digestion,
+                ritual_seals=seals_used,
+                seal_bonus_pct=seal_bonus_pct,
+                max_ritual_seals=max_ritual_seals,
+            )
             success = (r.random() * 100.0) < chance_pct
             if success:
                 conn.execute(
                     """
                     UPDATE user_pathways
-                    SET sequence_num = ?, digestion = 0, materials = ?, material_pity = 0, updated_at = ?
+                    SET sequence_num = ?, digestion = 0, materials = ?, material_pity = 0, ritual_seals = 0, updated_at = ?
                     WHERE guild_id = ? AND user_id = ?
                     """,
                     (next_seq, materials - needed, now, gid, uid),
@@ -4781,15 +4845,19 @@ class EconomyDB:
                     "old_seq": cur_seq,
                     "new_seq": next_seq,
                     "materials_spent": needed,
+                    "seals_used": seals_used,
+                    "effective_penalty": 0,
                     "profile": self._format_pathway_row(updated),
                 }
 
-            new_dig = max(0, digestion - max(0, int(lose_control_penalty)))
+            base_pen = max(0, int(lose_control_penalty))
+            eff_penalty = (base_pen // 2) if seals_used > 0 else base_pen
+            new_dig = max(0, digestion - eff_penalty)
             new_mat = max(0, materials - 1)
             conn.execute(
                 """
                 UPDATE user_pathways
-                SET digestion = ?, materials = ?, updated_at = ?
+                SET digestion = ?, materials = ?, ritual_seals = 0, updated_at = ?
                 WHERE guild_id = ? AND user_id = ?
                 """,
                 (new_dig, new_mat, now, gid, uid),
@@ -4806,6 +4874,8 @@ class EconomyDB:
                 "old_seq": cur_seq,
                 "new_seq": cur_seq,
                 "materials_spent": 1,
+                "seals_used": seals_used,
+                "effective_penalty": eff_penalty,
                 "profile": self._format_pathway_row(updated),
             }
 
@@ -4839,6 +4909,827 @@ class EconomyDB:
                 }
             )
         return out
+
+    # ------------------------------------------------------------------
+    # Co-op Beyonder Boss Raid persistence, daily tickets & crash recovery
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _today_vn_str(now_ts: int | float | None = None) -> str:
+        ts = float(now_ts if now_ts is not None else time.time())
+        return datetime.fromtimestamp(ts, tz=VN_TZ).strftime("%Y-%m-%d")
+
+    def _ensure_boss_progress_row(
+        self,
+        conn: sqlite3.Connection,
+        gid: str,
+        uid: str,
+        now: int,
+    ) -> sqlite3.Row:
+        today = self._today_vn_str(now)
+        row = conn.execute(
+            "SELECT * FROM user_boss_progress WHERE guild_id = ? AND user_id = ?",
+            (gid, uid),
+        ).fetchone()
+        if row is None:
+            conn.execute(
+                """
+                INSERT INTO user_boss_progress (
+                    guild_id, user_id, daily_date, tickets_used, win_pity, total_wins, last_create_ts, updated_at
+                ) VALUES (?, ?, ?, 0, 0, 0, 0, ?)
+                """,
+                (gid, uid, today, now),
+            )
+        elif row["daily_date"] != today:
+            conn.execute(
+                """
+                UPDATE user_boss_progress
+                SET daily_date = ?, tickets_used = 0, updated_at = ?
+                WHERE guild_id = ? AND user_id = ?
+                """,
+                (today, now, gid, uid),
+            )
+        return conn.execute(
+            "SELECT * FROM user_boss_progress WHERE guild_id = ? AND user_id = ?",
+            (gid, uid),
+        ).fetchone()
+
+    @staticmethod
+    def _parse_json_list(raw: str | None) -> list[str]:
+        if not raw:
+            return []
+        try:
+            data = json.loads(raw)
+            if isinstance(data, list):
+                return [str(x) for x in data]
+        except Exception:
+            pass
+        return []
+
+    @staticmethod
+    def _parse_json_dict(raw: str | None) -> dict[str, Any]:
+        if not raw:
+            return {}
+        try:
+            data = json.loads(raw)
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+        return {}
+
+    @classmethod
+    def _format_raid_row(cls, row: sqlite3.Row | None) -> dict[str, Any] | None:
+        if row is None:
+            return None
+        return {
+            "raid_id": int(row["raid_id"]),
+            "guild_id": str(row["guild_id"]),
+            "channel_id": str(row["channel_id"]),
+            "message_id": str(row["message_id"]) if row["message_id"] else None,
+            "host_id": str(row["host_id"]),
+            "boss_id": str(row["boss_id"]),
+            "status": str(row["status"]),
+            "fee_per_player": int(row["fee_per_player"]),
+            "participant_ids": cls._parse_json_list(row["participant_ids_json"]),
+            "actions": cls._parse_json_dict(row["actions_json"]),
+            "state": cls._parse_json_dict(row["state_json"]) if row["state_json"] else None,
+            "deadline_ts": float(row["deadline_ts"]),
+            "created_at": int(row["created_at"]),
+            "updated_at": int(row["updated_at"]),
+        }
+
+    def _user_has_open_raid_locked(
+        self,
+        conn: sqlite3.Connection,
+        gid: str,
+        uid: str,
+    ) -> sqlite3.Row | None:
+        rows = conn.execute(
+            """
+            SELECT raid_id, channel_id, status, participant_ids_json
+            FROM active_raids
+            WHERE guild_id = ? AND status IN ('lobby', 'active')
+            """,
+            (gid,),
+        ).fetchall()
+        for r in rows:
+            if uid in self._parse_json_list(r["participant_ids_json"]):
+                return r
+        return None
+
+    def _channel_has_open_raid_locked(self, conn: sqlite3.Connection, cid: str) -> sqlite3.Row | None:
+        return conn.execute(
+            """
+            SELECT raid_id, status, host_id
+            FROM active_raids
+            WHERE channel_id = ? AND status IN ('lobby', 'active')
+            LIMIT 1
+            """,
+            (cid,),
+        ).fetchone()
+
+    def get_boss_player_status(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        *,
+        daily_limit: int = 3,
+    ) -> dict[str, Any]:
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        lim = max(1, int(daily_limit))
+        with self._lock, self._connect(write=True) as conn:
+            prog = self._ensure_boss_progress_row(conn, gid, uid, now)
+            p_row = conn.execute(
+                "SELECT * FROM user_pathways WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchone()
+            open_raid = self._user_has_open_raid_locked(conn, gid, uid)
+            used = int(prog["tickets_used"])
+            return {
+                "daily_date": str(prog["daily_date"]),
+                "tickets_used": used,
+                "tickets_limit": lim,
+                "tickets_remaining": max(0, lim - used),
+                "win_pity": int(prog["win_pity"]),
+                "total_wins": int(prog["total_wins"]),
+                "last_create_ts": int(prog["last_create_ts"]),
+                "open_raid_id": int(open_raid["raid_id"]) if open_raid is not None else None,
+                "open_raid_channel_id": str(open_raid["channel_id"]) if open_raid is not None else None,
+                "profile": self._format_pathway_row(p_row),
+            }
+
+    def get_raid_participant_profiles(
+        self,
+        guild_id: int | str,
+        user_ids: list[int | str],
+    ) -> dict[str, dict[str, Any]]:
+        gid = str(guild_id)
+        uids = [str(u) for u in user_ids]
+        if not uids:
+            return {}
+        placeholders = ", ".join("?" for _ in uids)
+        with self._lock, self._connect(write=False) as conn:
+            rows = conn.execute(
+                f"SELECT * FROM user_pathways WHERE guild_id = ? AND user_id IN ({placeholders})",
+                (gid, *uids),
+            ).fetchall()
+        by_uid = {str(r["user_id"]): self._format_pathway_row(r) for r in rows}
+        return {u: by_uid.get(u, self._format_pathway_row(None)) for u in uids}
+
+    def create_boss_raid(
+        self,
+        guild_id: int | str,
+        channel_id: int | str,
+        host_id: int | str,
+        boss_id: str,
+        *,
+        fee: int,
+        daily_limit: int = 3,
+        create_cooldown_sec: int = 45,
+        initial_status: str = "lobby",
+        state_dict: dict[str, Any] | None = None,
+        deadline_ts: float = 0.0,
+    ) -> dict[str, Any]:
+        if initial_status not in ("lobby", "active"):
+            raise ValueError(f"initial_status không hợp lệ: {initial_status}")
+        gid, cid, hid = str(guild_id), str(channel_id), str(host_id)
+        now = int(time.time())
+        cost = max(0, int(fee))
+        lim = max(1, int(daily_limit))
+        cd = max(0, int(create_cooldown_sec))
+
+        with self._lock, self._connect(write=True) as conn:
+            ch_open = self._channel_has_open_raid_locked(conn, cid)
+            if ch_open is not None:
+                raise EconomyError("Kênh này đang có một sảnh hoặc trận đánh Boss chưa kết thúc.")
+            u_open = self._user_has_open_raid_locked(conn, gid, hid)
+            if u_open is not None:
+                raise EconomyError(
+                    f"Bạn đang tham gia một trận Boss khác ở kênh <#{u_open['channel_id']}>. Hãy hoàn tất hoặc rời sảnh đó trước."
+                )
+
+            p_row = self._ensure_pathway_row(conn, gid, hid, now)
+            if not p_row["pathway_id"] or p_row["sequence_num"] is None:
+                raise EconomyError(
+                    "Chỉ **Phi Phàm Nhân** mới có thể khiêu chiến Boss. Hãy đi `/work` tìm Ma Dược và dùng `/pathway awaken` trước."
+                )
+
+            prog = self._ensure_boss_progress_row(conn, gid, hid, now)
+            if int(prog["tickets_used"]) >= lim:
+                raise EconomyError(
+                    f"Bạn đã dùng hết **{lim}/{lim}** vé thắng Boss hôm nay. Vé sẽ hồi lại vào **00:00 (GMT+7)**."
+                )
+            elapsed = now - int(prog["last_create_ts"])
+            if cd > 0 and elapsed < cd:
+                raise EconomyError(
+                    f"Bạn vừa mở trận Boss gần đây. Vui lòng chờ thêm **{cd - elapsed}s** trước khi tạo trận mới."
+                )
+
+            w_row = self._ensure_wallet_row(conn, gid, hid, now)
+            bal = int(w_row["balance"])
+            if bal < cost:
+                raise InsufficientFundsError(bal, cost, f"Không đủ tiền mặt để mở nghi thức Boss ({bal:,}/{cost:,}).")
+
+            new_bal = bal - cost
+            if cost > 0:
+                conn.execute(
+                    "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (new_bal, now, gid, hid),
+                )
+                self._insert_tx(
+                    conn,
+                    gid=gid,
+                    uid=hid,
+                    delta=-cost,
+                    balance_after=new_bal,
+                    tx_type="boss_raid_fee",
+                    source=boss_id,
+                    meta={"mode": initial_status},
+                    now=now,
+                )
+
+            conn.execute(
+                "UPDATE user_boss_progress SET last_create_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (now, now, gid, hid),
+            )
+            cur = conn.execute(
+                """
+                INSERT INTO active_raids (
+                    guild_id, channel_id, message_id, host_id, boss_id, status,
+                    fee_per_player, participant_ids_json, actions_json, state_json,
+                    deadline_ts, created_at, updated_at
+                ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?)
+                """,
+                (
+                    gid,
+                    cid,
+                    hid,
+                    boss_id,
+                    initial_status,
+                    cost,
+                    json.dumps([hid]),
+                    json.dumps(state_dict, ensure_ascii=False) if state_dict is not None else None,
+                    float(deadline_ts),
+                    now,
+                    now,
+                ),
+            )
+            raid_id = int(cur.lastrowid)
+            raid_row = conn.execute("SELECT * FROM active_raids WHERE raid_id = ?", (raid_id,)).fetchone()
+            return {
+                "raid": self._format_raid_row(raid_row),
+                "host_profile": self._format_pathway_row(p_row),
+                "balance_after": new_bal,
+            }
+
+    def join_boss_raid_lobby(
+        self,
+        guild_id: int | str,
+        raid_id: int,
+        user_id: int | str,
+        *,
+        daily_limit: int = 3,
+    ) -> dict[str, Any]:
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        lim = max(1, int(daily_limit))
+
+        with self._lock, self._connect(write=True) as conn:
+            row = conn.execute(
+                "SELECT * FROM active_raids WHERE raid_id = ? AND guild_id = ?",
+                (int(raid_id), gid),
+            ).fetchone()
+            if row is None or row["status"] != "lobby":
+                raise EconomyError("Sảnh Boss này không còn mở hoặc trận chiến đã bắt đầu.")
+
+            participants = self._parse_json_list(row["participant_ids_json"])
+            if uid in participants:
+                raise EconomyError("Bạn đã có mặt trong sảnh này rồi.")
+            if len(participants) >= 3:
+                raise EconomyError("Sảnh đã đủ tối đa **3/3** người chơi.")
+
+            u_open = self._user_has_open_raid_locked(conn, gid, uid)
+            if u_open is not None:
+                raise EconomyError(
+                    f"Bạn đang tham gia một trận Boss khác ở kênh <#{u_open['channel_id']}>."
+                )
+
+            p_row = self._ensure_pathway_row(conn, gid, uid, now)
+            if not p_row["pathway_id"] or p_row["sequence_num"] is None:
+                raise EconomyError(
+                    "Chỉ **Phi Phàm Nhân** mới có thể tham gia đánh Boss. Hãy dùng `/pathway awaken` trước."
+                )
+
+            prog = self._ensure_boss_progress_row(conn, gid, uid, now)
+            if int(prog["tickets_used"]) >= lim:
+                raise EconomyError(
+                    f"Bạn đã dùng hết **{lim}/{lim}** vé thắng Boss hôm nay. Vé sẽ hồi lại vào **00:00 (GMT+7)**."
+                )
+
+            cost = int(row["fee_per_player"])
+            w_row = self._ensure_wallet_row(conn, gid, uid, now)
+            bal = int(w_row["balance"])
+            if bal < cost:
+                raise InsufficientFundsError(bal, cost, f"Không đủ tiền mặt để vào sảnh ({bal:,}/{cost:,}).")
+
+            new_bal = bal - cost
+            if cost > 0:
+                conn.execute(
+                    "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (new_bal, now, gid, uid),
+                )
+                self._insert_tx(
+                    conn,
+                    gid=gid,
+                    uid=uid,
+                    delta=-cost,
+                    balance_after=new_bal,
+                    tx_type="boss_raid_fee",
+                    source=str(row["boss_id"]),
+                    meta={"raid_id": int(raid_id)},
+                    now=now,
+                )
+
+            participants.append(uid)
+            conn.execute(
+                """
+                UPDATE active_raids
+                SET participant_ids_json = ?, updated_at = ?
+                WHERE raid_id = ?
+                """,
+                (json.dumps(participants), now, int(raid_id)),
+            )
+            updated = conn.execute("SELECT * FROM active_raids WHERE raid_id = ?", (int(raid_id),)).fetchone()
+            return {
+                "raid": self._format_raid_row(updated),
+                "member_profile": self._format_pathway_row(p_row),
+                "balance_after": new_bal,
+            }
+
+    def leave_boss_raid_lobby(
+        self,
+        guild_id: int | str,
+        raid_id: int,
+        user_id: int | str,
+    ) -> dict[str, Any]:
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            row = conn.execute(
+                "SELECT * FROM active_raids WHERE raid_id = ? AND guild_id = ?",
+                (int(raid_id), gid),
+            ).fetchone()
+            if row is None or row["status"] != "lobby":
+                raise EconomyError("Sảnh Boss không còn ở trạng thái chờ.")
+            if uid == str(row["host_id"]):
+                raise EconomyError("Chủ phòng không thể rời sảnh — hãy bấm **Hủy Sảnh** để giải tán và hoàn phí cho cả đội.")
+
+            participants = self._parse_json_list(row["participant_ids_json"])
+            if uid not in participants:
+                raise EconomyError("Bạn không có mặt trong sảnh này.")
+
+            participants.remove(uid)
+            fee = int(row["fee_per_player"])
+            w_row = self._ensure_wallet_row(conn, gid, uid, now)
+            new_bal = int(w_row["balance"]) + fee
+            if fee > 0:
+                conn.execute(
+                    "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (new_bal, now, gid, uid),
+                )
+                self._insert_tx(
+                    conn,
+                    gid=gid,
+                    uid=uid,
+                    delta=fee,
+                    balance_after=new_bal,
+                    tx_type="boss_raid_refund",
+                    source=str(row["boss_id"]),
+                    meta={"raid_id": int(raid_id), "reason": "leave_lobby"},
+                    now=now,
+                )
+
+            conn.execute(
+                "UPDATE active_raids SET participant_ids_json = ?, updated_at = ? WHERE raid_id = ?",
+                (json.dumps(participants), now, int(raid_id)),
+            )
+            updated = conn.execute("SELECT * FROM active_raids WHERE raid_id = ?", (int(raid_id),)).fetchone()
+            return {"raid": self._format_raid_row(updated), "refunded": fee, "balance_after": new_bal}
+
+    def cancel_boss_raid(
+        self,
+        guild_id: int | str,
+        raid_id: int,
+        *,
+        status_after: str = "cancelled",
+        reason: str = "cancelled",
+        allow_active: bool = False,
+    ) -> dict[str, Any]:
+        gid = str(guild_id)
+        now = int(time.time())
+        allowed_statuses = ("lobby", "active") if allow_active else ("lobby",)
+        with self._lock, self._connect(write=True) as conn:
+            row = conn.execute(
+                "SELECT * FROM active_raids WHERE raid_id = ? AND guild_id = ?",
+                (int(raid_id), gid),
+            ).fetchone()
+            if row is None or str(row["status"]) not in allowed_statuses:
+                return {"cancelled": False, "refunded_each": 0, "participant_ids": []}
+
+            participants = self._parse_json_list(row["participant_ids_json"])
+            fee = int(row["fee_per_player"])
+            for uid in participants:
+                if fee > 0:
+                    w_row = self._ensure_wallet_row(conn, gid, uid, now)
+                    new_bal = int(w_row["balance"]) + fee
+                    conn.execute(
+                        "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                        (new_bal, now, gid, uid),
+                    )
+                    self._insert_tx(
+                        conn,
+                        gid=gid,
+                        uid=uid,
+                        delta=fee,
+                        balance_after=new_bal,
+                        tx_type="boss_raid_refund",
+                        source=str(row["boss_id"]),
+                        meta={"raid_id": int(raid_id), "reason": reason},
+                        now=now,
+                    )
+
+            conn.execute(
+                """
+                UPDATE active_raids
+                SET status = ?, actions_json = '{}', deadline_ts = 0, updated_at = ?
+                WHERE raid_id = ?
+                """,
+                (status_after, now, int(raid_id)),
+            )
+            return {
+                "cancelled": True,
+                "refunded_each": fee,
+                "participant_ids": participants,
+                "boss_id": str(row["boss_id"]),
+                "channel_id": str(row["channel_id"]),
+                "message_id": str(row["message_id"]) if row["message_id"] else None,
+            }
+
+    def bind_boss_raid_message(self, raid_id: int, message_id: int | str) -> None:
+        now = int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            conn.execute(
+                "UPDATE active_raids SET message_id = ?, updated_at = ? WHERE raid_id = ?",
+                (str(message_id), now, int(raid_id)),
+            )
+
+    def activate_boss_raid(
+        self,
+        guild_id: int | str,
+        raid_id: int,
+        state_dict: dict[str, Any],
+        deadline_ts: float,
+    ) -> dict[str, Any]:
+        gid = str(guild_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            row = conn.execute(
+                "SELECT * FROM active_raids WHERE raid_id = ? AND guild_id = ?",
+                (int(raid_id), gid),
+            ).fetchone()
+            if row is None or row["status"] != "lobby":
+                raise EconomyError("Sảnh Boss này không còn ở trạng thái chờ để bắt đầu.")
+            conn.execute(
+                """
+                UPDATE active_raids
+                SET status = 'active', state_json = ?, actions_json = '{}', deadline_ts = ?, updated_at = ?
+                WHERE raid_id = ?
+                """,
+                (json.dumps(state_dict, ensure_ascii=False), float(deadline_ts), now, int(raid_id)),
+            )
+            updated = conn.execute("SELECT * FROM active_raids WHERE raid_id = ?", (int(raid_id),)).fetchone()
+            return self._format_raid_row(updated)
+
+    def save_boss_raid_state(
+        self,
+        raid_id: int,
+        state_dict: dict[str, Any],
+        actions_dict: dict[int | str, str],
+        deadline_ts: float,
+    ) -> None:
+        now = int(time.time())
+        clean_actions = {str(k): str(v) for k, v in (actions_dict or {}).items()}
+        with self._lock, self._connect(write=True) as conn:
+            conn.execute(
+                """
+                UPDATE active_raids
+                SET state_json = ?, actions_json = ?, deadline_ts = ?, updated_at = ?
+                WHERE raid_id = ? AND status = 'active'
+                """,
+                (
+                    json.dumps(state_dict, ensure_ascii=False),
+                    json.dumps(clean_actions, ensure_ascii=False),
+                    float(deadline_ts),
+                    now,
+                    int(raid_id),
+                ),
+            )
+
+    def get_boss_raid(self, raid_id: int) -> dict[str, Any] | None:
+        with self._lock, self._connect(write=False) as conn:
+            row = conn.execute("SELECT * FROM active_raids WHERE raid_id = ?", (int(raid_id),)).fetchone()
+        return self._format_raid_row(row)
+
+    def settle_boss_raid(
+        self,
+        guild_id: int | str,
+        raid_id: int,
+        *,
+        won: bool,
+        retreated: bool = False,
+        contributions: dict[int, float] | dict[str, float] | None = None,
+        loss_refund_pct: int = 50,
+        min_contribution_pct: int = 15,
+        digestion_min: int = 20,
+        digestion_max: int = 30,
+        material_chance: float = 0.60,
+        material_pity_wins: int = 3,
+        max_ritual_seals: int = 3,
+        exp_reward: int = 0,
+        boss_entry_seq: int = 9,
+        cult_enabled: bool = True,
+        rng: random.Random | None = None,
+    ) -> dict[str, Any]:
+        """Atomically settle an active raid: burn fee & grant progression on win, or refund % fee & 0 ticket loss on defeat."""
+        r = rng or random
+        gid = str(guild_id)
+        now = int(time.time())
+        final_status = "won" if won else ("retreated" if retreated else "lost")
+        contrib_map = {str(k): float(v) for k, v in (contributions or {}).items()}
+
+        with self._lock, self._connect(write=True) as conn:
+            row = conn.execute(
+                "SELECT * FROM active_raids WHERE raid_id = ? AND guild_id = ?",
+                (int(raid_id), gid),
+            ).fetchone()
+            if row is None or row["status"] != "active":
+                return {
+                    "settled": False,
+                    "already_closed": True,
+                    "status": str(row["status"]) if row is not None else "missing",
+                }
+
+            conn.execute(
+                """
+                UPDATE active_raids
+                SET status = ?, actions_json = '{}', deadline_ts = 0, updated_at = ?
+                WHERE raid_id = ?
+                """,
+                (final_status, now, int(raid_id)),
+            )
+
+            participants = self._parse_json_list(row["participant_ids_json"])
+            fee = int(row["fee_per_player"])
+            boss_id = str(row["boss_id"])
+            player_results: dict[str, dict[str, Any]] = {}
+
+            if not won:
+                refund_pct = max(0, min(100, int(loss_refund_pct)))
+                refund_each = (fee * refund_pct) // 100
+                for uid in participants:
+                    w_row = self._ensure_wallet_row(conn, gid, uid, now)
+                    new_bal = int(w_row["balance"]) + refund_each
+                    if refund_each > 0:
+                        conn.execute(
+                            "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                            (new_bal, now, gid, uid),
+                        )
+                        self._insert_tx(
+                            conn,
+                            gid=gid,
+                            uid=uid,
+                            delta=refund_each,
+                            balance_after=new_bal,
+                            tx_type="boss_raid_consolation",
+                            source=boss_id,
+                            meta={"raid_id": int(raid_id), "status": final_status, "refund_pct": refund_pct},
+                            now=now,
+                        )
+                    player_results[uid] = {
+                        "refunded": refund_each,
+                        "balance_after": new_bal,
+                        "ticket_spent": False,
+                    }
+                return {
+                    "settled": True,
+                    "won": False,
+                    "status": final_status,
+                    "refund_each": refund_each,
+                    "player_results": player_results,
+                }
+
+            party_size = len(participants)
+            min_contrib = max(0.0, float(min_contribution_pct))
+            d_lo = max(0, min(int(digestion_min), int(digestion_max)))
+            d_hi = max(d_lo, int(digestion_max))
+            pity_cap = max(1, int(material_pity_wins))
+            seal_cap = max(0, int(max_ritual_seals))
+
+            for uid in participants:
+                prog = self._ensure_boss_progress_row(conn, gid, uid, now)
+                p_row = self._ensure_pathway_row(conn, gid, uid, now)
+                used_after = int(prog["tickets_used"]) + 1
+                wins_after = int(prog["total_wins"]) + 1
+                win_pity = int(prog["win_pity"])
+                contrib_pct = contrib_map.get(uid, 100.0 if party_size <= 1 else 0.0)
+                leech_blocked = party_size >= 2 and contrib_pct < min_contrib
+
+                if leech_blocked:
+                    conn.execute(
+                        """
+                        UPDATE user_boss_progress
+                        SET tickets_used = ?, total_wins = ?, updated_at = ?
+                        WHERE guild_id = ? AND user_id = ?
+                        """,
+                        (used_after, wins_after, now, gid, uid),
+                    )
+                    player_results[uid] = {
+                        "leech_blocked": True,
+                        "contribution_pct": contrib_pct,
+                        "ticket_spent": True,
+                        "tickets_used": used_after,
+                        "digestion_added": 0,
+                        "digestion_after": int(p_row["digestion"]),
+                        "dropped_material": False,
+                        "hit_pity": False,
+                        "rank_capped": False,
+                        "seal_added": 0,
+                        "seals_after": int(p_row["ritual_seals"] or 0) if "ritual_seals" in p_row.keys() else 0,
+                        "exp_added": 0,
+                        "win_pity_after": win_pity,
+                    }
+                    continue
+
+                seq = int(p_row["sequence_num"]) if p_row["sequence_num"] is not None else 9
+                digestion = int(p_row["digestion"])
+                materials = int(p_row["materials"])
+                seals = int(p_row["ritual_seals"] or 0) if "ritual_seals" in p_row.keys() else 0
+
+                digestion_added = 0
+                if seq > 0 and digestion < 100 and d_hi > 0:
+                    gain = r.randint(d_lo, d_hi)
+                    new_dig = min(100, digestion + gain)
+                    digestion_added = new_dig - digestion
+                    digestion = new_dig
+
+                seal_added = 0
+                if seq > 0 and seal_cap > 0 and seals < seal_cap:
+                    seals += 1
+                    seal_added = 1
+
+                # Anti-carry cap (+1 Sequence bracket): e.g. DS 8-9 cannot farm Boss 2 (entry DS 6) materials,
+                # and DS 5-9 cannot farm Boss 3 (entry DS 3) materials.
+                rank_capped = seq > (int(boss_entry_seq) + 1)
+                dropped_material = False
+                hit_pity = False
+                if seq > 0 and not rank_capped:
+                    next_pity = win_pity + 1
+                    hit_pity = next_pity >= pity_cap
+                    if hit_pity or r.random() < float(material_chance):
+                        materials += 1
+                        dropped_material = True
+                        win_pity = 0
+                    else:
+                        win_pity = next_pity
+
+                exp_added = 0
+                if cult_enabled and int(exp_reward) > 0:
+                    exp_res = self._add_cultivation_exp_locked(conn, gid, uid, int(exp_reward), now)
+                    exp_added = int(exp_res["added_exp"])
+
+                conn.execute(
+                    """
+                    UPDATE user_pathways
+                    SET digestion = ?, materials = ?, ritual_seals = ?, updated_at = ?
+                    WHERE guild_id = ? AND user_id = ?
+                    """,
+                    (digestion, materials, seals, now, gid, uid),
+                )
+                conn.execute(
+                    """
+                    UPDATE user_boss_progress
+                    SET tickets_used = ?, win_pity = ?, total_wins = ?, updated_at = ?
+                    WHERE guild_id = ? AND user_id = ?
+                    """,
+                    (used_after, win_pity, wins_after, now, gid, uid),
+                )
+                player_results[uid] = {
+                    "leech_blocked": False,
+                    "contribution_pct": contrib_pct,
+                    "ticket_spent": True,
+                    "tickets_used": used_after,
+                    "digestion_added": digestion_added,
+                    "digestion_after": digestion,
+                    "dropped_material": dropped_material,
+                    "hit_pity": hit_pity,
+                    "rank_capped": rank_capped,
+                    "seal_added": seal_added,
+                    "seals_after": seals,
+                    "exp_added": exp_added,
+                    "win_pity_after": win_pity,
+                    "pathway_id": p_row["pathway_id"],
+                }
+
+            return {
+                "settled": True,
+                "won": True,
+                "status": final_status,
+                "fee_burned_each": fee,
+                "player_results": player_results,
+            }
+
+    def recover_raids_after_restart(
+        self,
+        now_ts: float | None = None,
+        *,
+        max_downtime_sec: int = 300,
+        extend_sec: int = 35,
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Recover active raids after a short restart (<300s) or refund 100% fee for lobbies & stale raids."""
+        now_f = float(now_ts if now_ts is not None else time.time())
+        now_i = int(now_f)
+        resumed: list[dict[str, Any]] = []
+        refunded: list[dict[str, Any]] = []
+
+        with self._lock, self._connect(write=True) as conn:
+            rows = conn.execute(
+                "SELECT * FROM active_raids WHERE status IN ('lobby', 'active') ORDER BY raid_id ASC"
+            ).fetchall()
+            for row in rows:
+                rid = int(row["raid_id"])
+                gid = str(row["guild_id"])
+                st = str(row["status"])
+                downtime = now_f - float(row["updated_at"])
+                can_resume = (
+                    st == "active"
+                    and bool(row["state_json"])
+                    and downtime < max(15, int(max_downtime_sec))
+                )
+                if can_resume:
+                    new_deadline = now_f + max(10, int(extend_sec))
+                    conn.execute(
+                        "UPDATE active_raids SET deadline_ts = ?, updated_at = ? WHERE raid_id = ?",
+                        (new_deadline, now_i, rid),
+                    )
+                    updated = conn.execute("SELECT * FROM active_raids WHERE raid_id = ?", (rid,)).fetchone()
+                    fmt = self._format_raid_row(updated)
+                    if fmt is not None:
+                        resumed.append(fmt)
+                else:
+                    participants = self._parse_json_list(row["participant_ids_json"])
+                    fee = int(row["fee_per_player"])
+                    for uid in participants:
+                        if fee > 0:
+                            w_row = self._ensure_wallet_row(conn, gid, uid, now_i)
+                            new_bal = int(w_row["balance"]) + fee
+                            conn.execute(
+                                "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                                (new_bal, now_i, gid, uid),
+                            )
+                            self._insert_tx(
+                                conn,
+                                gid=gid,
+                                uid=uid,
+                                delta=fee,
+                                balance_after=new_bal,
+                                tx_type="boss_raid_refund",
+                                source=str(row["boss_id"]),
+                                meta={"raid_id": rid, "reason": "restart_recovery"},
+                                now=now_i,
+                            )
+                    conn.execute(
+                        """
+                        UPDATE active_raids
+                        SET status = 'expired', actions_json = '{}', deadline_ts = 0, updated_at = ?
+                        WHERE raid_id = ?
+                        """,
+                        (now_i, rid),
+                    )
+                    refunded.append(
+                        {
+                            "raid_id": rid,
+                            "guild_id": gid,
+                            "channel_id": str(row["channel_id"]),
+                            "message_id": str(row["message_id"]) if row["message_id"] else None,
+                            "boss_id": str(row["boss_id"]),
+                            "status_before": st,
+                            "refunded_each": fee,
+                            "participant_ids": participants,
+                        }
+                    )
+
+        return {"resumed": resumed, "refunded": refunded}
 
 
 _ECON_DB_INSTANCE: EconomyDB | None = None

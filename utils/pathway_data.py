@@ -482,14 +482,24 @@ def roll_pathway_potion_drop(
     return PATHWAYS[chosen_id]
 
 
-def compute_breakthrough_chance(next_seq: int, digestion: int) -> float:
-    """Actual breakthrough % = max_breakthrough_pct(next_seq) * (digestion / 100)."""
+def compute_breakthrough_chance(
+    next_seq: int,
+    digestion: int,
+    *,
+    ritual_seals: int = 0,
+    seal_bonus_pct: int = 5,
+    max_ritual_seals: int = 3,
+) -> float:
+    """Actual breakthrough % = max_breakthrough_pct(next_seq) * (digestion / 100) + ritual seal bonus."""
     rule = SEQUENCE_RULES.get(int(next_seq))
     if not rule:
         return 0.0
     max_pct = float(rule["max_breakthrough_pct"])
     dig = max(0, min(100, int(digestion)))
-    return round(max_pct * (dig / 100.0), 2)
+    base = max_pct * (dig / 100.0)
+    seals = max(0, min(max(0, int(max_ritual_seals)), int(ritual_seals)))
+    bonus = (seals * max(0, int(seal_bonus_pct))) if dig > 0 else 0
+    return round(min(100.0, base + bonus), 2)
 
 
 def make_digestion_bar(digestion: int, width: int = 12) -> str:
