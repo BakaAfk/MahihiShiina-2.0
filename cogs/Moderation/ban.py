@@ -8,9 +8,11 @@ from utils.ui import (
     Theme,
     chunk_items,
     info_embed,
+    is_same_log_channel,
     make_embed,
     send_error,
     truncate,
+    try_send_dm_embed,
 )
 
 
@@ -29,17 +31,13 @@ class BanCommands(commands.Cog):
         *,
         reason: str = commands.Param(description="Lý do ban"),
     ):
-        dm_sent = True
-        try:
-            dm_embed = make_embed(
-                title=f"Bạn đã bị ban khỏi {inter.guild.name}",
-                description=f"**Lý do:** {reason}",
-                color=Theme.MODERATION,
-                thumbnail=inter.guild.icon.url if inter.guild.icon else None,
-            )
-            await user.send(embed=dm_embed)
-        except (disnake.Forbidden, disnake.HTTPException):
-            dm_sent = False
+        dm_embed = make_embed(
+            title=f"Bạn đã bị ban khỏi {inter.guild.name}",
+            description=f"**Lý do:** {reason}",
+            color=Theme.MODERATION,
+            thumbnail=inter.guild.icon.url if inter.guild.icon else None,
+        )
+        dm_sent = await try_send_dm_embed(user, dm_embed)
 
         await inter.guild.ban(user, reason=reason)
 
@@ -57,7 +55,7 @@ class BanCommands(commands.Cog):
 
         await inter.response.send_message(embed=embed)
 
-        same_ch = bool(inter.channel and config.LOG_CHANNEL_ID == inter.channel.id)
+        same_ch = is_same_log_channel(inter, config.LOG_CHANNEL_ID)
         await emit_log(
             self.bot,
             guild_id=inter.guild.id,
@@ -103,7 +101,7 @@ class BanCommands(commands.Cog):
 
         await inter.response.send_message(embed=embed)
 
-        same_ch = bool(inter.channel and config.LOG_CHANNEL_ID == inter.channel.id)
+        same_ch = is_same_log_channel(inter, config.LOG_CHANNEL_ID)
         await emit_log(
             self.bot,
             guild_id=inter.guild.id,

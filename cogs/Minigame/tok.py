@@ -9,7 +9,7 @@ import config
 from cogs.Casino.game_logic import apply_house_rake, check_casino_allowed
 from utils.audit_logger import emit_log
 from utils.economy_db import EconomyError, fmt_coins, get_economy_db
-from utils.ui import Theme, make_embed, send_error, success_embed, warning_embed
+from utils.ui import Theme, disable_all_buttons, make_embed, send_error, success_embed, warning_embed
 
 # Active games per channel_id -> set of player IDs
 active_games: dict[int, set[int]] = {}
@@ -27,9 +27,7 @@ class TokChallengeView(disnake.ui.View):
         self.accepted: bool | None = None
 
     def _disable_all(self) -> None:
-        for child in self.children:
-            if isinstance(child, disnake.ui.Button):
-                child.disabled = True
+        disable_all_buttons(self)
 
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.opponent.id:

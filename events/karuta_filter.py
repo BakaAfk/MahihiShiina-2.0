@@ -1,15 +1,17 @@
+import asyncio
 from pathlib import Path
-import json
 import re
 
 import disnake
 from disnake.ext import commands
 
 import config
+from utils.data_files import load_json_file, save_json_file
 
 
 class KarutaFilter(commands.Cog):
     """Filter messages from Karuta for specific words and update record for server and users"""
+
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.karuta_id = 646937666251915264
@@ -17,21 +19,19 @@ class KarutaFilter(commands.Cog):
         self.user_record_path = Path(config.USER_RECORD_FILE)
 
     def _load_json(self, path: Path, default):
-        if not path.exists():
-            return default
-
-        try:
-            with path.open("r", encoding="utf-8") as file:
-                data = json.load(file)
-        except (OSError, json.JSONDecodeError):
-            return default
-
-        return data if isinstance(data, type(default)) else default
+        return load_json_file(path, default)
 
     def _save_json(self, path: Path, data) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("w", encoding="utf-8") as file:
-            json.dump(data, file, indent=4, ensure_ascii=False)
+        save_json_file(path, data)
+
+    def _load_record_lists(self) -> tuple[list[dict], list[dict]]:
+        server_records = self._load_json(self.server_record_path, [])
+        user_records = self._load_json(self.user_record_path, [])
+        if not isinstance(server_records, list):
+            server_records = []
+        if not isinstance(user_records, list):
+            user_records = []
+        return server_records, user_records
 
     def _parse_time(self, time_text: str) -> float | None:
         match = re.search(r"\d+(?:\.\d+)?", time_text)
@@ -43,45 +43,61 @@ class KarutaFilter(commands.Cog):
         except ValueError:
             return None
 
-    def _update_record(self, records: list[dict], category: str, userid: int, cardcode: str | None, record_value: float, prefer: str, message_link: str) -> bool:
-        record = next((item for item in records if isinstance(item, dict) and item.get("category") == category), None)
-        if record is None:
-            record_data = {
-                "category": category,
-                "userid": userid,
-                "value": record_value,
-                "message_link": message_link,
-            }
-            if cardcode:
-                record_data["cardcode"] = cardcode
-            records.append(record_data)
-            return True
-
-        current_value = record.get("value")
-        if not isinstance(current_value, (int, float)):
-            record_data = {
-                "userid": userid,
-                "value": record_value,
-                "message_link": message_link,
-            }
-            if cardcode:
-                record_data["cardcode"] = cardcode
-            record.update(record_data)
-            return True
-
-        is_better = record_value < current_value if prefer == "min" else record_value > current_value
-        if not is_better:
-            return False
-
-        record_data = {
-            "userid": userid,
-            "value": record_value,
-            "message_link": message_link,
-        }
+    def _upsert_category_record(
+        self,
+        records: list[dict],
+        category: str,
+        record_value: float,
+        prefer: str,
+        message_link: str,
+        *,
+        cardcode: str | None = None,
+        userid: int | None = None,
+    ) -> bool:
+        existing = next(
+            (item for item in records if isinstance(item, dict) and item.get("category") == category),
+            None,
+        )
+        payload: dict = {}
+        if userid is not None:
+            payload["userid"] = userid
+        payload["value"] = record_value
+        payload["message_link"] = message_link
         if cardcode:
-            record_data["cardcode"] = cardcode
-        record.update(record_data)
+            payload["cardcode"] = cardcode
+
+        if existing is None:
+            records.append({"category": category, **payload})
+            return True
+
+        current_value = existing.get("value")
+        if isinstance(current_value, (int, float)):
+            is_better = record_value < current_value if prefer == "min" else record_value > current_value
+            if not is_better:
+                return False
+
+        existing.update(payload)
         return True
+
+    def _update_record(
+        self,
+        records: list[dict],
+        category: str,
+        userid: int,
+        cardcode: str | None,
+        record_value: float,
+        prefer: str,
+        message_link: str,
+    ) -> bool:
+        return self._upsert_category_record(
+            records,
+            category,
+            record_value,
+            prefer,
+            message_link,
+            cardcode=cardcode,
+            userid=userid,
+        )
 
     def _get_or_create_user_record(self, user_records: list[dict], userid: int) -> dict:
         record = next((item for item in user_records if isinstance(item, dict) and item.get("userid") == userid), None)
@@ -92,60 +108,23 @@ class KarutaFilter(commands.Cog):
             record["record"] = []
         return record
 
-    def _update_user_record(self, user_record: dict, category: str, cardcode: str | None, record_value: float, prefer: str, message_link: str) -> bool:
-        records = user_record["record"]
-        record = next((item for item in records if isinstance(item, dict) and item.get("category") == category), None)
-        if record is None:
-            record_data = {
-                "category": category,
-                "value": record_value,
-                "message_link": message_link,
-            }
-            if cardcode:
-                record_data["cardcode"] = cardcode
-            records.append(record_data)
-            return True
-
-        current_value = record.get("value")
-        if not isinstance(current_value, (int, float)):
-            record_data = {
-                "value": record_value,
-                "message_link": message_link,
-            }
-            if cardcode:
-                record_data["cardcode"] = cardcode
-            record.update(record_data)
-            return True
-
-        is_better = record_value < current_value if prefer == "min" else record_value > current_value
-        if not is_better:
-            return False
-
-        record_data = {
-            "value": record_value,
-            "message_link": message_link,
-        }
-        if cardcode:
-            record_data["cardcode"] = cardcode
-        record.update(record_data)
-        return True
-
-    def _extract_first_number(self, text: str) -> float | None:
-        match = re.search(r"\d+(?:\.\d+)?", text)
-        if match is None:
-            return None
-
-        try:
-            return float(match.group())
-        except ValueError:
-            return None
-
-    def _extract_cardcode(self, embed_texts: list[str]) -> str:
-        for text in embed_texts:
-            match = re.search(r"\b[a-z0-9]{6,8}\b", text, re.IGNORECASE)
-            if match is not None:
-                return match.group(0)
-        return "unknown"
+    def _update_user_record(
+        self,
+        user_record: dict,
+        category: str,
+        cardcode: str | None,
+        record_value: float,
+        prefer: str,
+        message_link: str,
+    ) -> bool:
+        return self._upsert_category_record(
+            user_record["record"],
+            category,
+            record_value,
+            prefer,
+            message_link,
+            cardcode=cardcode,
+        )
 
 
     def _parse_kci_fields(self, embed_texts: list[str]) -> tuple[str | None, int | None, float | None]:
@@ -212,25 +191,24 @@ class KarutaFilter(commands.Cog):
             return
 
         message_link = message.jump_url
-        server_records = self._load_json(self.server_record_path, [])
-        user_records = self._load_json(self.user_record_path, [])
-        if not isinstance(server_records, list):
-            server_records = []
-        if not isinstance(user_records, list):
-            user_records = []
 
-        server_updated = False
-        server_updated |= self._update_record(server_records, "fastest_grab", grabber, cardcode, record_value, "min", message_link)
-        server_updated |= self._update_record(server_records, "slowest_grab", grabber, cardcode, record_value, "max", message_link)
-        if server_updated:
-            self._save_json(self.server_record_path, server_records)
+        def _persist_kci() -> tuple[bool, bool]:
+            server_records, user_records = self._load_record_lists()
+            srv_changed = False
+            srv_changed |= self._update_record(server_records, "fastest_grab", grabber, cardcode, record_value, "min", message_link)
+            srv_changed |= self._update_record(server_records, "slowest_grab", grabber, cardcode, record_value, "max", message_link)
+            if srv_changed:
+                self._save_json(self.server_record_path, server_records)
 
-        user_record = self._get_or_create_user_record(user_records, grabber)
-        user_updated = False
-        user_updated |= self._update_user_record(user_record, "fastest_grab", cardcode, record_value, "min", message_link)
-        user_updated |= self._update_user_record(user_record, "slowest_grab", cardcode, record_value, "max", message_link)
-        if user_updated:
-            self._save_json(self.user_record_path, user_records)
+            user_record = self._get_or_create_user_record(user_records, grabber)
+            usr_changed = False
+            usr_changed |= self._update_user_record(user_record, "fastest_grab", cardcode, record_value, "min", message_link)
+            usr_changed |= self._update_user_record(user_record, "slowest_grab", cardcode, record_value, "max", message_link)
+            if usr_changed:
+                self._save_json(self.user_record_path, user_records)
+            return srv_changed, usr_changed
+
+        server_updated, user_updated = await asyncio.to_thread(_persist_kci)
 
         if server_updated or user_updated:
             await message.channel.send(
@@ -261,21 +239,20 @@ class KarutaFilter(commands.Cog):
 
         userid = burn_message.author.id
         message_link = message.jump_url
-        server_records = self._load_json(self.server_record_path, [])
-        user_records = self._load_json(self.user_record_path, [])
-        if not isinstance(server_records, list):
-            server_records = []
-        if not isinstance(user_records, list):
-            user_records = []
 
-        server_updated = self._update_record(server_records, "burn_highest", userid, None, burn_value, "max", message_link)
-        if server_updated:
-            self._save_json(self.server_record_path, server_records)
+        def _persist_burn() -> tuple[bool, bool]:
+            server_records, user_records = self._load_record_lists()
+            srv_changed = self._update_record(server_records, "burn_highest", userid, None, burn_value, "max", message_link)
+            if srv_changed:
+                self._save_json(self.server_record_path, server_records)
 
-        user_record = self._get_or_create_user_record(user_records, userid)
-        user_updated = self._update_user_record(user_record, "burn_highest", None, burn_value, "max", message_link)
-        if user_updated:
-            self._save_json(self.user_record_path, user_records)
+            user_record = self._get_or_create_user_record(user_records, userid)
+            usr_changed = self._update_user_record(user_record, "burn_highest", None, burn_value, "max", message_link)
+            if usr_changed:
+                self._save_json(self.user_record_path, user_records)
+            return srv_changed, usr_changed
+
+        server_updated, user_updated = await asyncio.to_thread(_persist_burn)
 
         if server_updated or user_updated:
             await message.channel.send(

@@ -46,6 +46,28 @@ class EconomyActivityEngine(commands.Cog):
                 return True
         return False
 
+    def _compute_activity_reward(
+        self,
+        guild_id: int,
+        user_id: int,
+        base_amount: int,
+        *,
+        cult_on: bool,
+        is_group3: bool = False,
+    ) -> tuple[int, int]:
+        mult = 2 if self.db.get_active_buff(guild_id, user_id, "activity_boost") else 1
+        coin_pct = 0
+        extra_exp_pct = 0
+        if cult_on:
+            mods = self.db.get_destiny_modifiers(guild_id, user_id)
+            coin_pct = int(mods.get("activity_coin_pct", 0))
+            if is_group3:
+                group_bonus = int(mods.get("voice_group_bonus_pct", 0))
+                coin_pct += group_bonus
+                extra_exp_pct += group_bonus
+        final_coin = max(1, int(round(base_amount * (1.0 + coin_pct / 100.0)))) * mult
+        return final_coin, extra_exp_pct
+
     @commands.Cog.listener()
     async def on_message(self, message: disnake.Message):
         if message.author.bot or message.guild is None:
@@ -82,13 +104,13 @@ class EconomyActivityEngine(commands.Cog):
             return
 
         def _credit_chat():
-            mult = 2 if self.db.get_active_buff(message.guild.id, message.author.id, "activity_boost") else 1
             cult_on = config.is_feature_enabled("cultivation", True)
-            coin_pct = 0
-            if cult_on:
-                mods = self.db.get_destiny_modifiers(message.guild.id, message.author.id)
-                coin_pct = int(mods.get("activity_coin_pct", 0))
-            final_coin = max(1, int(round(amount * (1.0 + coin_pct / 100.0)))) * mult
+            final_coin, _ = self._compute_activity_reward(
+                message.guild.id,
+                message.author.id,
+                amount,
+                cult_on=cult_on,
+            )
             self.db.credit(
                 message.guild.id,
                 message.author.id,
@@ -135,12 +157,13 @@ class EconomyActivityEngine(commands.Cog):
         self._react_cooldowns[key] = now
 
         def _credit_react():
-            mult = 2 if self.db.get_active_buff(payload.guild_id, payload.user_id, "activity_boost") else 1
-            coin_pct = 0
-            if config.is_feature_enabled("cultivation", True):
-                mods = self.db.get_destiny_modifiers(payload.guild_id, payload.user_id)
-                coin_pct = int(mods.get("activity_coin_pct", 0))
-            final_coin = max(1, int(round(reward * (1.0 + coin_pct / 100.0)))) * mult
+            cult_on = config.is_feature_enabled("cultivation", True)
+            final_coin, _ = self._compute_activity_reward(
+                payload.guild_id,
+                payload.user_id,
+                reward,
+                cult_on=cult_on,
+            )
             self.db.credit(
                 payload.guild_id,
                 payload.user_id,
@@ -204,17 +227,13 @@ class EconomyActivityEngine(commands.Cog):
         def _apply_batch():
             cult_on = config.is_feature_enabled("cultivation", True)
             for g_id, u_id, amt, exp_amt, is_group3 in awards:
-                mult = 2 if self.db.get_active_buff(g_id, u_id, "activity_boost") else 1
-                coin_pct = 0
-                extra_exp_pct = 0
-                if cult_on:
-                    mods = self.db.get_destiny_modifiers(g_id, u_id)
-                    coin_pct = int(mods.get("activity_coin_pct", 0))
-                    if is_group3:
-                        grp = int(mods.get("voice_group_bonus_pct", 0))
-                        coin_pct += grp
-                        extra_exp_pct += grp
-                final_coin = max(1, int(round(amt * (1.0 + coin_pct / 100.0)))) * mult
+                final_coin, extra_exp_pct = self._compute_activity_reward(
+                    g_id,
+                    u_id,
+                    amt,
+                    cult_on=cult_on,
+                    is_group3=is_group3,
+                )
                 self.db.credit(
                     g_id,
                     u_id,

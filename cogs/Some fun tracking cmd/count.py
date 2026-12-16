@@ -1,9 +1,10 @@
-from pathlib import Path
+import asyncio
 
 import disnake
 from disnake.ext import commands
 
 import config
+from utils.data_files import load_truong_counts
 from utils.ui import Theme, make_embed, progress_bar, rank_label, send_error
 
 
@@ -12,20 +13,7 @@ class Counts(commands.Cog):
         self.bot = bot
 
     def _load_counts(self) -> dict[str, int]:
-        counter_path = Path(config.TRUONG_COUNTER_FILE)
-        count_dict: dict[str, int] = {}
-        if counter_path.exists():
-            with counter_path.open("r", encoding="utf-8") as f:
-                for line in f:
-                    parts = line.split()
-                    if len(parts) != 2:
-                        continue
-                    user_id, count_value = parts
-                    try:
-                        count_dict[user_id] = int(count_value)
-                    except ValueError:
-                        continue
-        return count_dict
+        return load_truong_counts(config.TRUONG_COUNTER_FILE)
 
     @commands.slash_command(description="Xem số lần yêu trường của bạn hoặc thành viên khác")
     async def count(
@@ -35,7 +23,7 @@ class Counts(commands.Cog):
     ):
         try:
             target = user or inter.author
-            count_dict = self._load_counts()
+            count_dict = await asyncio.to_thread(self._load_counts)
             user_id = str(target.id)
             count_value = count_dict.get(user_id, 0)
 

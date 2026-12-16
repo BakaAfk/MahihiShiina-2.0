@@ -14,15 +14,13 @@ from utils.destiny_data import (
     ALL_DESTINIES,
     RARITY_META,
     DestinyDef,
-    get_next_realm_info,
-    get_realm_info,
     pick_ky_ngo_outcome,
     pick_ky_ngo_scenario,
     roll_breakthrough_choices,
     roll_innate_destinies,
 )
 from utils.economy_db import EconomyError, fmt_coins, get_economy_db
-from utils.ui import Theme, info_embed, make_embed, send_error, success_embed, warning_embed
+from utils.ui import Theme, disable_all_buttons, info_embed, make_embed, send_error, success_embed, warning_embed
 
 
 def _fmt_destiny_line(d: DestinyDef | dict, prefix: str = "") -> str:
@@ -61,7 +59,7 @@ def _format_destiny_modifiers(mods: dict) -> str:
         "rob_chance_bonus": "% tỉ lệ /rob",
         "rob_fine_delta_pct": "% thay đổi tiền phạt /rob",
         "rob_defense_reduce_pct": "% giảm tiền bị cướp",
-        "rob_vulnerability_bonus": "% tăng tiền cướp được",
+        "rob_vulnerability_bonus": "% tỉ lệ bị cướp (/rob)",
         "bank_cap_pct": "% trần Ngân hàng",
         "bank_pct_bonus": "% hạn mức Ngân hàng",
         "bank_fee_reduce_pct": "% giảm phí rút Bank",
@@ -135,17 +133,21 @@ class InnateInitView(disnake.ui.View):
     @disnake.ui.button(label="Chốt bộ Khí Vận này", style=disnake.ButtonStyle.success)
     async def confirm_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
         entries = [(idx, d.code, d.rarity, False) for idx, d in enumerate(self.candidates)]
-        await asyncio.to_thread(
-            self.cog.db.save_innate_destinies,
-            self.guild_id,
-            self.user.id,
-            entries,
-            decrement_free=False,
-            pity_action="none",
-        )
-        for child in self.children:
-            if isinstance(child, disnake.ui.Button):
-                child.disabled = True
+        try:
+            await asyncio.to_thread(
+                self.cog.db.confirm_innate_draft,
+                self.guild_id,
+                self.user.id,
+                entries,
+            )
+        except EconomyError as exc:
+            disable_all_buttons(self)
+            await interaction.response.edit_message(view=self)
+            await interaction.followup.send(embed=info_embed("Đã xác định Tiên Thiên", str(exc)), ephemeral=True)
+            self.stop()
+            return
+
+        disable_all_buttons(self)
         lines = [_fmt_destiny_line(d, f"`Slot {idx + 1}` ") for idx, d in enumerate(self.candidates)]
         embed = success_embed(
             "Đã Xác Định Tiên Thiên Khí Vận!",
@@ -161,18 +163,28 @@ class InnateInitView(disnake.ui.View):
             button.disabled = True
             await interaction.response.edit_message(view=self)
             return
-        self.rolls_left -= 1
-        self.candidates = roll_innate_destinies(3)
-        # Keep pending preview persisted as well until confirmed, decrement free count
-        entries = [(idx, d.code, d.rarity, False) for idx, d in enumerate(self.candidates)]
-        await asyncio.to_thread(
-            self.cog.db.save_innate_destinies,
-            self.guild_id,
-            self.user.id,
-            entries,
-            decrement_free=True,
-            pity_action="none",
-        )
+        new_candidates = roll_innate_destinies(3)
+        entries = [(idx, d.code, d.rarity, False) for idx, d in enumerate(new_candidates)]
+        try:
+            free_left = await asyncio.to_thread(
+                self.cog.db.save_innate_draft,
+                self.guild_id,
+                self.user.id,
+                entries,
+                decrement_free=True,
+            )
+        except EconomyError as exc:
+            disable_all_buttons(self)
+            await interaction.response.edit_message(view=self)
+            await interaction.followup.send(
+                embed=warning_embed("Không thể Roll lại", str(exc), use_now=False),
+                ephemeral=True,
+            )
+            self.stop()
+            return
+
+        self.candidates = new_candidates
+        self.rolls_left = free_left
         button.label = f"Roll lại ({self.rolls_left} lượt miễn phí)"
         button.disabled = self.rolls_left <= 0
         await interaction.response.edit_message(embed=self.build_embed(), view=self)
@@ -302,9 +314,7 @@ class LockSlotView(disnake.ui.View):
             pity_action="reset" if hit_high else "increment",
         )
 
-        for c in self.children:
-            if isinstance(c, disnake.ui.Button):
-                c.disabled = True
+        disable_all_buttons(self)
         pity_note = " *(Bảo hiểm Cam/Đỏ đã kích hoạt!)*" if guarantee else ""
         embed = success_embed(
             "Định Mệnh Thạch Thành Công!",
@@ -378,9 +388,7 @@ class BreakthroughChooseView(disnake.ui.View):
                     )
                     return
 
-                for c in self.children:
-                    if isinstance(c, disnake.ui.Button):
-                        c.disabled = True
+                disable_all_buttons(self)
                 embed = success_embed(
                     "Cải Mệnh Thành Công!",
                     f"Slot Nghịch Thiên `#{self.replace_slot_idx + 1}` đã đổi thành:\n\n{_fmt_destiny_line(destiny)}",
@@ -405,9 +413,7 @@ class BreakthroughChooseView(disnake.ui.View):
                 )
                 return
 
-            for c in self.children:
-                if isinstance(c, disnake.ui.Button):
-                    c.disabled = True
+            disable_all_buttons(self)
 
             realm = res["realm"]
             bonus_txt = (
@@ -459,11 +465,12 @@ class CaiMenhSlotSelectView(disnake.ui.View):
         self.guild_id = guild_id
         self.user = user
         self.bt_list = bt_list
-        for item in bt_list[:5]:
+        for idx, item in enumerate(bt_list[:25]):
             slot_idx = int(item["slot_idx"])
             btn = disnake.ui.Button(
                 label=f"Đổi Slot #{slot_idx + 1}: {item['name'][:28]}",
                 style=disnake.ButtonStyle.primary,
+                row=idx // 3,
             )
             btn.callback = self._make_slot_cb(slot_idx, item["code"])
             self.add_item(btn)
@@ -541,9 +548,7 @@ class KyNgoEventView(disnake.ui.View):
                 return
 
         self.resolved = True
-        for c in self.children:
-            if isinstance(c, disnake.ui.Button):
-                c.disabled = True
+        disable_all_buttons(self)
 
         mods = await asyncio.to_thread(self.cog.db.get_destiny_modifiers, self.guild_id, self.user.id)
         outcome = pick_ky_ngo_outcome(
@@ -583,43 +588,6 @@ class KyNgoEventView(disnake.ui.View):
     @disnake.ui.button(label="Lựa chọn B", style=disnake.ButtonStyle.secondary)
     async def opt_b_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
         await self._resolve(interaction, "opt_b")
-
-
-class _ProfileInitButtonView(disnake.ui.View):
-    def __init__(self, cog: "CultivationCommands", guild_id: int, user: disnake.abc.User):
-        super().__init__(timeout=120.0)
-        self.cog = cog
-        self.guild_id = guild_id
-        self.user = user
-
-    @disnake.ui.button(label="Đoán Mệnh — Roll 3 Tiên Thiên Khí Vận Miễn Phí", style=disnake.ButtonStyle.success)
-    async def init_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
-        if interaction.author.id != self.user.id:
-            await interaction.response.send_message(
-                embed=warning_embed("Không phải của bạn", "Hãy tự dùng `/khivan` để roll.", use_now=False),
-                ephemeral=True,
-            )
-            return
-        prof = await asyncio.to_thread(self.cog.db.get_cultivation_profile, self.guild_id, self.user.id)
-        if prof["has_initialized_innate"]:
-            await interaction.response.send_message(
-                embed=info_embed("Đã có Tiên Thiên", "Bạn đã khởi tạo Tiên Thiên Khí Vận rồi."),
-                ephemeral=True,
-            )
-            return
-        candidates = roll_innate_destinies(3)
-        entries = [(idx, d.code, d.rarity, False) for idx, d in enumerate(candidates)]
-        await asyncio.to_thread(
-            self.cog.db.save_innate_destinies,
-            self.guild_id,
-            self.user.id,
-            entries,
-            decrement_free=False,
-            pity_action="none",
-        )
-        view = InnateInitView(self.cog, self.guild_id, self.user, candidates, prof["free_rerolls_left"])
-        await interaction.response.edit_message(embed=view.build_embed(), view=view)
-        self.stop()
 
 
 class CultivationCommands(commands.Cog):
@@ -683,19 +651,27 @@ class CultivationCommands(commands.Cog):
         target = member or inter.author
         prof = await asyncio.to_thread(self.db.get_cultivation_profile, inter.guild.id, target.id)
 
-        # First-time interactive roll if target is author and has not rolled yet
+        # First-time interactive roll if target is author and has not confirmed innate destinies yet
         if target.id == inter.author.id and not prof["has_initialized_innate"]:
-            candidates = roll_innate_destinies(3)
-            entries = [(idx, d.code, d.rarity, False) for idx, d in enumerate(candidates)]
-            await asyncio.to_thread(
-                self.db.save_innate_destinies,
-                inter.guild.id,
-                target.id,
-                entries,
-                decrement_free=False,
-                pity_action="none",
-            )
-            view = InnateInitView(self, inter.guild.id, inter.author, candidates, prof["free_rerolls_left"])
+            draft_defs = [
+                ALL_DESTINIES[item["code"]]
+                for item in (prof.get("innate_draft") or [])
+                if item.get("code") in ALL_DESTINIES
+            ]
+            if len(draft_defs) == 3:
+                candidates = draft_defs
+                rolls_left = prof["free_rerolls_left"]
+            else:
+                candidates = roll_innate_destinies(3)
+                entries = [(idx, d.code, d.rarity, False) for idx, d in enumerate(candidates)]
+                rolls_left = await asyncio.to_thread(
+                    self.db.save_innate_draft,
+                    inter.guild.id,
+                    target.id,
+                    entries,
+                    decrement_free=False,
+                )
+            view = InnateInitView(self, inter.guild.id, inter.author, candidates, rolls_left)
             await inter.response.send_message(embed=view.build_embed(), view=view)
             return
 

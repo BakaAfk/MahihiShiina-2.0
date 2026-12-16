@@ -30,6 +30,15 @@ def _resolve_ffmpeg_executable() -> str:
         return "ffmpeg"
 
 
+def _safe_remove_file(file_path: str | None) -> None:
+    if not file_path or not os.path.exists(file_path):
+        return
+    try:
+        os.remove(file_path)
+    except OSError:
+        pass
+
+
 class TTSs(commands.Cog):
     """Play text-to-speech in voice channels with per-guild queue"""
 
@@ -51,8 +60,7 @@ class TTSs(commands.Cog):
             tts.save(tmp_path)
             return tmp_path
         except Exception:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
+            _safe_remove_file(tmp_path)
             raise
 
     def _get_queue(self, guild_id: int) -> asyncio.Queue[tuple[disnake.VoiceChannel, str]]:
@@ -96,20 +104,12 @@ class TTSs(commands.Cog):
                 except Exception as exc:
                     print(f"[TTS] Lỗi trong hàng đợi phát voice: {exc}")
                 finally:
-                    if os.path.exists(file_path):
-                        try:
-                            os.remove(file_path)
-                        except OSError:
-                            pass
+                    _safe_remove_file(file_path)
                     queue.task_done()
         except asyncio.CancelledError:
             while not queue.empty():
                 _, leftover_path = queue.get_nowait()
-                if os.path.exists(leftover_path):
-                    try:
-                        os.remove(leftover_path)
-                    except OSError:
-                        pass
+                _safe_remove_file(leftover_path)
                 queue.task_done()
 
     async def _run_tts(

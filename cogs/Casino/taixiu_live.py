@@ -12,7 +12,6 @@ from disnake.ext import commands, tasks
 
 import config
 from cogs.Casino.game_logic import apply_house_rake, evaluate_taixiu, roll_taixiu
-from utils.audit_logger import emit_log
 from utils.economy_db import EconomyError, fmt_coins, get_economy_db
 from utils.ui import Theme, make_embed, send_error, warning_embed
 

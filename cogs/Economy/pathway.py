@@ -24,6 +24,7 @@ from utils.pathway_data import (
 )
 from utils.ui import (
     Theme,
+    disable_all_buttons,
     info_embed,
     make_embed,
     send_error,
@@ -46,16 +47,6 @@ PATHWAY_CONFIG_KEYS = {
     "material_pity_works": "PATHWAY_CONFIG.material_pity_works",
     "lose_control_digestion_penalty": "PATHWAY_CONFIG.lose_control_digestion_penalty",
 }
-
-
-def _coerce_config_value(full_path: str, raw: str):
-    schema = config.CONFIG_SCHEMA.get(full_path, {})
-    kind = schema.get("type")
-    if kind == "int":
-        return int(raw.strip())
-    if kind == "float":
-        return float(raw.strip())
-    return raw.strip()
 
 
 class JobChooseView(disnake.ui.View):
@@ -90,8 +81,7 @@ class JobChooseView(disnake.ui.View):
                 await interaction.response.send_message(embed=warning_embed("Lỗi chọn nghề", str(exc)), ephemeral=True)
                 return
             jdef = JOBS[job_id]
-            for item in self.children:
-                item.disabled = True
+            disable_all_buttons(self)
             embed = success_embed(
                 "Đã nhận công việc mới",
                 f"Bạn hiện đang làm nghề **{jdef.name}**.\n*{jdef.description}*\n\nHãy dùng `/work` để bắt đầu đi làm.",
@@ -142,8 +132,7 @@ class PotionSelectView(disnake.ui.View):
                 await interaction.response.send_message(embed=warning_embed("Không thể thực hiện", str(exc)), ephemeral=True)
                 return
 
-            for item in self.children:
-                item.disabled = True
+            disable_all_buttons(self)
 
             prof = res["profile"]
             s_info = prof["seq_info"]
@@ -203,8 +192,7 @@ class AdvanceConfirmView(disnake.ui.View):
             await interaction.response.send_message(embed=warning_embed("Không thể đột phá", str(exc)), ephemeral=True)
             return
 
-        for item in self.children:
-            item.disabled = True
+        disable_all_buttons(self)
 
         prof = res["profile"]
         s_info = prof["seq_info"]
@@ -235,8 +223,7 @@ class AdvanceConfirmView(disnake.ui.View):
 
     @disnake.ui.button(label="Hủy", style=disnake.ButtonStyle.secondary)
     async def cancel_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
-        for item in self.children:
-            item.disabled = True
+        disable_all_buttons(self)
         await interaction.response.edit_message(
             embed=info_embed("Đã hủy đột phá", "Bạn quyết định chờ tiêu hóa thêm cho an toàn.", requester=interaction.author),
             view=self,
@@ -524,8 +511,7 @@ class PathwayCommands(commands.Cog):
 
         full_path = PATHWAY_CONFIG_KEYS[setting]
         try:
-            coerced = _coerce_config_value(full_path, value)
-            await asyncio.to_thread(config.update_config_patch, {full_path: coerced})
+            await asyncio.to_thread(config.update_config_patch, {full_path: value.strip()})
         except (ValueError, TypeError) as exc:
             await send_error(inter, f"Giá trị không hợp lệ cho `{setting}`: {exc}")
             return

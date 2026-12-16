@@ -33,6 +33,7 @@ from utils.ui import (
     EmbedPaginatorView,
     Theme,
     chunk_items,
+    disable_all_buttons,
     format_duration,
     info_embed,
     make_embed,
@@ -173,8 +174,7 @@ class BorrowIdDebtorSignView(disnake.ui.View):
                 min_payout=self.min_payout,
             )
         except InsufficientFundsError as exc:
-            for item in self.children:
-                item.disabled = True
+            disable_all_buttons(self)
             await interaction.response.edit_message(
                 embed=warning_embed(
                     "Chủ nợ không đủ tiền giải ngân",
@@ -185,16 +185,14 @@ class BorrowIdDebtorSignView(disnake.ui.View):
             )
             return
         except EconomyError as exc:
-            for item in self.children:
-                item.disabled = True
+            disable_all_buttons(self)
             await interaction.response.edit_message(
                 embed=warning_embed("Không thể giải ngân", str(exc), requester=interaction.author),
                 view=self,
             )
             return
 
-        for item in self.children:
-            item.disabled = True
+        disable_all_buttons(self)
         embed = success_embed(
             "Đã ký hợp đồng vay thế chấp CCCD",
             (
@@ -213,8 +211,7 @@ class BorrowIdDebtorSignView(disnake.ui.View):
         if interaction.author.id not in (self.debtor.id, self.lender.id):
             await interaction.response.send_message("Bạn không tham gia giao dịch này.", ephemeral=True)
             return
-        for item in self.children:
-            item.disabled = True
+        disable_all_buttons(self)
         await interaction.response.edit_message(
             embed=warning_embed(
                 "Đã hủy hợp đồng vay",
@@ -341,8 +338,7 @@ class BorrowIdLenderView(disnake.ui.View):
         if interaction.author.id not in (self.lender.id, self.debtor.id):
             await interaction.response.send_message("Bạn không tham gia giao dịch này.", ephemeral=True)
             return
-        for item in self.children:
-            item.disabled = True
+        disable_all_buttons(self)
         msg = (
             f"{self.lender.mention} đã từ chối cho {self.debtor.mention} vay tiền."
             if interaction.author.id == self.lender.id
@@ -420,8 +416,7 @@ class StealIdAliasQuizView(disnake.ui.View):
                 return
             self._resolved = True
             self.stop()
-            for item in self.children:
-                item.disabled = True
+            disable_all_buttons(self)
 
             guessed_correctly = chosen_alias.strip().lower() == self.target_alias.strip().lower()
             rate_pct = int(self.cccd_cfg.get("pawn_pct", 10))
@@ -507,8 +502,7 @@ class StealIdAliasQuizView(disnake.ui.View):
         if self._resolved:
             return
         self._resolved = True
-        for item in self.children:
-            item.disabled = True
+        disable_all_buttons(self)
         try:
             result = await asyncio.to_thread(
                 self.cog.db.attempt_steal_cccd,
@@ -565,8 +559,7 @@ class PotionDiscoveryView(disnake.ui.View):
             return
         pdef = get_pathway_def(res["pathway_id"])
         seq_info = res["profile"]["seq_info"]
-        for item in self.children:
-            item.disabled = True
+        disable_all_buttons(self)
         embed = success_embed(
             "Thức tỉnh thành Phi Phàm Nhân",
             (
@@ -583,8 +576,7 @@ class PotionDiscoveryView(disnake.ui.View):
     @disnake.ui.button(label="Cất vào kho chờ đợi", style=disnake.ButtonStyle.secondary)
     async def keep_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
         pdef = get_pathway_def(self.pathway_id)
-        for item in self.children:
-            item.disabled = True
+        disable_all_buttons(self)
         embed = info_embed(
             "Đã cất Ma Dược vào kho",
             (
@@ -1779,11 +1771,8 @@ class EconomyCommands(commands.Cog):
             return
 
         full_path = ID_CONFIG_KEYS[setting]
-        schema = config.CONFIG_SCHEMA.get(full_path, {})
-        kind = schema.get("type")
         try:
-            coerced = int(value.strip()) if kind == "int" else float(value.strip()) if kind == "float" else value.strip()
-            await asyncio.to_thread(config.update_config_patch, {full_path: coerced})
+            await asyncio.to_thread(config.update_config_patch, {full_path: value.strip()})
         except (ValueError, TypeError) as exc:
             await send_error(inter, f"Giá trị không hợp lệ cho `{setting}`: {exc}")
             return

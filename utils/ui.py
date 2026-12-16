@@ -201,10 +201,56 @@ async def send_error(
     await send_embed(inter, error_embed(title, message, use_now=False), ephemeral=ephemeral)
 
 
+def is_same_log_channel(inter: disnake.ApplicationCommandInteraction, log_channel_id: int | None) -> bool:
+    """Return True when the interaction channel is also the configured Discord log channel."""
+    return bool(inter.channel and log_channel_id == inter.channel.id)
+
+
+async def try_send_dm_embed(user: disnake.abc.Messageable, embed: disnake.Embed) -> bool:
+    """Attempt to send an embed via DM, returning False when blocked or unreachable."""
+    try:
+        await user.send(embed=embed)
+        return True
+    except (disnake.Forbidden, disnake.HTTPException):
+        return False
+
+
 def chunk_items(items: Sequence, page_size: int) -> list[list]:
     if not items:
         return [[]]
     return [list(items[i : i + page_size]) for i in range(0, len(items), page_size)]
+
+
+def disable_all_buttons(view: disnake.ui.View) -> None:
+    """Disable every interactive component inside a `disnake.ui.View`."""
+    for child in view.children:
+        if hasattr(child, "disabled"):
+            child.disabled = True
+
+
+async def resolve_user_display_name(
+    bot: disnake.Client,
+    guild: disnake.Guild | None,
+    raw_user_id: int | str,
+    *,
+    fallback: str | None = None,
+) -> str:
+    """Resolve a user's display name from guild cache, bot cache, or Discord API."""
+    default_label = fallback if fallback is not None else f"User `{raw_user_id}`"
+    try:
+        uid = int(raw_user_id)
+    except (TypeError, ValueError):
+        return default_label
+
+    user = guild.get_member(uid) if guild else None
+    if user is None:
+        user = bot.get_user(uid)
+    if user is None:
+        try:
+            user = await bot.fetch_user(uid)
+        except (disnake.NotFound, disnake.HTTPException):
+            user = None
+    return user.display_name if user is not None else default_label
 
 
 class EmbedPaginatorView(disnake.ui.View):

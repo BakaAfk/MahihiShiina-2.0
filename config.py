@@ -358,6 +358,9 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "LOGGING_CONFIG.ignored_role_ids": {"type": "id_list"},
 }
 
+# Backward-compatible alias for external callers referencing CONFIG_SCHEMA
+CONFIG_SCHEMA = CONFIG_VALIDATION_RULES
+
 RUNTIME_SETTINGS: dict[str, Any] = deepcopy(DEFAULT_SETTINGS)
 
 
@@ -644,6 +647,12 @@ def _validate_cross_field_invariants(settings: dict[str, Any]) -> None:
         raise ValueError("CASINO_CONFIG.min_bet không được lớn hơn max_bet.")
     if casino.get("min_bet", 1) > casino.get("pvp_max_bet", 1):
         raise ValueError("CASINO_CONFIG.min_bet không được lớn hơn pvp_max_bet.")
+    pathway = settings.get("PATHWAY_CONFIG", {})
+    if pathway.get("digestion_gain_min", 1) > pathway.get("digestion_gain_max", 1):
+        raise ValueError("PATHWAY_CONFIG.digestion_gain_min không được lớn hơn digestion_gain_max.")
+    cccd = settings.get("CCCD_CONFIG", {})
+    if cccd.get("min_due_seconds", 60) > cccd.get("max_due_seconds", 300):
+        raise ValueError("CCCD_CONFIG.min_due_seconds không được lớn hơn max_due_seconds.")
 
 
 def update_config_patch(patch: dict[str, Any]) -> list[dict[str, Any]]:
