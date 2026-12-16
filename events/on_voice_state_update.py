@@ -1,4 +1,5 @@
 import asyncio
+import os
 
 import disnake
 from disnake.ext import commands, tasks
@@ -32,22 +33,25 @@ class VoiceBotOut(commands.Cog):
     def _has_human_members(self, channel: disnake.VoiceChannel | disnake.StageChannel) -> bool:
         return any(not m.bot for m in channel.members)
 
+    def _drain_tts_queue(self, guild_id: int) -> None:
+        tts_cog = self.bot.get_cog("TTSs")
+        if tts_cog is None or not hasattr(tts_cog, "queues"):
+            return
+        queue = tts_cog.queues.get(guild_id)
+        if queue is None:
+            return
+        while not queue.empty():
+            try:
+                _, leftover_path = queue.get_nowait()
+                queue.task_done()
+                if leftover_path and os.path.exists(leftover_path):
+                    os.remove(leftover_path)
+            except Exception:
+                break
+
     async def _force_leave(self, guild: disnake.Guild) -> None:
         # Clear any queued TTS items for this guild so the TTS worker does not immediately reconnect.
-        tts_cog = self.bot.get_cog("TTSs")
-        if tts_cog is not None and hasattr(tts_cog, "queues"):
-            queue = tts_cog.queues.get(guild.id)
-            if queue is not None:
-                while not queue.empty():
-                    try:
-                        _, leftover_path = queue.get_nowait()
-                        queue.task_done()
-                        import os
-
-                        if leftover_path and os.path.exists(leftover_path):
-                            os.remove(leftover_path)
-                    except Exception:
-                        break
+        self._drain_tts_queue(guild.id)
 
         vc = guild.voice_client
         if vc is not None:

@@ -11,7 +11,7 @@ from disnake.ext import commands, tasks
 import config
 from utils.audit_logger import emit_log, install_python_log_bridge
 from utils.log_db import get_log_db
-from utils.ui import Theme, format_duration, make_embed, truncate
+from utils.ui import Theme, make_embed, truncate
 
 
 class ServerLogger(commands.Cog):
@@ -160,18 +160,23 @@ class ServerLogger(commands.Cog):
             respect_ignore_user=False,
         )
 
-    @commands.Cog.listener()
-    async def on_member_ban(self, guild: disnake.Guild, user: disnake.User | disnake.Member):
-        actor = None
-        reason = None
+    async def _find_recent_audit_actor(
+        self,
+        guild: disnake.Guild,
+        target_id: int,
+        action: disnake.AuditLogAction,
+    ) -> tuple[disnake.abc.User | None, str | None]:
         try:
-            async for entry in guild.audit_logs(limit=3, action=disnake.AuditLogAction.ban):
-                if entry.target and entry.target.id == user.id:
-                    actor = entry.user
-                    reason = entry.reason
-                    break
+            async for entry in guild.audit_logs(limit=3, action=action):
+                if entry.target and entry.target.id == target_id:
+                    return entry.user, entry.reason
         except (disnake.Forbidden, disnake.HTTPException):
             pass
+        return None, None
+
+    @commands.Cog.listener()
+    async def on_member_ban(self, guild: disnake.Guild, user: disnake.User | disnake.Member):
+        actor, reason = await self._find_recent_audit_actor(guild, user.id, disnake.AuditLogAction.ban)
 
         # Avoid duplicate Discord embed if banned by the bot's own /ban command (which already sends an embed)
         by_self = bool(actor and self.bot.user and actor.id == self.bot.user.id)
@@ -192,16 +197,7 @@ class ServerLogger(commands.Cog):
 
     @commands.Cog.listener()
     async def on_member_unban(self, guild: disnake.Guild, user: disnake.User):
-        actor = None
-        reason = None
-        try:
-            async for entry in guild.audit_logs(limit=3, action=disnake.AuditLogAction.unban):
-                if entry.target and entry.target.id == user.id:
-                    actor = entry.user
-                    reason = entry.reason
-                    break
-        except (disnake.Forbidden, disnake.HTTPException):
-            pass
+        actor, reason = await self._find_recent_audit_actor(guild, user.id, disnake.AuditLogAction.unban)
 
         by_self = bool(actor and self.bot.user and actor.id == self.bot.user.id)
         await emit_log(

@@ -1,9 +1,11 @@
+import asyncio
 from pathlib import Path
 
 import disnake
 from disnake.ext import commands
 
 import config
+from utils.data_files import load_truong_counts, save_truong_counts
 
 
 class MessageFilter(commands.Cog):
@@ -12,26 +14,15 @@ class MessageFilter(commands.Cog):
         self.counter_path = Path(config.TRUONG_COUNTER_FILE)
 
     def load_counter(self) -> dict[str, int]:
-        if not self.counter_path.exists():
-            return {}
-
-        count_dict: dict[str, int] = {}
-        with self.counter_path.open("r", encoding="utf-8") as file:
-            for line in file:
-                parts = line.split()
-                if len(parts) != 2:
-                    continue
-                user_id, count_value = parts
-                try:
-                    count_dict[user_id] = int(count_value)
-                except ValueError:
-                    continue
-        return count_dict
+        return load_truong_counts(self.counter_path)
 
     def save_counter(self, count_dict: dict[str, int]) -> None:
-        with self.counter_path.open("w", encoding="utf-8") as file:
-            for user_id, count_value in count_dict.items():
-                file.write(f"{user_id} {count_value}\n")
+        save_truong_counts(self.counter_path, count_dict)
+
+    def _increment_counter(self, user_id: str) -> None:
+        count_dict = self.load_counter()
+        count_dict[user_id] = count_dict.get(user_id, 0) + 1
+        self.save_counter(count_dict)
 
     @commands.Cog.listener()
     async def on_message(self, message: disnake.Message):
@@ -44,10 +35,7 @@ class MessageFilter(commands.Cog):
         if not any(word in content_lower for word in config.TRUONG_WORDS):
             return
 
-        count_dict = self.load_counter()
-        user_id = str(message.author.id)
-        count_dict[user_id] = count_dict.get(user_id, 0) + 1
-        self.save_counter(count_dict)
+        await asyncio.to_thread(self._increment_counter, str(message.author.id))
 
 
 def setup(bot: commands.Bot):

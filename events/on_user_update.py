@@ -12,6 +12,49 @@ class MemberUpdate(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
+    async def _log_role_diff(
+        self,
+        member: disnake.Member,
+        roles: list[disnake.Role],
+        *,
+        added: bool,
+    ) -> None:
+        if not roles:
+            return
+
+        role_names = [role.name for role in roles]
+        embed = make_embed(
+            title="Cập nhật Role thành viên",
+            description=f"Đã thêm role cho {member.mention}." if added else f"Đã gỡ role khỏi {member.mention}.",
+            color=Theme.SUCCESS if added else Theme.WARNING,
+            author=member,
+            footer=f"User ID: {member.id}",
+        )
+        embed.add_field(
+            name="Role đã thêm" if added else "Role đã gỡ",
+            value=truncate(", ".join(role.mention for role in roles), 1024),
+            inline=False,
+        )
+        detail_key = "added_roles" if added else "removed_roles"
+        summary = (
+            f"Thêm role {', '.join(role_names)} cho {member.display_name}"
+            if added
+            else f"Gỡ role {', '.join(role_names)} khỏi {member.display_name}"
+        )
+        await emit_log(
+            self.bot,
+            guild_id=member.guild.id,
+            category="member",
+            action="member_role_add" if added else "member_role_remove",
+            level="info",
+            target=member,
+            title="Thêm Role thành viên" if added else "Gỡ Role thành viên",
+            summary=summary,
+            details={detail_key: role_names, "role_ids": [str(role.id) for role in roles]},
+            discord_embed=embed,
+            respect_ignore_user=False,
+        )
+
     @commands.Cog.listener()
     async def on_member_update(self, before: disnake.Member, after: disnake.Member):
         if config.is_log_exempt_user(after.id):
@@ -22,53 +65,8 @@ class MemberUpdate(commands.Cog):
         added_roles = [role for role in after.roles if role not in before.roles and not role.is_default()]
         removed_roles = [role for role in before.roles if role not in after.roles and not role.is_default()]
 
-        if added_roles:
-            role_names = [r.name for r in added_roles]
-            embed = make_embed(
-                title="Cập nhật Role thành viên",
-                description=f"Đã thêm role cho {after.mention}.",
-                color=Theme.SUCCESS,
-                author=after,
-                footer=f"User ID: {after.id}",
-            )
-            embed.add_field(name="Role đã thêm", value=truncate(", ".join(r.mention for r in added_roles), 1024), inline=False)
-            await emit_log(
-                self.bot,
-                guild_id=after.guild.id,
-                category="member",
-                action="member_role_add",
-                level="info",
-                target=after,
-                title="Thêm Role thành viên",
-                summary=f"Thêm role {', '.join(role_names)} cho {after.display_name}",
-                details={"added_roles": role_names, "role_ids": [str(r.id) for r in added_roles]},
-                discord_embed=embed,
-                respect_ignore_user=False,
-            )
-
-        if removed_roles:
-            role_names = [r.name for r in removed_roles]
-            embed = make_embed(
-                title="Cập nhật Role thành viên",
-                description=f"Đã gỡ role khỏi {after.mention}.",
-                color=Theme.WARNING,
-                author=after,
-                footer=f"User ID: {after.id}",
-            )
-            embed.add_field(name="Role đã gỡ", value=truncate(", ".join(r.mention for r in removed_roles), 1024), inline=False)
-            await emit_log(
-                self.bot,
-                guild_id=after.guild.id,
-                category="member",
-                action="member_role_remove",
-                level="info",
-                target=after,
-                title="Gỡ Role thành viên",
-                summary=f"Gỡ role {', '.join(role_names)} khỏi {after.display_name}",
-                details={"removed_roles": role_names, "role_ids": [str(r.id) for r in removed_roles]},
-                discord_embed=embed,
-                respect_ignore_user=False,
-            )
+        await self._log_role_diff(after, added_roles, added=True)
+        await self._log_role_diff(after, removed_roles, added=False)
 
         if before.nick != after.nick:
             old_nick = before.nick or "(Không có)"

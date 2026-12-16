@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
-import json
 import os
 from pathlib import Path
 import time
@@ -21,6 +20,7 @@ import config
 from dashboard.admin_routes import register_admin_routes
 from dashboard.maimai.routes import register_maimai_routes
 from utils.activity_db import get_activity_db
+from utils.data_files import load_json_file, load_truong_counts
 from utils.economy_db import get_economy_db
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -92,24 +92,12 @@ class DashboardServer:
         if afk_cog is not None and isinstance(getattr(afk_cog, "afk_users", None), dict):
             return set(afk_cog.afk_users.keys())
         afk_path = Path(__file__).resolve().parents[1] / "cogs" / "AFK" / "afks.json"
-        if afk_path.exists():
-            try:
-                data = json.loads(afk_path.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    return set(data.keys())
-            except Exception:
-                pass
-        return set()
+        data = load_json_file(afk_path, {})
+        return set(data.keys()) if isinstance(data, dict) else set()
 
     def _load_karuta_server_records(self, guild: disnake.Guild) -> list[dict[str, Any]]:
-        path = Path(config.SERVER_RECORD_FILE)
-        if not path.exists():
-            return []
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
-            return []
-        if not isinstance(raw, list):
+        raw = load_json_file(config.SERVER_RECORD_FILE, [])
+        if not isinstance(raw, list) or not raw:
             return []
 
         label_map = {
@@ -141,17 +129,13 @@ class DashboardServer:
         return items
 
     def _load_truong_leaderboard(self, guild: disnake.Guild, limit: int = 10) -> list[dict[str, Any]]:
-        path = Path(config.TRUONG_COUNTER_FILE)
-        if not path.exists():
-            return []
+        raw_counts = load_truong_counts(config.TRUONG_COUNTER_FILE)
         counts: dict[int, int] = {}
-        try:
-            for line in path.read_text(encoding="utf-8").splitlines():
-                parts = line.split()
-                if len(parts) == 2:
-                    counts[int(parts[0])] = int(parts[1])
-        except Exception:
-            return []
+        for raw_uid, count in raw_counts.items():
+            try:
+                counts[int(raw_uid)] = count
+            except ValueError:
+                continue
 
         ranked = sorted(counts.items(), key=lambda x: x[1], reverse=True)[:limit]
         results: list[dict[str, Any]] = []
