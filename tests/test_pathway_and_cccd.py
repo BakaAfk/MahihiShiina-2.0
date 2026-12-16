@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, patch
 import config
 from cogs.Economy.economy import EconomyCommands, StealIdAliasQuizView, parse_due_duration_seconds
 from cogs.Economy.shop import ShopCommands
-from utils.economy_db import CooldownError, EconomyDB, EconomyError, InsufficientFundsError
+from utils.economy_db import CooldownError, EconomyDB, EconomyError
 from utils.pathway_data import (
     JOBS,
     LOTM_PATHWAY_IDS,
