@@ -7,6 +7,7 @@ from copy import deepcopy
 from pathlib import Path
 import random
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -417,8 +418,8 @@ class TestPathwayAndCccdDB(unittest.TestCase):
         self.db.credit(self.gid, victim_id, 5000)
 
         bot = types.SimpleNamespace(get_cog=lambda _name: None)
-        cog = EconomyCommands(bot)
-        cog.db = self.db
+        with patch("cogs.Economy.economy.get_economy_db", return_value=self.db):
+            cog = EconomyCommands(bot)
 
         def _make_user(uid: int, name: str):
             return types.SimpleNamespace(
@@ -488,10 +489,98 @@ class TestPathwayAndCccdDB(unittest.TestCase):
             self.assertIn("chưa hoàn thành", reject_msgs[0]["embed"].description)
             self.assertIn((self.gid, thief_id), cog._active_steal_sessions)
 
-            # Clean up active view timer before loop exits
+            # Case 4: Session must stay locked while answer grading (attempt_steal_cccd) is still in-flight
+            # in the worker thread, preventing a second /id steal from reading DB before cooldown is written!
             quiz_view = quiz_msgs[0]["view"]
-            quiz_view._release_session()
-            quiz_view.stop()
+            orig_attempt = self.db.attempt_steal_cccd
+            grading_started = threading.Event()
+            allow_finish = threading.Event()
+
+            def _blocked_attempt(*args, **kwargs):
+                grading_started.set()
+                allow_finish.wait(timeout=2.0)
+                return orig_attempt(*args, **kwargs)
+
+            wrong_btn = next(
+                b for b in quiz_view.children if b.label.strip().lower() != quiz_view.target_alias.strip().lower()
+            )
+            edited_msgs: list[dict] = []
+            btn_inter = types.SimpleNamespace(
+                author=thief,
+                response=types.SimpleNamespace(
+                    edit_message=AsyncMock(side_effect=lambda **kw: edited_msgs.append(kw)),
+                ),
+            )
+
+            with patch.object(self.db, "attempt_steal_cccd", side_effect=_blocked_attempt):
+                grade_task = asyncio.create_task(wrong_btn.callback(btn_inter))
+                while not grading_started.is_set():
+                    await asyncio.sleep(0.005)
+
+                # While DB write is still paused in worker thread, second /id steal must hit session guard!
+                during_grade_sent: list[dict] = []
+                inter_during = _make_inter(lambda **kw: during_grade_sent.append(kw))
+                await cog._run_id_steal(inter_during, victim)
+                self.assertEqual(len(during_grade_sent), 1)
+                self.assertNotIn("view", during_grade_sent[0])
+                self.assertIn("chưa hoàn thành", during_grade_sent[0]["embed"].description)
+
+                allow_finish.set()
+                await grade_task
+
+            # Once grading completes, session is released and DB cooldown blocks the next call
+            self.assertNotIn((self.gid, thief_id), cog._active_steal_sessions)
+            self.assertEqual(len(edited_msgs), 1)
+
+            after_grade_sent: list[dict] = []
+            inter_after = _make_inter(lambda **kw: after_grade_sent.append(kw))
+            await cog._run_id_steal(inter_after, victim)
+            self.assertEqual(len(after_grade_sent), 1)
+            self.assertNotIn("view", after_grade_sent[0])
+            self.assertIn("Đang hồi chiêu /id steal", after_grade_sent[0]["embed"].title)
+
+            # Case 5: on_timeout branch must also hold session until attempt_steal_cccd finishes
+            thief2 = _make_user(804, "TimeoutThief")
+
+            def _make_inter_t2(send_side_effect):
+                return types.SimpleNamespace(
+                    guild=types.SimpleNamespace(id=self.gid, name="TestGuild"),
+                    author=thief2,
+                    response=types.SimpleNamespace(
+                        is_done=lambda: False,
+                        send_message=AsyncMock(side_effect=send_side_effect),
+                    ),
+                    original_message=AsyncMock(return_value=None),
+                )
+
+            t2_open: list[dict] = []
+            await cog._run_id_steal(_make_inter_t2(lambda **kw: t2_open.append(kw)), victim)
+            t2_view = t2_open[0]["view"]
+            t2_view.stop()
+
+            timeout_started = threading.Event()
+            allow_timeout_finish = threading.Event()
+
+            def _blocked_timeout_attempt(*args, **kwargs):
+                timeout_started.set()
+                allow_timeout_finish.wait(timeout=2.0)
+                return orig_attempt(*args, **kwargs)
+
+            with patch.object(self.db, "attempt_steal_cccd", side_effect=_blocked_timeout_attempt):
+                timeout_task = asyncio.create_task(t2_view.on_timeout())
+                while not timeout_started.is_set():
+                    await asyncio.sleep(0.005)
+
+                t2_during: list[dict] = []
+                await cog._run_id_steal(_make_inter_t2(lambda **kw: t2_during.append(kw)), victim)
+                self.assertEqual(len(t2_during), 1)
+                self.assertNotIn("view", t2_during[0])
+                self.assertIn("chưa hoàn thành", t2_during[0]["embed"].description)
+
+                allow_timeout_finish.set()
+                await timeout_task
+
+            self.assertNotIn((self.gid, thief2.id), cog._active_steal_sessions)
 
         asyncio.run(_run_cases())
 

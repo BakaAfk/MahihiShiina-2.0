@@ -399,7 +399,6 @@ class StealIdAliasQuizView(disnake.ui.View):
             if self._resolved:
                 return
             self._resolved = True
-            self._release_session()
             self.stop()
             for item in self.children:
                 item.disabled = True
@@ -429,6 +428,8 @@ class StealIdAliasQuizView(disnake.ui.View):
                     view=self,
                 )
                 return
+            finally:
+                self._release_session()
 
             if res.get("wrong_alias"):
                 embed = warning_embed(
@@ -490,7 +491,6 @@ class StealIdAliasQuizView(disnake.ui.View):
         if self._resolved:
             return
         self._resolved = True
-        self._release_session()
         for item in self.children:
             item.disabled = True
         try:
@@ -506,6 +506,8 @@ class StealIdAliasQuizView(disnake.ui.View):
             )
         except Exception:
             pass
+        finally:
+            self._release_session()
         if self.message is not None:
             try:
                 await self.message.edit(
