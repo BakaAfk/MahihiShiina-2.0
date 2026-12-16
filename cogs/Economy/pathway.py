@@ -257,6 +257,10 @@ class PathwayCommands(commands.Cog):
         if not config.is_feature_enabled("economy", True):
             await send_error(inter, "Hệ thống Economy hiện đang tắt trên server này.")
             return False
+        ch_err = config.check_economy_channel_access(getattr(inter, "channel", None))
+        if ch_err:
+            await send_error(inter, ch_err, title="Kênh bị giới hạn lệnh Economy")
+            return False
         return True
 
     # ------------------------------------------------------------------

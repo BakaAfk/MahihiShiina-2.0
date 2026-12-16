@@ -246,6 +246,8 @@ class TestAdminWebAPI(AioHTTPTestCase):
                 "LOG_CHANNEL_ID": ch_id_a,
                 "LOGGING_CONFIG.mod_log_channel_id": ch_id_b,
                 "ADMIN_ROLE_IDS": [role_id],
+                "ECONOMY_CONFIG.allowed_channel_ids": [ch_id_a],
+                "ECONOMY_CONFIG.blocked_channel_ids": [ch_id_b],
                 "CASINO_CONFIG.allowed_channel_ids": [ch_id_a, ch_id_b],
                 "LOGGING_CONFIG.ignored_channel_ids": [ch_id_b],
             },
@@ -256,6 +258,8 @@ class TestAdminWebAPI(AioHTTPTestCase):
         self.assertEqual(put_data["config"]["LOG_CHANNEL_ID"], ch_id_a)
         self.assertEqual(put_data["config"]["LOGGING_CONFIG"]["mod_log_channel_id"], ch_id_b)
         self.assertEqual(put_data["config"]["ADMIN_ROLE_IDS"], [role_id])
+        self.assertEqual(put_data["config"]["ECONOMY_CONFIG"]["allowed_channel_ids"], [ch_id_a])
+        self.assertEqual(put_data["config"]["ECONOMY_CONFIG"]["blocked_channel_ids"], [ch_id_b])
         self.assertEqual(put_data["config"]["CASINO_CONFIG"]["allowed_channel_ids"], [ch_id_a, ch_id_b])
         self.assertEqual(put_data["config"]["LOGGING_CONFIG"]["ignored_channel_ids"], [ch_id_b])
 
@@ -263,6 +267,8 @@ class TestAdminWebAPI(AioHTTPTestCase):
         self.assertEqual(config.LOG_CHANNEL_ID, int(ch_id_a))
         self.assertEqual(config.get_nested("LOGGING_CONFIG.mod_log_channel_id"), int(ch_id_b))
         self.assertEqual(config.get_setting("ADMIN_ROLE_IDS"), [int(role_id)])
+        self.assertEqual(config.get_nested("ECONOMY_CONFIG.allowed_channel_ids"), [int(ch_id_a)])
+        self.assertEqual(config.get_nested("ECONOMY_CONFIG.blocked_channel_ids"), [int(ch_id_b)])
         self.assertEqual(config.get_nested("CASINO_CONFIG.allowed_channel_ids"), [int(ch_id_a), int(ch_id_b)])
 
 

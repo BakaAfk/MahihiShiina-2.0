@@ -335,7 +335,11 @@
             <span>Cho phép lệnh <code>/rob</code></span>
             <input type="checkbox" class="cfg-field" data-path="ECONOMY_CONFIG.rob_enabled" data-kind="bool" />
           </label>
-          <div class="sub-divider">Kênh bỏ qua thưởng Activity</div>
+          <div class="sub-divider">Kênh được phép dùng lệnh Economy (để trống = mọi kênh)</div>
+          <div class="multi-check-grid" id="ecoAllowedChannelsPicker"></div>
+          <div class="sub-divider">Kênh không được dùng lệnh Economy (luôn ưu tiên chặn)</div>
+          <div class="multi-check-grid" id="ecoBlockedChannelsPicker"></div>
+          <div class="sub-divider">Kênh bỏ qua thưởng Activity (Chat / Voice / Reaction)</div>
           <div class="multi-check-grid" id="ecoIgnoredChannelsPicker"></div>
         </section>
 

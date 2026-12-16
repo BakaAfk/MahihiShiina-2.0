@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import disnake
 from disnake.ext import commands
 
@@ -110,6 +112,15 @@ class ServerConfig(commands.Cog):
         status = "[OK]" if role else "[Chưa thấy]"
         return f"`{status}` <@&{role_id}>"
 
+    def _fmt_channel_list(self, channel_ids: list[int], *, empty_text: str, limit: int = 8) -> str:
+        cleaned = [int(x) for x in (channel_ids or []) if x]
+        if not cleaned:
+            return empty_text
+        shown = ", ".join(f"<#{cid}>" for cid in cleaned[:limit])
+        if len(cleaned) > limit:
+            shown += f" *(+{len(cleaned) - limit} kênh khác)*"
+        return shown
+
     async def _log_config_change(
         self,
         inter: disnake.ApplicationCommandInteraction,
@@ -181,6 +192,16 @@ class ServerConfig(commands.Cog):
             ),
             inline=True,
         )
+        eco_allowed_txt = self._fmt_channel_list(
+            eco.get("allowed_channel_ids", []),
+            empty_text="Mọi kênh",
+            limit=5,
+        )
+        eco_blocked_txt = self._fmt_channel_list(
+            eco.get("blocked_channel_ids", []),
+            empty_text="Không có",
+            limit=5,
+        )
         embed.add_field(
             name="Economy & Casino",
             value=(
@@ -188,7 +209,8 @@ class ServerConfig(commands.Cog):
                 f"Chat: `{eco.get('msg_reward_min')}–{eco.get('msg_reward_max')}` / `{eco.get('msg_cooldown_sec')}s` • "
                 f"Voice: `{eco.get('voice_reward_per_min')}/phút` (tối thiểu `{eco.get('voice_min_humans')}` người)\n"
                 f"Daily: `{eco.get('daily_base')}` (+`{eco.get('daily_streak_bonus')}`/ngày) • "
-                f"Cược PvE: `{cas.get('min_bet'):,}–{cas.get('max_bet'):,}` • PvP Max: `{cas.get('pvp_max_bet'):,}` (Rake `{cas.get('pvp_house_rake_pct')}%`)"
+                f"Cược PvE: `{cas.get('min_bet'):,}–{cas.get('max_bet'):,}` • PvP Max: `{cas.get('pvp_max_bet'):,}` (Rake `{cas.get('pvp_house_rake_pct')}%`)\n"
+                f"Kênh lệnh Economy: {eco_allowed_txt} • Kênh chặn lệnh: {eco_blocked_txt}"
             ),
             inline=False,
         )
@@ -303,6 +325,137 @@ class ServerConfig(commands.Cog):
             ),
             ephemeral=True,
         )
+
+    async def _run_economy_channel(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        *,
+        mode: str,
+        action: str,
+        channel: disnake.abc.GuildChannel | None = None,
+    ) -> None:
+        allowed_key = "ECONOMY_CONFIG.allowed_channel_ids"
+        blocked_key = "ECONOMY_CONFIG.blocked_channel_ids"
+        target_key = allowed_key if mode == "allow" else blocked_key
+        opposite_key = blocked_key if mode == "allow" else allowed_key
+        list_label = "được phép dùng lệnh Economy" if mode == "allow" else "không được dùng lệnh Economy"
+
+        def _summary_lines() -> str:
+            cur_allowed = config.get_nested(allowed_key, []) or []
+            cur_blocked = config.get_nested(blocked_key, []) or []
+            allowed_str = self._fmt_channel_list(
+                cur_allowed,
+                empty_text="*(Mặc định: Mọi kênh chưa bị chặn)*",
+                limit=15,
+            )
+            blocked_str = self._fmt_channel_list(
+                cur_blocked,
+                empty_text="*(Không có kênh nào bị chặn)*",
+                limit=15,
+            )
+            return (
+                f"**Kênh được dùng lệnh Economy:** {allowed_str}\n"
+                f"**Kênh không được dùng lệnh Economy:** {blocked_str}"
+            )
+
+        if action == "list":
+            embed = info_embed(
+                "Cấu hình kênh dùng lệnh Economy",
+                (
+                    f"{_summary_lines()}\n\n"
+                    "*Mặc định khi danh sách kênh được dùng để trống, thành viên có thể dùng lệnh Economy ở mọi kênh "
+                    "ngoại trừ các kênh nằm trong danh sách chặn.*"
+                ),
+                requester=inter.author,
+            )
+            await inter.response.send_message(embed=embed, ephemeral=True)
+            return
+
+        if action == "clear":
+            changes = await asyncio.to_thread(config.update_config_patch, {target_key: []})
+            for chg in changes:
+                await self._log_config_change(inter, chg["key"], chg["old"], chg["new"])
+            note = (
+                "Đã xóa giới hạn kênh cho phép -> **Mặc định dùng lệnh Economy ở mọi kênh** (trừ các kênh bị chặn)."
+                if mode == "allow"
+                else "Đã xóa toàn bộ danh sách kênh bị chặn dùng lệnh Economy."
+            )
+            await inter.response.send_message(
+                embed=success_embed(
+                    "Đã cập nhật kênh lệnh Economy",
+                    f"{note}\n\n{_summary_lines()}",
+                    requester=inter.author,
+                ),
+                ephemeral=True,
+            )
+            return
+
+        if channel is None:
+            await send_error(inter, "Vui lòng chọn `channel` khi thực hiện thao tác thêm hoặc gỡ kênh.")
+            return
+
+        if getattr(channel, "type", None) == disnake.ChannelType.category:
+            await send_error(inter, "Vui lòng chọn kênh cụ thể thay vì danh mục (Category).")
+            return
+
+        cid = int(channel.id)
+        cur_target = [int(x) for x in (config.get_nested(target_key, []) or []) if x]
+        cur_opposite = [int(x) for x in (config.get_nested(opposite_key, []) or []) if x]
+
+        if action == "add":
+            if cid not in cur_target:
+                cur_target.append(cid)
+            removed_opposite = cid in cur_opposite
+            if removed_opposite:
+                cur_opposite = [x for x in cur_opposite if x != cid]
+            patch = {target_key: cur_target, opposite_key: cur_opposite}
+            changes = await asyncio.to_thread(config.update_config_patch, patch)
+            for chg in changes:
+                await self._log_config_change(inter, chg["key"], chg["old"], chg["new"])
+            extra_note = (
+                " *(đồng thời đã gỡ khỏi danh sách ngược lại)*"
+                if removed_opposite
+                else ""
+            )
+            msg = f"Đã thêm {channel.mention} vào danh sách kênh **{list_label}**{extra_note}."
+        else:
+            cur_target = [x for x in cur_target if x != cid]
+            changes = await asyncio.to_thread(config.update_config_patch, {target_key: cur_target})
+            for chg in changes:
+                await self._log_config_change(inter, chg["key"], chg["old"], chg["new"])
+            msg = f"Đã gỡ {channel.mention} khỏi danh sách kênh **{list_label}**."
+
+        await inter.response.send_message(
+            embed=success_embed(
+                "Đã cập nhật kênh lệnh Economy",
+                f"{msg}\n\n{_summary_lines()}",
+                requester=inter.author,
+            ),
+            ephemeral=True,
+        )
+
+    @config_command.sub_command(
+        name="economy_channel",
+        description="Cấu hình các kênh được phép dùng hoặc không được dùng lệnh Economy",
+    )
+    @commands.has_permissions(administrator=True)
+    async def config_economy_channel(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        mode: str = commands.Param(
+            choices={"Kênh được dùng": "allow", "Kênh không được dùng": "block"},
+            description="Chọn danh sách kênh được phép dùng hoặc không được dùng lệnh Economy",
+        ),
+        action: str = commands.Param(
+            choices={"Xem danh sách": "list", "Thêm kênh": "add", "Gỡ kênh": "remove", "Xóa toàn bộ": "clear"},
+            description="Thao tác với danh sách kênh",
+        ),
+        channel: disnake.abc.GuildChannel = commands.Param(
+            default=None,
+            description="Kênh áp dụng (cần chọn khi Thêm kênh hoặc Gỡ kênh)",
+        ),
+    ):
+        await self._run_economy_channel(inter, mode=mode, action=action, channel=channel)
 
     @config_command.sub_command(name="casino", description="Chỉnh thông số hoặc bật/tắt trò chơi Casino")
     @commands.has_permissions(administrator=True)
@@ -468,6 +621,7 @@ class ServerConfig(commands.Cog):
     @config_role.error
     @config_toggle.error
     @config_economy.error
+    @config_economy_channel.error
     @config_casino.error
     @config_logging.error
     @config_log_ignore.error

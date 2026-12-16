@@ -293,21 +293,32 @@
           .join("")
       : '<span class="muted">Không có role tùy chỉnh nào.</span>';
 
-    // Multi-channel pickers (Casino allowed, Economy ignored, Logging ignored)
+    // Multi-channel pickers (Casino allowed, Economy command allowed/blocked, Economy activity ignored, Logging ignored)
     const allChannels = [
       ...state.meta.text_channels.map((c) => ({ id: c.id, label: `#${c.name}` })),
       ...state.meta.voice_channels.map((c) => ({ id: c.id, label: `[VC] ${c.name}` })),
     ];
     const channelPickers = [
       { elId: "casinoChannelsPicker", path: "CASINO_CONFIG.allowed_channel_ids", list: state.meta.text_channels.map((c) => ({ id: c.id, label: `#${c.name}` })) },
+      { elId: "ecoAllowedChannelsPicker", path: "ECONOMY_CONFIG.allowed_channel_ids", list: allChannels },
+      { elId: "ecoBlockedChannelsPicker", path: "ECONOMY_CONFIG.blocked_channel_ids", list: allChannels },
       { elId: "ecoIgnoredChannelsPicker", path: "ECONOMY_CONFIG.ignored_channel_ids", list: allChannels },
       { elId: "logIgnoredChannelsPicker", path: "LOGGING_CONFIG.ignored_channel_ids", list: allChannels },
     ];
     for (const picker of channelPickers) {
       const container = $(picker.elId);
       if (!container) continue;
-      container.innerHTML = picker.list.length
-        ? picker.list
+      const knownIds = new Set(picker.list.map((ch) => String(ch.id)));
+      const configuredIds = (getNested(state.config, picker.path) || []).map(String);
+      const mergedList = [...picker.list];
+      for (const extraId of configuredIds) {
+        if (extraId && !knownIds.has(extraId)) {
+          knownIds.add(extraId);
+          mergedList.push({ id: extraId, label: `ID: ${extraId}` });
+        }
+      }
+      container.innerHTML = mergedList.length
+        ? mergedList
             .map(
               (ch) => `
             <label class="role-chip-check">
@@ -353,6 +364,8 @@
 
     const channelSets = {
       "CASINO_CONFIG.allowed_channel_ids": new Set((getNested(state.config, "CASINO_CONFIG.allowed_channel_ids") || []).map(String)),
+      "ECONOMY_CONFIG.allowed_channel_ids": new Set((getNested(state.config, "ECONOMY_CONFIG.allowed_channel_ids") || []).map(String)),
+      "ECONOMY_CONFIG.blocked_channel_ids": new Set((getNested(state.config, "ECONOMY_CONFIG.blocked_channel_ids") || []).map(String)),
       "ECONOMY_CONFIG.ignored_channel_ids": new Set((getNested(state.config, "ECONOMY_CONFIG.ignored_channel_ids") || []).map(String)),
       "LOGGING_CONFIG.ignored_channel_ids": new Set((getNested(state.config, "LOGGING_CONFIG.ignored_channel_ids") || []).map(String)),
     };
@@ -403,11 +416,33 @@
       });
     });
 
+    const oppositeEcoChannelPaths = {
+      "ECONOMY_CONFIG.allowed_channel_ids": "ECONOMY_CONFIG.blocked_channel_ids",
+      "ECONOMY_CONFIG.blocked_channel_ids": "ECONOMY_CONFIG.allowed_channel_ids",
+    };
+
     document.querySelectorAll(".channel-list-cb").forEach((cb) => {
       if (cb.dataset.bound === "1") return;
       cb.dataset.bound = "1";
       cb.addEventListener("change", () => {
         const path = cb.dataset.path;
+        const oppPath = oppositeEcoChannelPaths[path];
+        if (cb.checked && oppPath) {
+          let oppChanged = false;
+          document
+            .querySelectorAll(`.channel-list-cb[data-path="${CSS.escape(oppPath)}"]`)
+            .forEach((other) => {
+              if (other.value === cb.value && other.checked) {
+                other.checked = false;
+                oppChanged = true;
+              }
+            });
+          if (oppChanged) {
+            state.dirtyPatch[oppPath] = Array.from(
+              document.querySelectorAll(`.channel-list-cb[data-path="${CSS.escape(oppPath)}"]:checked`)
+            ).map((c) => String(c.value));
+          }
+        }
         const selected = Array.from(
           document.querySelectorAll(`.channel-list-cb[data-path="${CSS.escape(path)}"]:checked`)
         ).map((c) => String(c.value));
