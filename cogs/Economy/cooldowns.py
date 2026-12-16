@@ -55,6 +55,19 @@ class CooldownCommands(commands.Cog):
         except sqlite3.Error:
             logger.exception("Không thể xử lý nhắc hồi lệnh Economy")
 
+    async def _ensure_enabled(self, inter: disnake.ApplicationCommandInteraction) -> bool:
+        if inter.guild is None:
+            await send_error(inter, "Lệnh chỉ hoạt động trong server.")
+            return False
+        if not config.is_feature_enabled("economy", True):
+            await send_error(inter, "Hệ thống Economy hiện đang tạm tắt trong cấu hình server.", title="Tính năng đang tắt")
+            return False
+        ch_err = config.check_economy_channel_access(getattr(inter, "channel", None))
+        if ch_err:
+            await send_error(inter, ch_err, title="Kênh bị giới hạn lệnh Economy")
+            return False
+        return True
+
     @commands.slash_command(name="reminder", description="Xem hoặc bật/tắt nhắc hồi lệnh qua DM cho từng lệnh Economy")
     async def reminder(
         self,
@@ -65,8 +78,7 @@ class CooldownCommands(commands.Cog):
         ),
         enabled: bool = commands.Param(default=None, description="True để bật, False để tắt tin nhắn nhắc"),
     ):
-        if inter.guild is None:
-            await send_error(inter, "Hãy dùng `/reminder` trong server muốn nhận nhắc.")
+        if not await self._ensure_enabled(inter):
             return
         if (command is None) != (enabled is None):
             await send_error(inter, "Chọn cả lệnh và trạng thái bật/tắt, hoặc bỏ trống cả hai để xem cài đặt.")
@@ -83,8 +95,7 @@ class CooldownCommands(commands.Cog):
         await inter.response.send_message(embed=embed, ephemeral=True)
 
     async def _run_cooldowns(self, inter: disnake.ApplicationCommandInteraction, member: disnake.Member | None):
-        if inter.guild is None:
-            await send_error(inter, "Lệnh chỉ hoạt động trong server.")
+        if not await self._ensure_enabled(inter):
             return
 
         target = member or inter.author

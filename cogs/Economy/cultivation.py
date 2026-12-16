@@ -636,6 +636,10 @@ class CultivationCommands(commands.Cog):
         if not config.is_feature_enabled("economy", True) or not config.is_feature_enabled("cultivation", True):
             await send_error(inter, "Hệ thống Khí Vận & Tu Luyện hiện đang tạm tắt.", title="Tính năng đang tắt")
             return False
+        ch_err = config.check_economy_channel_access(getattr(inter, "channel", None))
+        if ch_err:
+            await send_error(inter, ch_err, title="Kênh bị giới hạn lệnh Economy")
+            return False
         return True
 
     async def maybe_trigger_ky_ngo(

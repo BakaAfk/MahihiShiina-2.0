@@ -127,6 +127,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "bank_withdraw_fee_pct": 2,
         "bank_withdraw_cooldown_sec": 900,
         "transfer_tax_pct": 0,
+        "allowed_channel_ids": [],
+        "blocked_channel_ids": [],
         "ignored_channel_ids": [],
         "ignored_role_ids": [],
     },
@@ -316,6 +318,8 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "ECONOMY_CONFIG.bank_withdraw_fee_pct": {"type": "int", "min": 0, "max": 25},
     "ECONOMY_CONFIG.bank_withdraw_cooldown_sec": {"type": "int", "min": 0, "max": 86400},
     "ECONOMY_CONFIG.transfer_tax_pct": {"type": "int", "min": 0, "max": 30},
+    "ECONOMY_CONFIG.allowed_channel_ids": {"type": "id_list"},
+    "ECONOMY_CONFIG.blocked_channel_ids": {"type": "id_list"},
     "ECONOMY_CONFIG.ignored_channel_ids": {"type": "id_list"},
     "ECONOMY_CONFIG.ignored_role_ids": {"type": "id_list"},
     # Casino
@@ -533,6 +537,56 @@ def get_nested(dotted_key: str, default: Any = None) -> Any:
 def is_feature_enabled(feature: str, default: bool = True) -> bool:
     val = get_nested(f"FEATURE_FLAGS.{feature}", default)
     return bool(val)
+
+
+def check_economy_channel_access(channel: Any) -> str | None:
+    """Validate whether Economy slash commands are allowed in `channel`.
+
+    Rules:
+    - `ECONOMY_CONFIG.blocked_channel_ids` always takes precedence (including threads under a blocked parent).
+    - When `ECONOMY_CONFIG.allowed_channel_ids` is empty (default), all non-blocked channels are permitted.
+    - When `ECONOMY_CONFIG.allowed_channel_ids` is non-empty, only listed channels (or threads under an allowed
+      parent channel) are permitted.
+    Returns `None` if allowed, or a Vietnamese error message string if rejected.
+    """
+    if channel is None:
+        return None
+    raw_cid = channel if isinstance(channel, int) else getattr(channel, "id", None)
+    if not raw_cid:
+        return None
+    try:
+        ch_id = int(raw_cid)
+    except (TypeError, ValueError):
+        return None
+
+    raw_pid = None if isinstance(channel, int) else getattr(channel, "parent_id", None)
+    try:
+        parent_id = int(raw_pid) if raw_pid else 0
+    except (TypeError, ValueError):
+        parent_id = 0
+
+    eco_cfg = get_setting("ECONOMY_CONFIG", {}) or {}
+    allowed = [int(x) for x in (eco_cfg.get("allowed_channel_ids") or []) if x]
+    blocked_set = {int(x) for x in (eco_cfg.get("blocked_channel_ids") or []) if x}
+    effective_allowed = [cid for cid in allowed if cid not in blocked_set]
+
+    def _fmt_allowed_list() -> str:
+        mentions = ", ".join(f"<#{cid}>" for cid in effective_allowed[:5])
+        extra = f" (+{len(effective_allowed) - 5} kênh khác)" if len(effective_allowed) > 5 else ""
+        return f"{mentions}{extra}"
+
+    if ch_id in blocked_set or (parent_id and parent_id in blocked_set):
+        hint = f" Bạn có thể dùng lệnh tại: {_fmt_allowed_list()}." if effective_allowed else ""
+        return f"Kênh này không được phép sử dụng lệnh Economy.{hint}"
+
+    if allowed:
+        allowed_set = set(allowed)
+        if ch_id not in allowed_set and (not parent_id or parent_id not in allowed_set):
+            if effective_allowed:
+                return f"Lệnh Economy chỉ được phép sử dụng tại các kênh: {_fmt_allowed_list()}."
+            return "Hiện không có kênh nào được mở để sử dụng lệnh Economy."
+
+    return None
 
 
 def set_setting(key: str, value: Any) -> None:

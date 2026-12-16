@@ -7,10 +7,19 @@ from copy import deepcopy
 from pathlib import Path
 import tempfile
 import time
+import types
 import unittest
+from unittest.mock import AsyncMock, patch
 
 import config
+from cogs.Economy.cooldowns import CooldownCommands
+from cogs.Economy.cultivation import CultivationCommands
+from cogs.Economy.economy import EconomyCommands
+from cogs.Economy.pathway import PathwayCommands
+from cogs.Economy.shop import ShopCommands
+from cogs.Utils.server_config import ServerConfig
 from utils.audit_logger import emit_log
+from utils.economy_db import EconomyDB
 from utils.log_db import LogDB
 
 
@@ -84,6 +93,141 @@ class TestConfigManager(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             config.update_config_patch({"ECONOMY_CONFIG.bank_withdraw_fee_pct": 40})
+
+    def test_economy_channel_access_rules_and_thread_inheritance(self):
+        ch_a = types.SimpleNamespace(id=1001, parent_id=None)
+        ch_b = types.SimpleNamespace(id=1002, parent_id=None)
+        ch_c = types.SimpleNamespace(id=1003, parent_id=None)
+        thread_in_a = types.SimpleNamespace(id=1099, parent_id=1001)
+
+        # 1. Default: empty allowlist & blocklist -> all channels allowed
+        self.assertEqual(config.get_nested("ECONOMY_CONFIG.allowed_channel_ids"), [])
+        self.assertEqual(config.get_nested("ECONOMY_CONFIG.blocked_channel_ids"), [])
+        self.assertIsNone(config.check_economy_channel_access(ch_a))
+        self.assertIsNone(config.check_economy_channel_access(thread_in_a))
+
+        # 2. Blocklist only: blocked channel (and threads inside it) rejected; other channels allowed
+        config.update_config_patch({"ECONOMY_CONFIG.blocked_channel_ids": [1001]})
+        self.assertIsNotNone(config.check_economy_channel_access(ch_a))
+        self.assertIsNotNone(config.check_economy_channel_access(thread_in_a))
+        self.assertIsNone(config.check_economy_channel_access(ch_b))
+
+        # 3. Allowlist only: only listed channels (and threads inside them) allowed
+        config.update_config_patch(
+            {
+                "ECONOMY_CONFIG.allowed_channel_ids": [1001, 1002],
+                "ECONOMY_CONFIG.blocked_channel_ids": [],
+            }
+        )
+        self.assertIsNone(config.check_economy_channel_access(ch_a))
+        self.assertIsNone(config.check_economy_channel_access(thread_in_a))
+        err_c = config.check_economy_channel_access(ch_c)
+        self.assertIsNotNone(err_c)
+        self.assertIn("<#1001>", err_c)
+        self.assertIn("<#1002>", err_c)
+
+        # 4. Conflict / precedence: blocklist always wins over allowlist and never hints blocked channels
+        config.update_config_patch(
+            {
+                "ECONOMY_CONFIG.allowed_channel_ids": [1001, 1002],
+                "ECONOMY_CONFIG.blocked_channel_ids": [1001],
+            }
+        )
+        err_a = config.check_economy_channel_access(ch_a)
+        self.assertIsNotNone(err_a)
+        self.assertNotIn("<#1001>", err_a)
+        self.assertIn("<#1002>", err_a)
+        self.assertIsNone(config.check_economy_channel_access(ch_b))
+
+    def test_server_config_economy_channel_command_and_cog_guards(self):
+        eco_db = EconomyDB(Path(self._tmpdir.name) / "economy.db")
+        srv_cog = ServerConfig(bot=types.SimpleNamespace())
+
+        eco_cog = EconomyCommands.__new__(EconomyCommands)
+        eco_cog.bot = types.SimpleNamespace(get_cog=lambda _n: None)
+        eco_cog.db = eco_db
+        eco_cog._active_steal_sessions = set()
+
+        shop_cog = ShopCommands.__new__(ShopCommands)
+        shop_cog.bot = types.SimpleNamespace(get_cog=lambda _n: None)
+        shop_cog.db = eco_db
+
+        cd_cog = CooldownCommands.__new__(CooldownCommands)
+        cd_cog.bot = types.SimpleNamespace(get_cog=lambda _n: None)
+        cd_cog.db = eco_db
+
+        cult_cog = CultivationCommands.__new__(CultivationCommands)
+        cult_cog.bot = types.SimpleNamespace(get_cog=lambda _n: None)
+        cult_cog.db = eco_db
+
+        pw_cog = PathwayCommands.__new__(PathwayCommands)
+        pw_cog.bot = types.SimpleNamespace(get_cog=lambda _n: None)
+        pw_cog.db = eco_db
+
+        ch_allow = types.SimpleNamespace(id=5001, mention="<#5001>", type=None, parent_id=None)
+        ch_other = types.SimpleNamespace(id=5002, mention="<#5002>", type=None, parent_id=None)
+
+        def _make_inter(channel_obj):
+            sent: list[dict] = []
+            inter = types.SimpleNamespace(
+                guild=types.SimpleNamespace(id=777, name="TestGuild", icon=None, get_channel=lambda _cid: None),
+                channel=channel_obj,
+                author=types.SimpleNamespace(
+                    id=42,
+                    bot=False,
+                    display_name="AdminUser",
+                    display_avatar=types.SimpleNamespace(url="https://example.com/a.png"),
+                ),
+                response=types.SimpleNamespace(
+                    is_done=lambda: False,
+                    send_message=AsyncMock(side_effect=lambda **kw: sent.append(kw)),
+                ),
+            )
+            return inter, sent
+
+        async def _run():
+            with patch.object(srv_cog, "_log_config_change", new=AsyncMock()):
+                # Add ch_allow to allowlist
+                inter1, sent1 = _make_inter(ch_other)
+                await srv_cog._run_economy_channel(inter1, mode="allow", action="add", channel=ch_allow)
+                self.assertEqual(config.get_nested("ECONOMY_CONFIG.allowed_channel_ids"), [5001])
+                self.assertTrue(sent1[0]["ephemeral"])
+
+                # Economy cogs reject ch_other (ephemeral error) and allow ch_allow
+                for cog in (eco_cog, shop_cog, cd_cog, cult_cog, pw_cog):
+                    bad_inter, bad_sent = _make_inter(ch_other)
+                    self.assertFalse(await cog._ensure_enabled(bad_inter))
+                    self.assertTrue(bad_sent[0]["ephemeral"])
+                    self.assertIn("<#5001>", bad_sent[0]["embed"].description)
+
+                    ok_inter, ok_sent = _make_inter(ch_allow)
+                    self.assertTrue(await cog._ensure_enabled(ok_inter))
+                    self.assertEqual(len(ok_sent), 0)
+
+                # Shop admin mode (check_channel=False) remains usable in staff channel ch_other
+                staff_inter, _ = _make_inter(ch_other)
+                self.assertTrue(await shop_cog._ensure_enabled(staff_inter, check_channel=False))
+
+                # Adding ch_allow to blocklist automatically removes it from allowlist
+                inter2, _ = _make_inter(ch_other)
+                await srv_cog._run_economy_channel(inter2, mode="block", action="add", channel=ch_allow)
+                self.assertEqual(config.get_nested("ECONOMY_CONFIG.allowed_channel_ids"), [])
+                self.assertEqual(config.get_nested("ECONOMY_CONFIG.blocked_channel_ids"), [5001])
+
+                # Now ch_allow is blocked while ch_other is allowed (since allowlist became empty = all channels)
+                chk_blocked, _ = _make_inter(ch_allow)
+                self.assertFalse(await eco_cog._ensure_enabled(chk_blocked))
+                chk_other, _ = _make_inter(ch_other)
+                self.assertTrue(await eco_cog._ensure_enabled(chk_other))
+
+                # Clear blocklist -> back to default (all channels allowed)
+                inter3, _ = _make_inter(ch_other)
+                await srv_cog._run_economy_channel(inter3, mode="block", action="clear")
+                self.assertEqual(config.get_nested("ECONOMY_CONFIG.blocked_channel_ids"), [])
+                chk_restored, _ = _make_inter(ch_allow)
+                self.assertTrue(await eco_cog._ensure_enabled(chk_restored))
+
+        asyncio.run(_run())
 
 
 class TestLoggingAndPrivacy(unittest.TestCase):

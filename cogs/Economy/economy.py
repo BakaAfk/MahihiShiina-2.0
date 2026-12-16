@@ -611,6 +611,10 @@ class EconomyCommands(commands.Cog):
         if not config.is_feature_enabled("economy", True):
             await send_error(inter, "Hệ thống Economy hiện đang tạm tắt trong cấu hình server.", title="Tính năng đang tắt")
             return False
+        ch_err = config.check_economy_channel_access(getattr(inter, "channel", None))
+        if ch_err:
+            await send_error(inter, ch_err, title="Kênh bị giới hạn lệnh Economy")
+            return False
         return True
 
     def _compute_user_bank_rules_sync(self, guild_id: int, user_id: int, net_worth: int) -> dict[str, int]:

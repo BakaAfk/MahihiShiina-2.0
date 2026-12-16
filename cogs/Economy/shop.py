@@ -297,13 +297,23 @@ class ShopCommands(commands.Cog):
     async def before_restore_expired_nicks(self):
         await self.bot.wait_until_ready()
 
-    async def _ensure_enabled(self, inter: disnake.ApplicationCommandInteraction) -> bool:
+    async def _ensure_enabled(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        *,
+        check_channel: bool = True,
+    ) -> bool:
         if inter.guild is None:
             await send_error(inter, "Lệnh Shop chỉ hoạt động trong server.")
             return False
         if not config.is_feature_enabled("economy", True):
             await send_error(inter, "Hệ thống Economy hiện đang tạm tắt.", title="Tính năng đang tắt")
             return False
+        if check_channel:
+            ch_err = config.check_economy_channel_access(getattr(inter, "channel", None))
+            if ch_err:
+                await send_error(inter, ch_err, title="Kênh bị giới hạn lệnh Economy")
+                return False
         return True
 
     @commands.slash_command(name="shop", description="Cửa hàng vật phẩm, Power-up & Role thưởng của server")
@@ -445,7 +455,7 @@ class ShopCommands(commands.Cog):
     @shop_group.sub_command(name="seed", description="Khởi tạo lại các vật phẩm Power-up mặc định còn thiếu vào Shop (Admin)")
     @commands.has_permissions(administrator=True)
     async def shop_seed(self, inter: disnake.ApplicationCommandInteraction):
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter, check_channel=False):
             return
         added = await asyncio.to_thread(self.db.seed_default_shop_items, inter.guild.id)
         await inter.response.send_message(
@@ -468,7 +478,7 @@ class ShopCommands(commands.Cog):
         description: str = commands.Param(default="", description="Mô tả vật phẩm"),
         stock: int = commands.Param(default=-1, ge=-1, description="Số lượng kho (-1 = vô hạn)"),
     ):
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter, check_channel=False):
             return
         if role.is_default() or role.managed:
             await send_error(inter, "Không thể bán `@everyone` hoặc Role do tích hợp quản lý.")
@@ -522,7 +532,7 @@ class ShopCommands(commands.Cog):
         stock: int = commands.Param(default=-1, ge=-1, description="Số lượng kho (-1 = vô hạn)"),
         max_per_user: int = commands.Param(default=1, ge=1, le=99, description="Tối đa mỗi người sở hữu"),
     ):
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter, check_channel=False):
             return
         try:
             created = await asyncio.to_thread(
@@ -560,7 +570,7 @@ class ShopCommands(commands.Cog):
         max_per_user: int = commands.Param(default=None, ge=1, le=99, description="Giới hạn sở hữu mới mỗi người"),
         description: str = commands.Param(default=None, description="Mô tả mới (tối đa 300 ký tự)"),
     ):
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter, check_channel=False):
             return
         if all(v is None for v in (price, name, stock, max_per_user, description)):
             await send_error(inter, "Bạn cần cung cấp ít nhất một thông số để chỉnh sửa (`price`, `name`, `stock`, `max_per_user` hoặc `description`).")
@@ -629,7 +639,7 @@ class ShopCommands(commands.Cog):
         inter: disnake.ApplicationCommandInteraction,
         item_id: int = commands.Param(ge=1, description="ID vật phẩm cần xóa"),
     ):
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter, check_channel=False):
             return
         deleted = await asyncio.to_thread(self.db.delete_shop_item, inter.guild.id, item_id)
         if not deleted:
