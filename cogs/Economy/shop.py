@@ -18,7 +18,7 @@ from utils.economy_db import (
     SPECIAL_MUTE_TARGET_ID,
     VN_TZ,
     EconomyError,
-    compute_effective_cooldown,
+    command_cooldown_seconds,
     fmt_coins,
     get_economy_db,
 )
@@ -412,7 +412,7 @@ class ShopCommands(commands.Cog):
         elif item["item_type"] == "powerup":
             ecode = item.get("effect_code") or ""
             if ecode in ("rob_shield", "cccd_shield", "streak_freeze", "casino_insurance", "rob_charm"):
-                extra_note = "\n*Vật phẩm này sẽ **tự động kích hoạt** khi đủ điều kiện (xem trạng thái tại `/cooldowns`).*"
+                extra_note = "\n*Vật phẩm này sẽ **tự động kích hoạt** khi đủ điều kiện (xem số lượng tại `/inv`).*"
             elif ecode == "pathway_switch":
                 extra_note = "\n*Dùng lệnh `/pathway switch` để chuyển sang Con Đường khác trong kho (giữ nguyên Danh Sách).*"
             else:
@@ -738,12 +738,10 @@ class ShopCommands(commands.Cog):
         # 4. Work Reset (max 3/day)
         if item == "work_reset":
             wallet = await asyncio.to_thread(self.db.get_wallet, gid, uid)
-            base_work_cd = int(config.get_nested("ECONOMY_CONFIG.work_cooldown_sec", 1800) or 1800)
-            work_cd_red = 0
+            mods = {}
             if config.is_feature_enabled("cultivation", True):
                 mods = await asyncio.to_thread(self.db.get_destiny_modifiers, gid, uid)
-                work_cd_red = int(mods.get("work_cd_reduce_pct", 0))
-            work_cd = compute_effective_cooldown(base_work_cd, work_cd_red)
+            work_cd = command_cooldown_seconds("work", mods)
             now_ts = int(time.time())
             if wallet["last_work_ts"] <= 0 or (now_ts - wallet["last_work_ts"]) >= work_cd:
                 await send_error(inter, "Lệnh `/work` của bạn hiện đang **sẵn sàng** rồi, không cần tốn Cà Phê Tăng Ca!")
@@ -1062,18 +1060,41 @@ class ShopCommands(commands.Cog):
             )
             return
 
+        shield_chances = {
+            "rob_shield": config.get_nested("ECONOMY_CONFIG.rob_shield_block_chance", 0.70),
+            "cccd_shield": config.get_nested("CCCD_CONFIG.cccd_shield_block_chance", 0.70),
+        }
+        stock = []
         lines = []
         for item in items:
-            tag = f"<@&{item['role_id']}>" if item["item_type"] == "role" and item["role_id"] else ("Power-Up" if item["item_type"] == "powerup" else "Vật phẩm")
-            lines.append(f"**{item['name']}** `x{item['quantity']}` • `{tag}`\n> {item['description'] or 'Không có mô tả.'}")
+            code = item["effect_code"]
+            label = f"**{item['name']}** `x{item['quantity']}`"
+            if item["item_type"] == "powerup":
+                if code in shield_chances:
+                    label += f" • Tự động chặn {shield_chances[code]:.0%}"
+                elif code in ("streak_freeze", "casino_insurance", "rob_charm"):
+                    label += " • Tự động"
+                elif code == "pathway_switch":
+                    label += " • `/pathway switch`"
+                stock.append(label)
+            else:
+                if item["item_type"] == "role" and item["role_id"]:
+                    label += f" • <@&{item['role_id']}>"
+                lines.append(f"{label}\n> {item['description'] or 'Không có mô tả.'}")
 
         embed = make_embed(
             title=f"Túi đồ của {target.display_name}",
-            description="\n".join(lines) if lines else "*(Chưa có vật phẩm tiêu hao nào trong túi)*",
+            description="\n".join(lines) or None,
             color=Theme.PRIMARY,
             author=target,
             requester=inter.author,
+            footer="Xem mô tả tại /shop view • Dùng vật phẩm với /use",
         )
+        # Keep each field within Discord's 1024-character limit even with renamed items.
+        for index, group in enumerate(chunk_items(stock, 7)):
+            if group:
+                title = "Số lượng Power-Up dự trữ" if index == 0 else "Power-Up (tiếp)"
+                embed.add_field(name=title, value="\n".join(group), inline=False)
         active_lines = []
         if "custom_role" in buffs:
             cr = buffs["custom_role"]["meta"]

@@ -50,6 +50,12 @@ from utils.pathway_data import (
 
 VN_TZ = timezone(timedelta(hours=7))
 
+REMINDER_COLUMNS = {
+    "work": "last_work_ts",
+    "rob": "last_rob_ts",
+    "id steal": "last_tromcccd_ts",
+}
+
 
 def compute_effective_bank_cap(
     net_worth: int,
@@ -77,6 +83,14 @@ def compute_effective_cooldown(base_sec: int, reduce_pct: int = 0, *, min_sec: i
     if red <= 0:
         return base
     return max(floor, int(round(base * (1.0 - red / 100.0))))
+
+
+def command_cooldown_seconds(command: str, mods: dict[str, Any]) -> int:
+    if command == "id steal":
+        return max(60, int(config.get_nested("CCCD_CONFIG.steal_cooldown_sec", 7200)))
+    default = 1800 if command == "work" else 7200
+    base = int(config.get_nested(f"ECONOMY_CONFIG.{command}_cooldown_sec", default))
+    return compute_effective_cooldown(base, int(mods.get(f"{command}_cd_reduce_pct", 0)))
 
 
 class EconomyError(Exception):
@@ -364,6 +378,14 @@ class EconomyDB:
 
                 CREATE INDEX IF NOT EXISTS idx_wallets_guild_wealth
                     ON wallets (guild_id, (balance + bank) DESC);
+
+                CREATE TABLE IF NOT EXISTS cooldown_reminders (
+                    guild_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    command TEXT NOT NULL,
+                    notified_ts INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (guild_id, user_id, command)
+                );
 
                 CREATE TABLE IF NOT EXISTS transactions (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -659,6 +681,8 @@ class EconomyDB:
                 "last_daily_date": None,
                 "last_work_ts": 0,
                 "last_rob_ts": 0,
+                "last_tromcccd_ts": 0,
+                "last_alias_ts": 0,
                 "last_bank_withdraw_ts": 0,
             }
         bal = int(row["balance"])
@@ -687,8 +711,88 @@ class EconomyDB:
             "last_daily_date": row["last_daily_date"],
             "last_work_ts": int(row["last_work_ts"]),
             "last_rob_ts": int(row["last_rob_ts"]),
+            "last_tromcccd_ts": int(row["last_tromcccd_ts"]),
+            "last_alias_ts": int(row["last_alias_ts"]),
             "last_bank_withdraw_ts": int(row["last_bank_withdraw_ts"]) if "last_bank_withdraw_ts" in keys else 0,
         }
+
+    # --- Cooldown reminders ---
+
+    def get_reminders(self, guild_id: int, user_id: int) -> set[str]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT command FROM cooldown_reminders WHERE guild_id = ? AND user_id = ?",
+                (str(guild_id), str(user_id)),
+            )
+            return {row["command"] for row in rows}
+
+    def set_reminder(self, guild_id: int, user_id: int, command: str, enabled: bool) -> None:
+        gid, uid = str(guild_id), str(user_id)
+        column = REMINDER_COLUMNS[command]
+        with self._lock, self._connect(write=True) as conn:
+            if not enabled:
+                conn.execute(
+                    "DELETE FROM cooldown_reminders WHERE guild_id = ? AND user_id = ? AND command = ?",
+                    (gid, uid, command),
+                )
+                return
+            # Include an active cooldown, but never send a catch-up DM for an old action.
+            now = int(time.time())
+            row = conn.execute(
+                f"SELECT {column} FROM wallets WHERE guild_id = ? AND user_id = ?", (gid, uid)
+            ).fetchone()
+            last = int(row[column]) if row else 0
+            mods = {}
+            if last and command != "id steal" and config.is_feature_enabled("cultivation", True):
+                mods = self._compute_modifiers_locked(conn, gid, uid, now)
+            seen = last if last + command_cooldown_seconds(command, mods) <= now else 0
+            conn.execute(
+                "INSERT OR IGNORE INTO cooldown_reminders (guild_id, user_id, command, notified_ts) VALUES (?, ?, ?, ?)",
+                (gid, uid, command, seen),
+            )
+
+    def due_reminders(self) -> list[tuple[int, int, str, int]]:
+        now = int(time.time())
+        cultivation = config.is_feature_enabled("cultivation", True)
+        rob_enabled = config.get_nested("ECONOMY_CONFIG.rob_enabled", True)
+        due = []
+        with self._lock, self._connect() as conn:
+            for command, column in REMINDER_COLUMNS.items():
+                if command == "rob" and not rob_enabled:
+                    continue
+                rows = conn.execute(
+                    f"""
+                    SELECT r.guild_id, r.user_id, w.{column} AS last_ts
+                    FROM cooldown_reminders r JOIN wallets w USING (guild_id, user_id)
+                    WHERE r.command = ? AND w.{column} > r.notified_ts AND w.{column} <= ?
+                    """,
+                    (command, now - 60),
+                )
+                for row in rows:
+                    gid, uid, last = row["guild_id"], row["user_id"], row["last_ts"]
+                    mods = {}
+                    if cultivation and command != "id steal":
+                        mods = self._compute_modifiers_locked(conn, gid, uid, now)
+                    if last + command_cooldown_seconds(command, mods) <= now:
+                        due.append((int(gid), int(uid), command, last))
+        return due
+
+    def claim_reminder(self, guild_id: int, user_id: int, command: str, last: int) -> bool:
+        """Claim once, provided the player hasn't disabled, reset or reused the command."""
+        column = REMINDER_COLUMNS[command]
+        with self._lock, self._connect(write=True) as conn:
+            result = conn.execute(
+                f"""
+                UPDATE cooldown_reminders SET notified_ts = ?
+                WHERE guild_id = ? AND user_id = ? AND command = ? AND notified_ts < ?
+                AND EXISTS (
+                    SELECT 1 FROM wallets w WHERE w.guild_id = cooldown_reminders.guild_id
+                    AND w.user_id = cooldown_reminders.user_id AND w.{column} = ?
+                )
+                """,
+                (last, str(guild_id), str(user_id), command, last, last),
+            )
+            return result.rowcount == 1
 
     # --- Wallet Reads ---
 

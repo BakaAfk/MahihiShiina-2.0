@@ -17,11 +17,12 @@ from utils.economy_db import (
     EconomyError,
     InsufficientFundsError,
     compute_effective_bank_cap,
-    compute_effective_cooldown,
+    command_cooldown_seconds,
     currency_name,
     fmt_coins,
     get_economy_db,
 )
+from utils.economy_dm import send_economy_dm
 from utils.pathway_data import (
     FIRST_DISCOVERY_LORE,
     get_job_def,
@@ -361,7 +362,7 @@ class StealIdAliasQuizView(disnake.ui.View):
         cog: "EconomyCommands",
         guild_id: int,
         thief: disnake.abc.User,
-        target: disnake.abc.User,
+        target: disnake.Member,
         *,
         target_alias: str,
         choices: list[str],
@@ -393,6 +394,25 @@ class StealIdAliasQuizView(disnake.ui.View):
             )
             return False
         return True
+
+    async def _notify_target(self, result: dict) -> None:
+        if result["success"]:
+            outcome = (
+                f"CCCD của bạn đã bị cầm cố để lấy **{fmt_coins(result['borrowed_amount'])}**.\n"
+                f"Dùng `/id redeem` trả **{fmt_coins(result['redeem_total'])}** trước <t:{result['due_ts']}:F> "
+                "để tránh bị tự động trừ thu nhập."
+            )
+        elif result.get("blocked_by_shield"):
+            outcome = "Bảo Vệ CCCD đã chặn lượt trộm. Bạn đã dùng một khiên."
+        else:
+            outcome = "Lượt trộm thất bại. CCCD của bạn vẫn an toàn."
+        if result.get("shield_broken"):
+            outcome += "\nMột khiên Bảo Vệ CCCD của bạn đã vỡ."
+        await send_economy_dm(
+            self.target,
+            "Có người trộm CCCD của bạn" if result["success"] else "Có người định trộm CCCD của bạn",
+            f"{self.thief.mention} đã dùng `/id steal` nhắm vào bạn ở **{self.target.guild.name}**.\n{outcome}",
+        )
 
     def _make_cb(self, chosen_alias: str):
         async def _cb(interaction: disnake.MessageInteraction):
@@ -431,6 +451,11 @@ class StealIdAliasQuizView(disnake.ui.View):
             finally:
                 self._release_session()
 
+            broken_note = (
+                "\n*Vật phẩm **Bảo Vệ CCCD** của mục tiêu đã bị xuyên phá và vỡ vụn.*"
+                if res.get("shield_broken")
+                else ""
+            )
             if res.get("wrong_alias"):
                 embed = warning_embed(
                     "Đoán sai biệt danh — Trộm thất bại",
@@ -440,10 +465,7 @@ class StealIdAliasQuizView(disnake.ui.View):
                     ),
                     requester=interaction.author,
                 )
-                await interaction.response.edit_message(embed=embed, view=self)
-                return
-
-            if res.get("blocked_by_shield"):
+            elif res.get("blocked_by_shield"):
                 embed = warning_embed(
                     "Bị Bảo Vệ CCCD chặn đứng",
                     (
@@ -453,15 +475,7 @@ class StealIdAliasQuizView(disnake.ui.View):
                     ),
                     requester=interaction.author,
                 )
-                await interaction.response.edit_message(content=self.target.mention, embed=embed, view=self)
-                return
-
-            broken_note = (
-                "\n*Vật phẩm **Bảo Vệ CCCD** của mục tiêu đã bị xuyên phá và vỡ vụn.*"
-                if res.get("shield_broken")
-                else ""
-            )
-            if not res.get("success"):
+            elif not res.get("success"):
                 embed = warning_embed(
                     "Trộm CCCD thất bại",
                     (
@@ -470,20 +484,22 @@ class StealIdAliasQuizView(disnake.ui.View):
                     ),
                     requester=interaction.author,
                 )
-                await interaction.response.edit_message(embed=embed, view=self)
-                return
-
-            embed = success_embed(
-                "Trộm CCCD và cắm nhà cái thành công",
-                (
-                    f"{self.thief.mention} đã đoán đúng biệt danh, trộm trót lọt CCCD của {self.target.mention} và đem cắm nhà cái.{broken_note}\n\n"
-                    f"- {self.thief.mention} nhận **+{fmt_coins(res['borrowed_amount'])}** *({rate_pct}% tổng tài sản ví + bank)*.\n"
-                    f"- {self.target.mention} phải dùng `/id redeem` trả **{fmt_coins(res['redeem_total'])}** *({redeem_pct}%)* trước <t:{res['due_ts']}:R>.\n"
-                    f"- Quá hạn **{format_duration(due_seconds)}** chưa chuộc sẽ bị **Anh Thơ Nụ siết nợ** tự động thu họ mỗi khi có tiền."
-                ),
-                requester=interaction.author,
+            else:
+                embed = success_embed(
+                    "Trộm CCCD và cắm nhà cái thành công",
+                    (
+                        f"{self.thief.mention} đã đoán đúng biệt danh, trộm trót lọt CCCD của {self.target.mention} và đem cắm nhà cái.{broken_note}\n\n"
+                        f"- {self.thief.mention} nhận **+{fmt_coins(res['borrowed_amount'])}** *({rate_pct}% tổng tài sản ví + bank)*.\n"
+                        f"- {self.target.mention} phải dùng `/id redeem` trả **{fmt_coins(res['redeem_total'])}** *({redeem_pct}%)* trước <t:{res['due_ts']}:R>.\n"
+                        f"- Quá hạn **{format_duration(due_seconds)}** chưa chuộc sẽ bị **Anh Thơ Nụ siết nợ** tự động thu họ mỗi khi có tiền."
+                    ),
+                    requester=interaction.author,
+                )
+            mention = self.target.mention if res["success"] or res.get("blocked_by_shield") else None
+            await asyncio.gather(
+                interaction.response.edit_message(content=mention, embed=embed, view=self),
+                self._notify_target(res),
             )
-            await interaction.response.edit_message(content=self.target.mention, embed=embed, view=self)
 
         return _cb
 
@@ -494,7 +510,7 @@ class StealIdAliasQuizView(disnake.ui.View):
         for item in self.children:
             item.disabled = True
         try:
-            await asyncio.to_thread(
+            result = await asyncio.to_thread(
                 self.cog.db.attempt_steal_cccd,
                 self.guild_id,
                 self.thief.id,
@@ -505,7 +521,7 @@ class StealIdAliasQuizView(disnake.ui.View):
                 min_payout=int(self.cccd_cfg.get("min_payout", 10)),
             )
         except Exception:
-            pass
+            result = None
         finally:
             self._release_session()
         if self.message is not None:
@@ -520,6 +536,8 @@ class StealIdAliasQuizView(disnake.ui.View):
                 )
             except Exception:
                 pass
+        if result is not None:
+            await self._notify_target(result)
 
 
 class PotionDiscoveryView(disnake.ui.View):
@@ -818,9 +836,8 @@ class EconomyCommands(commands.Cog):
 
         w_min = int(eco_cfg.get("work_min", 80))
         w_max = int(eco_cfg.get("work_max", 180))
-        base_cd = int(eco_cfg.get("work_cooldown_sec", 1800))
         cd_red = int(mods.get("work_cd_reduce_pct", 0)) if cult_on else 0
-        cd = compute_effective_cooldown(base_cd, cd_red)
+        cd = command_cooldown_seconds("work", mods)
         raw_reward = random.randint(min(w_min, w_max), max(w_min, w_max))
         w_pct = int(mods.get("work_reward_pct", 0)) + int(seq_info.get("work_bonus_pct", 0))
         reward = max(1, int(round(raw_reward * (1.0 + w_pct / 100.0))))
@@ -1137,7 +1154,6 @@ class EconomyCommands(commands.Cog):
         max_pct = int(eco_cfg.get("rob_steal_max_pct", 35))
         fine_pct = int(eco_cfg.get("rob_fine_pct", 25))
         min_wallet = int(eco_cfg.get("rob_min_target_wallet", 100))
-        cd = int(eco_cfg.get("rob_cooldown_sec", 7200))
 
         cult_on = config.is_feature_enabled("cultivation", True)
         robber_mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, inter.author.id) if cult_on else {}
@@ -1147,7 +1163,7 @@ class EconomyCommands(commands.Cog):
             chance = max(5, min(85, chance + int(robber_mods.get("rob_chance_bonus", 0)) + int(target_mods.get("rob_vulnerability_bonus", 0))))
             fine_pct = max(5, min(80, fine_pct + int(robber_mods.get("rob_fine_delta_pct", 0))))
             rob_cd_red = int(robber_mods.get("rob_cd_reduce_pct", 0))
-            cd = compute_effective_cooldown(cd, rob_cd_red)
+        cd = command_cooldown_seconds("rob", robber_mods)
 
         # Check rob_charm (+20% chance) only when not on cooldown & target eligible
         charm_used = False
@@ -1245,7 +1261,23 @@ class EconomyCommands(commands.Cog):
         rob_cd_suffix = f" *({format_duration(cd)} • Khí Vận -{rob_cd_red}%)*" if rob_cd_red > 0 else f" *({format_duration(cd)})*"
         embed.add_field(name="Lần cướp tiếp theo", value=f"<t:{res['next_rob_ts']}:R>{rob_cd_suffix}", inline=True)
 
-        await inter.response.send_message(embed=embed)
+        if res["success"]:
+            outcome = f"Bạn bị lấy **{fmt_coins(res['amount'])}**."
+        else:
+            outcome = f"Lượt cướp thất bại. Bạn nhận **{fmt_coins(res['amount'])}** tiền bồi thường."
+        if res.get("shield_triggered"):
+            outcome += " Một Khiên Chống Cướp đã chặn lượt này."
+        elif res.get("shield_broken"):
+            outcome += " Một Khiên Chống Cướp đã vỡ."
+        await asyncio.gather(
+            inter.response.send_message(embed=embed),
+            send_economy_dm(
+                member,
+                "Bạn bị cướp coin" if res["success"] else "Có người định cướp coin của bạn",
+                f"{inter.author.mention} đã dùng `/rob` nhắm vào bạn ở **{inter.guild.name}**.\n"
+                f"{outcome}\nSố dư ví sau lượt này: **{fmt_coins(res['target_balance'])}**.",
+            ),
+        )
 
         await emit_log(
             self.bot,

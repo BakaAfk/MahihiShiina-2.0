@@ -8,7 +8,9 @@ from pathlib import Path
 import tempfile
 import types
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
+
+import disnake
 
 from cogs.Casino.game_logic import (
     Card,
@@ -23,6 +25,8 @@ from cogs.Casino.game_logic import (
 )
 from cogs.Casino.taixiu_live import analyze_taixiu_cau
 from cogs.Economy.cooldowns import CooldownCommands
+from cogs.Economy.economy import EconomyCommands
+from cogs.Economy.shop import ShopCommands
 from utils.destiny_data import REALMS, compute_modifiers, roll_innate_destinies
 from utils.economy_db import (
     CooldownError,
@@ -431,6 +435,105 @@ class TestEconomyDB(unittest.TestCase):
                 self.gid, 80, 100, direction="withdraw", withdraw_fee_pct=2, withdraw_cooldown_sec=900
             )
 
+    def test_reminders_follow_current_wallet_and_survive_restart(self):
+        gid, uid = self.gid, 206
+        with patch("utils.economy_db.time.time", return_value=10000):
+            self.db.claim_work(gid, uid, reward=100, cooldown_sec=1800)
+            self.db.credit(gid, 207, 5000)
+            self.db.attempt_steal_cccd(gid, uid, 207, guessed_correctly=False)
+            self.assertEqual(self.db.get_reminders(gid, uid), set())
+            self.db.set_reminder(gid, uid, "work", True)
+            self.db.set_reminder(gid, uid, "id steal", True)
+            self.assertEqual(self.db.get_reminders(gid + 1, uid), set())
+            self.assertEqual(self.db.get_reminders(gid, 207), set())
+
+        db = EconomyDB(self.db.db_path)
+        self.assertEqual(db.get_reminders(gid, uid), {"work", "id steal"})
+        with patch("utils.economy_db.time.time", return_value=11800):
+            pending = db.due_reminders()
+            self.assertEqual(pending, [(gid, uid, "work", 10000)])
+            db.reset_work_cooldown(gid, uid)
+            self.assertFalse(db.claim_reminder(*pending[0]))
+            db.claim_work(gid, uid, reward=100, cooldown_sec=1800)
+            self.assertEqual(db.due_reminders(), [])
+
+        with patch("utils.economy_db.time.time", return_value=17200):
+            due = {item[2]: item for item in db.due_reminders()}
+            self.assertEqual(set(due), {"work", "id steal"})
+            db.set_reminder(gid, uid, "work", False)
+            self.assertFalse(db.claim_reminder(*due["work"]))
+            self.assertTrue(db.claim_reminder(*due["id steal"]))
+            self.assertFalse(self.db.claim_reminder(*due["id steal"]))
+            db.set_reminder(gid, uid, "work", True)
+            self.assertEqual(db.due_reminders(), [])
+
+    def test_reminder_command_and_delivery(self):
+        member = types.SimpleNamespace(id=65, send=AsyncMock())
+        guild = types.SimpleNamespace(id=self.gid, name="Guild", unavailable=False, get_member=lambda uid: member)
+        bot = types.SimpleNamespace(is_ready=lambda: True, get_guild=lambda gid: guild)
+        inter = types.SimpleNamespace(author=member, guild=guild, response=types.SimpleNamespace(send_message=AsyncMock()))
+        with patch("cogs.Economy.cooldowns.get_economy_db", return_value=self.db):
+            cog = CooldownCommands(bot)
+
+        async def run():
+            await cog.reminder.callback(cog, inter, "work", True)
+            self.assertTrue(inter.response.send_message.await_args.kwargs["ephemeral"])
+            with patch("utils.economy_db.time.time", return_value=10000):
+                self.db.claim_work(self.gid, member.id, reward=100, cooldown_sec=1800)
+                await cog.reminder_loop()
+                member.send.assert_not_awaited()
+            with patch("utils.economy_db.time.time", return_value=11800):
+                await cog.reminder_loop()
+                await cog.reminder_loop()
+                member.send.assert_awaited_once()
+                self.assertIn("/work", member.send.await_args.kwargs["embed"].title)
+                self.assertIn(guild.name, member.send.await_args.kwargs["embed"].description)
+            # A player blocking DMs should not break future dispatch or retry every tick.
+            member.send.side_effect = disnake.Forbidden(types.SimpleNamespace(status=403, reason="Forbidden"), "DMs off")
+            with patch("utils.economy_db.time.time", return_value=12000):
+                self.db.claim_work(self.gid, member.id, reward=100, cooldown_sec=1800)
+            with patch("utils.economy_db.time.time", return_value=13800):
+                await cog.reminder_loop()
+                await cog.reminder_loop()
+            self.assertEqual(member.send.await_count, 2)
+            await cog.reminder.callback(cog, inter, "work", False)
+            self.assertEqual(self.db.get_reminders(self.gid, member.id), set())
+
+        asyncio.run(run())
+
+    def test_rob_dm_and_inventory(self):
+        guild = types.SimpleNamespace(id=self.gid, name="TestGuild")
+        avatar = types.SimpleNamespace(url="https://example.com/avatar.png")
+        thief = types.SimpleNamespace(id=11, display_name="T", mention="<@11>", display_avatar=avatar)
+        victim = types.SimpleNamespace(
+            id=12, bot=False, display_name="V", mention="<@12>", display_avatar=avatar, send=AsyncMock(),
+        )
+        inter = types.SimpleNamespace(
+            guild=guild, author=thief, channel=None, response=types.SimpleNamespace(send_message=AsyncMock()),
+        )
+        self.db.credit(self.gid, victim.id, 5000)
+        self.db.seed_default_shop_items(self.gid)
+        with patch("cogs.Economy.economy.get_economy_db", return_value=self.db):
+            cog = EconomyCommands(None)
+        with patch("cogs.Economy.economy.emit_log", new_callable=AsyncMock), patch(
+            "cogs.Economy.economy.random.randint", side_effect=[1, 20]
+        ):
+            asyncio.run(cog.rob.callback(cog, inter, victim))
+        victim.send.assert_awaited_once()
+        dm = victim.send.await_args.kwargs["embed"].description
+        self.assertIn(thief.mention, dm)
+        self.assertIn("1,000", dm)
+        self.assertIn("4,000", dm)
+
+        self.db.grant_inventory_by_effect(self.gid, victim.id, "cccd_shield", 2)
+        shop = ShopCommands.__new__(ShopCommands)
+        shop.db = self.db
+        asyncio.run(shop._run_inventory(inter, victim))
+        stock = inter.response.send_message.await_args.kwargs["embed"].fields[0].value
+        self.assertIn("Bảo Vệ CCCD", stock)
+        self.assertIn("x2", stock)
+        self.assertIn("70%", stock)
+
     def test_destiny_cooldown_reduction_and_cooldowns_display(self):
         # Đạo Chích Chi Tổ (-20% /rob CD) + Thần Hành Bách Biến (-18% /work CD, -15% /rob CD)
         mods = compute_modifiers(["dao_chich_chi_to", "than_hanh_bach_bien"])
@@ -494,8 +597,8 @@ class TestEconomyDB(unittest.TestCase):
 
         # Verify /cooldowns embed displays reduced rob timestamp and Khí Vận -35% (not 7200s / 2 hours)
         bot = types.SimpleNamespace(get_cog=lambda _name: None)
-        cog = CooldownCommands(bot)
-        cog.db = self.db
+        with patch("cogs.Economy.cooldowns.get_economy_db", return_value=self.db):
+            cog = CooldownCommands(bot)
 
         member = types.SimpleNamespace(
             id=uid,
@@ -522,6 +625,15 @@ class TestEconomyDB(unittest.TestCase):
         self.assertNotIn(f"<t:{w['last_rob_ts'] + 7200}:R>", cd_field.value)
         self.assertIn("Khí Vận -35%", cd_field.value)
         self.assertIn("Khí Vận -18%", cd_field.value)
+        self.assertIn("/id steal", cd_field.value)
+        self.assertIn("/id alias", cd_field.value)
+        self.assertNotIn("Chat Coin", cd_field.value)
+        self.assertFalse(any("dự trữ" in field.name for field in embed.fields))
+        self.db.set_reminder(self.gid, uid, "rob", True)
+        with patch("utils.economy_db.time.time", return_value=w["last_rob_ts"] + 4679):
+            self.assertEqual(self.db.due_reminders(), [])
+        with patch("utils.economy_db.time.time", return_value=w["last_rob_ts"] + 4680):
+            self.assertEqual(self.db.due_reminders(), [(self.gid, uid, "rob", w["last_rob_ts"])])
 
 
 class TestCasinoGameLogic(unittest.TestCase):

@@ -432,6 +432,8 @@ class TestPathwayAndCccdDB(unittest.TestCase):
 
         thief = _make_user(thief_id, "ThiefUser")
         victim = _make_user(victim_id, "VictimUser")
+        victim.guild = types.SimpleNamespace(id=self.gid, name="TestGuild")
+        victim.send = AsyncMock()
         poor_target = _make_user(poor_id, "PoorUser")
 
         def _make_inter(send_side_effect):
@@ -531,6 +533,8 @@ class TestPathwayAndCccdDB(unittest.TestCase):
             # Once grading completes, session is released and DB cooldown blocks the next call
             self.assertNotIn((self.gid, thief_id), cog._active_steal_sessions)
             self.assertEqual(len(edited_msgs), 1)
+            victim.send.assert_awaited_once()
+            self.assertIn("/id steal", victim.send.await_args.kwargs["embed"].description)
 
             after_grade_sent: list[dict] = []
             inter_after = _make_inter(lambda **kw: after_grade_sent.append(kw))
@@ -581,6 +585,24 @@ class TestPathwayAndCccdDB(unittest.TestCase):
                 await timeout_task
 
             self.assertNotIn((self.gid, thief2.id), cog._active_steal_sessions)
+            self.assertEqual(victim.send.await_count, 2)
+
+            # The victim needs the exact redemption deadline and amount from the committed loan.
+            winner = _make_user(805, "Winner")
+            winner_inter = _make_inter(None)
+            winner_inter.author = winner
+            await cog._run_id_steal(winner_inter, victim)
+            view = winner_inter.response.send_message.await_args.kwargs["view"]
+            correct = next(button for button in view.children if button.label == view.target_alias)
+            btn_inter.author = winner
+            with patch("utils.economy_db.random.random", return_value=0.0):
+                await correct.callback(btn_inter)
+            loan = self.db.get_cccd_loan(self.gid, victim.id)
+            dm = victim.send.await_args.kwargs["embed"].description
+            self.assertEqual(victim.send.await_count, 3)
+            self.assertIn("/id redeem", dm)
+            self.assertIn(f"{loan['debt_remaining']:,}", dm)
+            self.assertIn(f"<t:{loan['due_ts']}:F>", dm)
 
         asyncio.run(_run_cases())
 
