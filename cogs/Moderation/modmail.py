@@ -7,8 +7,7 @@ import asyncio
 import disnake
 from disnake.ext import commands
 
-import config
-from events.message_dm import build_ticket_controls, is_modmail_staff
+from events.message_dm import is_modmail_staff
 from utils.modmail_db import get_modmail_db
 from utils.ui import (
     Theme,
@@ -32,6 +31,31 @@ class ModmailCommands(commands.Cog):
 
     def _check_staff(self, inter: disnake.ApplicationCommandInteraction) -> bool:
         return is_modmail_staff(inter.author)
+
+    async def _require_active_thread_ticket(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        *,
+        staff_error: str,
+        thread_error: str,
+    ):
+        if not self._check_staff(inter):
+            await send_error(inter, staff_error, title="Thiếu quyền hạn")
+            return None
+        if not isinstance(inter.channel, disnake.Thread):
+            await send_error(inter, thread_error)
+            return None
+
+        ticket = await asyncio.to_thread(self.db.get_ticket_by_thread, inter.channel.id, open_only=True)
+        if not ticket:
+            await send_error(inter, "Thread này không phải một Modmail ticket đang mở.")
+            return None
+
+        engine = self._get_engine()
+        if engine is None:
+            await send_error(inter, "Hệ thống ModmailEngine chưa được tải.")
+            return None
+        return ticket, engine
 
     async def _run_open(
         self,
@@ -71,22 +95,14 @@ class ModmailCommands(commands.Cog):
         await inter.edit_original_message(embed=embed)
 
     async def _run_close(self, inter: disnake.ApplicationCommandInteraction, reason: str):
-        if not self._check_staff(inter):
-            await send_error(inter, "Bạn cần quyền Moderator/Admin để đóng Modmail.", title="Thiếu quyền hạn")
+        resolved = await self._require_active_thread_ticket(
+            inter,
+            staff_error="Bạn cần quyền Moderator/Admin để đóng Modmail.",
+            thread_error="Hãy chạy lệnh này ngay bên trong một thread Modmail đang mở.",
+        )
+        if resolved is None:
             return
-        if not isinstance(inter.channel, disnake.Thread):
-            await send_error(inter, "Hãy chạy lệnh này ngay bên trong một thread Modmail đang mở.")
-            return
-
-        ticket = await asyncio.to_thread(self.db.get_ticket_by_thread, inter.channel.id, open_only=True)
-        if not ticket:
-            await send_error(inter, "Thread này không phải một Modmail ticket đang mở.")
-            return
-
-        engine = self._get_engine()
-        if engine is None:
-            await send_error(inter, "Hệ thống ModmailEngine chưa được tải.")
-            return
+        ticket, engine = resolved
 
         await inter.response.defer(ephemeral=True)
         await engine.close_ticket_flow(
@@ -114,22 +130,14 @@ class ModmailCommands(commands.Cog):
         anonymous: bool | None,
         attachment: disnake.Attachment | None,
     ):
-        if not self._check_staff(inter):
-            await send_error(inter, "Bạn cần quyền Moderator/Admin để trả lời Modmail.", title="Thiếu quyền hạn")
+        resolved = await self._require_active_thread_ticket(
+            inter,
+            staff_error="Bạn cần quyền Moderator/Admin để trả lời Modmail.",
+            thread_error="Hãy chạy lệnh này bên trong một thread Modmail đang mở.",
+        )
+        if resolved is None:
             return
-        if not isinstance(inter.channel, disnake.Thread):
-            await send_error(inter, "Hãy chạy lệnh này bên trong một thread Modmail đang mở.")
-            return
-
-        ticket = await asyncio.to_thread(self.db.get_ticket_by_thread, inter.channel.id, open_only=True)
-        if not ticket:
-            await send_error(inter, "Thread này không phải một Modmail ticket đang mở.")
-            return
-
-        engine = self._get_engine()
-        if engine is None:
-            await send_error(inter, "Hệ thống ModmailEngine chưa được tải.")
-            return
+        ticket, engine = resolved
 
         await inter.response.defer(ephemeral=True)
         files = [attachment] if attachment else []

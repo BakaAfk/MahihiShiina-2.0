@@ -1,5 +1,4 @@
 import asyncio
-import json
 import time
 from pathlib import Path
 
@@ -8,7 +7,8 @@ from disnake.ext import commands, tasks
 
 import config
 from utils.audit_logger import emit_log
-from utils.ui import Theme, format_duration, make_embed, send_error, truncate
+from utils.data_files import load_json_file, save_json_file
+from utils.ui import Theme, format_duration, is_same_log_channel, make_embed, send_error, truncate
 
 
 class MuteCommands(commands.Cog):
@@ -24,19 +24,11 @@ class MuteCommands(commands.Cog):
         self.check_expired_mutes.cancel()
 
     def _load_mutes(self) -> dict[str, dict[str, float]]:
-        if not self.mutes_file.exists():
-            return {}
-        try:
-            with self.mutes_file.open("r", encoding="utf-8") as file:
-                data = json.load(file)
-            return data if isinstance(data, dict) else {}
-        except (OSError, json.JSONDecodeError):
-            return {}
+        return load_json_file(self.mutes_file, {})
 
     def _save_mutes(self) -> None:
         try:
-            with self.mutes_file.open("w", encoding="utf-8") as file:
-                json.dump(self.active_mutes, file, indent=4)
+            save_json_file(self.mutes_file, self.active_mutes)
         except OSError as exc:
             print(f"[Mute] Không thể lưu mutes.json: {exc}")
 
@@ -147,7 +139,7 @@ class MuteCommands(commands.Cog):
 
         await inter.response.send_message(embed=embed)
 
-        same_ch = bool(inter.channel and config.LOG_CHANNEL_ID == inter.channel.id)
+        same_ch = is_same_log_channel(inter, config.LOG_CHANNEL_ID)
         await emit_log(
             self.bot,
             guild_id=inter.guild.id,
@@ -209,7 +201,7 @@ class MuteCommands(commands.Cog):
 
         await inter.response.send_message(embed=embed)
 
-        same_ch = bool(inter.channel and config.LOG_CHANNEL_ID == inter.channel.id)
+        same_ch = is_same_log_channel(inter, config.LOG_CHANNEL_ID)
         await emit_log(
             self.bot,
             guild_id=inter.guild.id,

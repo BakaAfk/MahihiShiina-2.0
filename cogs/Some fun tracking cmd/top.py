@@ -1,10 +1,11 @@
-from pathlib import Path
+import asyncio
 
 import disnake
 from disnake.ext import commands
 
 import config
-from utils.ui import Theme, info_embed, make_embed, progress_bar, rank_label, send_error
+from utils.data_files import load_truong_counts
+from utils.ui import Theme, info_embed, make_embed, progress_bar, rank_label, resolve_user_display_name, send_error
 
 
 class Tops(commands.Cog):
@@ -14,19 +15,7 @@ class Tops(commands.Cog):
     async def _run_top(self, inter: disnake.ApplicationCommandInteraction):
         await inter.response.defer()
         try:
-            counter_path = Path(config.TRUONG_COUNTER_FILE)
-            count_dict: dict[str, int] = {}
-            if counter_path.exists():
-                with counter_path.open("r", encoding="utf-8") as f:
-                    for line in f:
-                        parts = line.split()
-                        if len(parts) != 2:
-                            continue
-                        user_id, count_value = parts
-                        try:
-                            count_dict[user_id] = int(count_value)
-                        except ValueError:
-                            continue
+            count_dict = await asyncio.to_thread(load_truong_counts, config.TRUONG_COUNTER_FILE)
 
             if not count_dict:
                 await inter.edit_original_message(
@@ -41,13 +30,12 @@ class Tops(commands.Cog):
 
             lines: list[str] = []
             for index, (user_id, val) in enumerate(top_entries, start=1):
-                try:
-                    uid = int(user_id)
-                    member = inter.guild.get_member(uid) if inter.guild else None
-                    user = member or self.bot.get_user(uid) or await self.bot.fetch_user(uid)
-                    display = user.display_name
-                except Exception:
-                    display = f"<@{user_id}>"
+                display = await resolve_user_display_name(
+                    self.bot,
+                    inter.guild,
+                    user_id,
+                    fallback=f"<@{user_id}>",
+                )
                 pct = val / max_val * 100
                 lines.append(f"{rank_label(index)} **{display}** — `{val:,}` lần\n`{progress_bar(pct, 10)}`")
 

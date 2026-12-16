@@ -22,7 +22,7 @@ from cogs.Casino.game_logic import (
 )
 from utils.audit_logger import emit_log
 from utils.economy_db import EconomyError, fmt_coins, get_economy_db
-from utils.ui import Theme, make_embed, send_error, warning_embed
+from utils.ui import Theme, disable_all_buttons, make_embed, send_error, warning_embed
 
 
 def _insurance_note(res: dict) -> str:
@@ -102,9 +102,7 @@ class BlackjackView(disnake.ui.View):
             self.insurance_btn.label = f"Bảo hiểm ({fmt_coins(max(1, self.base_bet // 2))})"
 
     def _disable_all(self):
-        for child in self.children:
-            if isinstance(child, disnake.ui.Button):
-                child.disabled = True
+        disable_all_buttons(self)
 
     def build_embed(self, *, status_text: str | None = None, color: int = Theme.GAME, reveal_dealer: bool = False) -> disnake.Embed:
         p_val = hand_value(self.player_hand)

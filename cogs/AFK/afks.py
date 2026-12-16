@@ -1,10 +1,10 @@
 from datetime import datetime
-import json
 from pathlib import Path
 
 import disnake
 from disnake.ext import commands
 
+from utils.data_files import load_json_file, save_json_file
 from utils.ui import (
     EmbedPaginatorView,
     Theme,
@@ -12,10 +12,21 @@ from utils.ui import (
     format_duration,
     info_embed,
     make_embed,
+    resolve_user_display_name,
     send_error,
     success_embed,
     truncate,
 )
+
+
+def _parse_afk_datetime(afk_data: dict) -> datetime | None:
+    raw_ts = afk_data.get("timestamp") if isinstance(afk_data, dict) else None
+    if not raw_ts:
+        return None
+    try:
+        return datetime.fromisoformat(str(raw_ts))
+    except (TypeError, ValueError):
+        return None
 
 
 class AFK(commands.Cog):
@@ -26,20 +37,12 @@ class AFK(commands.Cog):
 
     def load_afk_users(self):
         """Load AFK users from JSON file"""
-        if self.afk_file.exists():
-            try:
-                with self.afk_file.open("r", encoding="utf-8") as f:
-                    data = json.load(f)
-                    return data if isinstance(data, dict) else {}
-            except (OSError, json.JSONDecodeError):
-                return {}
-        return {}
+        return load_json_file(self.afk_file, {})
 
     def save_afk_users(self):
         """Save AFK users to JSON file"""
         try:
-            with self.afk_file.open("w", encoding="utf-8") as f:
-                json.dump(self.afk_users, f, indent=4, ensure_ascii=False)
+            save_json_file(self.afk_file, self.afk_users)
         except OSError as e:
             print(f"Error saving AFK users: {e}")
 
@@ -83,11 +86,8 @@ class AFK(commands.Cog):
             afk_data = self.afk_users.pop(user_id)
             self.save_afk_users()
 
-            try:
-                afk_time = datetime.fromisoformat(afk_data["timestamp"])
-                duration_text = format_duration((datetime.now() - afk_time).total_seconds())
-            except Exception:
-                duration_text = "một lúc"
+            afk_time = _parse_afk_datetime(afk_data)
+            duration_text = format_duration((datetime.now() - afk_time).total_seconds()) if afk_time else "một lúc"
 
             welcome_embed = make_embed(
                 description=f"Chào mừng {message.author.mention} đã quay trở lại! *(AFK trong **{duration_text}**)*",
@@ -104,11 +104,8 @@ class AFK(commands.Cog):
             if mentioned_user_id in self.afk_users:
                 notified.add(mentioned_user_id)
                 afk_data = self.afk_users[mentioned_user_id]
-                try:
-                    afk_time = datetime.fromisoformat(afk_data["timestamp"])
-                    ts_text = f"<t:{int(afk_time.timestamp())}:R>"
-                except Exception:
-                    ts_text = "không rõ"
+                afk_time = _parse_afk_datetime(afk_data)
+                ts_text = f"<t:{int(afk_time.timestamp())}:R>" if afk_time else "không rõ"
 
                 afk_notice = make_embed(
                     description=(
@@ -145,19 +142,14 @@ class AFK(commands.Cog):
                 footer_icon=inter.author.display_avatar.url,
             )
             for user_id, afk_data in page_items:
-                try:
-                    uid = int(user_id)
-                    member = inter.guild.get_member(uid) if inter.guild else None
-                    user = member or self.bot.get_user(uid) or await self.bot.fetch_user(uid)
-                    display_name = user.display_name
-                except Exception:
-                    display_name = f"User {user_id}"
-
-                try:
-                    afk_time = datetime.fromisoformat(afk_data["timestamp"])
-                    when_text = f"<t:{int(afk_time.timestamp())}:R>"
-                except Exception:
-                    when_text = "Không rõ"
+                display_name = await resolve_user_display_name(
+                    self.bot,
+                    inter.guild,
+                    user_id,
+                    fallback=f"User {user_id}",
+                )
+                afk_time = _parse_afk_datetime(afk_data)
+                when_text = f"<t:{int(afk_time.timestamp())}:R>" if afk_time else "Không rõ"
 
                 reason = truncate(afk_data.get("reason", "AFK"), 200)
                 embed.add_field(

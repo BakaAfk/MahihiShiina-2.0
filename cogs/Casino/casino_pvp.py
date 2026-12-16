@@ -19,7 +19,7 @@ from cogs.Casino.game_logic import (
 )
 from utils.audit_logger import emit_log
 from utils.economy_db import EconomyError, fmt_coins, get_economy_db
-from utils.ui import Theme, make_embed, send_error, warning_embed
+from utils.ui import Theme, disable_all_buttons, make_embed, send_error, warning_embed
 
 RPS_LABELS = {"rock": "Búa", "paper": "Bao", "scissors": "Kéo"}
 GAME_LABELS = {
@@ -42,9 +42,7 @@ class DuelInviteView(disnake.ui.View):
         self.accepted: bool | None = None
 
     def _disable_all(self):
-        for child in self.children:
-            if isinstance(child, disnake.ui.Button):
-                child.disabled = True
+        disable_all_buttons(self)
 
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.opponent.id:
@@ -98,9 +96,7 @@ class RpsPickView(disnake.ui.View):
             ephemeral=True,
         )
         if len(self.picks) >= 2:
-            for c in self.children:
-                if isinstance(c, disnake.ui.Button):
-                    c.disabled = True
+            disable_all_buttons(self)
             self.stop()
 
     @disnake.ui.button(label="Búa", style=disnake.ButtonStyle.primary)
@@ -155,9 +151,7 @@ class RRLobbyView(disnake.ui.View):
         return embed
 
     def _disable_all(self):
-        for c in self.children:
-            if isinstance(c, disnake.ui.Button):
-                c.disabled = True
+        disable_all_buttons(self)
 
     @disnake.ui.button(label="Tham gia", style=disnake.ButtonStyle.success)
     async def join_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):

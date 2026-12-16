@@ -1,10 +1,11 @@
-import json
+import asyncio
 from pathlib import Path
 
 import disnake
 from disnake.ext import commands
 
 import config
+from utils.data_files import load_json_file
 from utils.ui import Theme, info_embed, make_embed, send_error
 
 
@@ -22,14 +23,7 @@ class Records(commands.Cog):
         self.user_record_path = Path(config.USER_RECORD_FILE)
 
     def _load_json(self, path: Path, default):
-        if not path.exists():
-            return default
-        try:
-            with path.open("r", encoding="utf-8") as f:
-                data = json.load(f)
-        except Exception:
-            return default
-        return data if isinstance(data, type(default)) else default
+        return load_json_file(path, default)
 
     def _format_value(self, category: str, value) -> str:
         if category in ("fastest_grab", "slowest_grab"):
@@ -70,7 +64,7 @@ class Records(commands.Cog):
     ):
         try:
             if scope == "server":
-                records = self._load_json(self.server_record_path, [])
+                records = await asyncio.to_thread(self._load_json, self.server_record_path, [])
                 if not isinstance(records, list) or not records:
                     await inter.response.send_message(
                         embed=info_embed("Karuta Server Records", "Chưa có dữ liệu kỷ lục nào của server.")
@@ -90,7 +84,7 @@ class Records(commands.Cog):
                 await inter.response.send_message(embed=embed)
                 return
 
-            records = self._load_json(self.user_record_path, [])
+            records = await asyncio.to_thread(self._load_json, self.user_record_path, [])
             if not isinstance(records, list):
                 records = []
             selected_user = target or inter.author
