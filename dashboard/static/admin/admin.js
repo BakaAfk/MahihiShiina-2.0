@@ -24,6 +24,7 @@
 
   const FEATURE_LABELS = {
     economy: "Hệ thống Economy (Activity Rewards & Ví)",
+    boss_raid: "Minigame Co-op Đánh Boss Phi Phàm (/boss)",
     casino_pve: "Casino PvE (Blackjack, Slots, Tài Xỉu, Mines...)",
     casino_pvp: "Casino PvP (/tok, Duel, Russian Roulette, Tài Xỉu Pot)",
     logging_db: "Lưu Audit Logs vào SQLite (logs.db)",
