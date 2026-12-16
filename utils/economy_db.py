@@ -1250,7 +1250,9 @@ class EconomyDB:
             """
             SELECT destiny_code, expires_at
             FROM user_destinies
-            WHERE guild_id = ? AND user_id = ? AND (expires_at = 0 OR expires_at > ?)
+            WHERE guild_id = ? AND user_id = ?
+              AND layer IN ('innate', 'breakthrough', 'acquired')
+              AND (expires_at = 0 OR expires_at > ?)
             ORDER BY layer ASC, slot_idx ASC, id ASC
             """,
             (gid, uid, now),
@@ -1338,23 +1340,25 @@ class EconomyDB:
             return 0, None
 
         labels: list[str] = []
-        total_pct = 0
-        max_cap = 5000
+        shop_pct = 0
+        shop_cap = 5000
+        dest_pct = 0
+        dest_cap = 0
 
         buff = conn.execute(
             "SELECT expires_at, meta_json FROM user_buffs WHERE guild_id = ? AND user_id = ? AND buff_type = 'casino_insurance_24h'",
             (gid, uid),
         ).fetchone()
         if buff is not None and int(buff["expires_at"]) > now:
-            total_pct += 25
+            shop_pct += 25
             labels.append("Bảo Hiểm 24h (25%)")
         else:
             consumed = self._consume_inventory_by_effect_locked(conn, gid, uid, "casino_insurance")
             if consumed is not None:
                 meta = consumed.get("effect_meta") or {}
                 pct = int(meta.get("refund_pct", 35))
-                max_cap = int(meta.get("cap", 5000))
-                total_pct += pct
+                shop_cap = int(meta.get("cap", 5000))
+                shop_pct += pct
                 labels.append(f"Bảo Hiểm 1 ván ({pct}%)")
 
         reversal_refund = 0
@@ -1362,7 +1366,7 @@ class EconomyDB:
             mods = self._compute_modifiers_locked(conn, gid, uid, now)
             dest_pct = int(mods.get("pve_cashback_pct", 0))
             if dest_pct > 0:
-                total_pct += dest_pct
+                dest_cap = int(mods.get("pve_cashback_cap", 0)) or 3000
                 labels.append(f"Khí Vận (+{dest_pct}%)")
 
             if mods.get("has_daily_reversal") and loss >= 1000:
@@ -1376,8 +1380,12 @@ class EconomyDB:
                     )
                     labels.append("Nghịch Thiên Chuyển Vận (50%)")
 
-        eff_pct = min(45, total_pct)
-        pct_refund = min(max_cap, max(1, (loss * eff_pct) // 100)) if eff_pct > 0 else 0
+        eff_shop_pct = min(45, shop_pct)
+        eff_dest_pct = max(0, min(45 - eff_shop_pct, dest_pct))
+        shop_refund = min(shop_cap, max(1, (loss * eff_shop_pct) // 100)) if eff_shop_pct > 0 else 0
+        dest_refund = min(dest_cap, max(1, (loss * eff_dest_pct) // 100)) if eff_dest_pct > 0 else 0
+        combined_cap = max(shop_cap if eff_shop_pct > 0 else 0, dest_cap if eff_dest_pct > 0 else 0)
+        pct_refund = min(combined_cap, shop_refund + dest_refund) if combined_cap > 0 else 0
         refund = min(loss, pct_refund + reversal_refund)
 
         if refund <= 0:
@@ -3288,6 +3296,7 @@ class EconomyDB:
             ).fetchall()
 
         innate: list[dict[str, Any]] = []
+        innate_draft: list[dict[str, Any]] = []
         breakthrough: list[dict[str, Any]] = []
         acquired: list[dict[str, Any]] = []
         active_codes: list[str] = []
@@ -3305,13 +3314,17 @@ class EconomyDB:
                 "locked": bool(r["locked"]),
                 "expires_at": int(r["expires_at"]),
             }
-            active_codes.append(entry["code"])
             if r["layer"] == "innate":
                 innate.append(entry)
+                active_codes.append(entry["code"])
+            elif r["layer"] == "innate_draft":
+                innate_draft.append(entry)
             elif r["layer"] == "breakthrough":
                 breakthrough.append(entry)
+                active_codes.append(entry["code"])
             elif r["layer"] == "acquired":
                 acquired.append(entry)
+                active_codes.append(entry["code"])
 
         realm_idx = int(c_row["realm_idx"])
         realm = get_realm_info(realm_idx)
@@ -3325,6 +3338,7 @@ class EconomyDB:
             "pity_counter": int(c_row["pity_counter"]),
             "last_event_ts": int(c_row["last_event_ts"]),
             "innate": innate,
+            "innate_draft": innate_draft,
             "breakthrough": breakthrough,
             "acquired": acquired,
             "has_initialized_innate": len(innate) > 0,
@@ -3385,7 +3399,89 @@ class EconomyDB:
                 (free_left, pity, now, gid, uid),
             )
             conn.execute(
-                "DELETE FROM user_destinies WHERE guild_id = ? AND user_id = ? AND layer = 'innate'",
+                "DELETE FROM user_destinies WHERE guild_id = ? AND user_id = ? AND layer IN ('innate', 'innate_draft')",
+                (gid, uid),
+            )
+            for slot_idx, code, rarity, locked in entries:
+                conn.execute(
+                    """
+                    INSERT INTO user_destinies (
+                        guild_id, user_id, layer, slot_idx, destiny_code, rarity, locked, expires_at, created_at
+                    ) VALUES (?, ?, 'innate', ?, ?, ?, ?, 0, ?)
+                    """,
+                    (gid, uid, int(slot_idx), code, rarity, 1 if locked else 0, now),
+                )
+        self._invalidate_mod_cache(gid, uid)
+
+    def save_innate_draft(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        entries: list[tuple[int, str, str, bool]],
+        *,
+        decrement_free: bool = False,
+    ) -> int:
+        """Persist unconfirmed first-time innate draft slots without activating modifiers."""
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            already_confirmed = conn.execute(
+                "SELECT 1 FROM user_destinies WHERE guild_id = ? AND user_id = ? AND layer = 'innate' LIMIT 1",
+                (gid, uid),
+            ).fetchone()
+            if already_confirmed is not None:
+                raise EconomyError("Bạn đã xác định Tiên Thiên Khí Vận rồi.")
+
+            c_row = self._ensure_cultivation_row(conn, gid, uid, now)
+            free_left = int(c_row["free_rerolls_left"])
+            if decrement_free:
+                if free_left <= 0:
+                    raise EconomyError("Bạn đã hết lượt roll miễn phí.")
+                free_left -= 1
+                conn.execute(
+                    "UPDATE user_cultivation SET free_rerolls_left = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (free_left, now, gid, uid),
+                )
+
+            conn.execute(
+                "DELETE FROM user_destinies WHERE guild_id = ? AND user_id = ? AND layer = 'innate_draft'",
+                (gid, uid),
+            )
+            for slot_idx, code, rarity, locked in entries:
+                conn.execute(
+                    """
+                    INSERT INTO user_destinies (
+                        guild_id, user_id, layer, slot_idx, destiny_code, rarity, locked, expires_at, created_at
+                    ) VALUES (?, ?, 'innate_draft', ?, ?, ?, ?, 0, ?)
+                    """,
+                    (gid, uid, int(slot_idx), code, rarity, 1 if locked else 0, now),
+                )
+        return free_left
+
+    def confirm_innate_draft(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        entries: list[tuple[int, str, str, bool]],
+    ) -> None:
+        """Promote first-time innate draft slots to active `innate` layer and finalize initialization."""
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            already_confirmed = conn.execute(
+                "SELECT 1 FROM user_destinies WHERE guild_id = ? AND user_id = ? AND layer = 'innate' LIMIT 1",
+                (gid, uid),
+            ).fetchone()
+            if already_confirmed is not None:
+                raise EconomyError("Bạn đã xác định Tiên Thiên Khí Vận rồi.")
+
+            self._ensure_cultivation_row(conn, gid, uid, now)
+            conn.execute(
+                "UPDATE user_cultivation SET free_rerolls_left = 0, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (now, gid, uid),
+            )
+            conn.execute(
+                "DELETE FROM user_destinies WHERE guild_id = ? AND user_id = ? AND layer IN ('innate', 'innate_draft')",
                 (gid, uid),
             )
             for slot_idx, code, rarity, locked in entries:
