@@ -25,6 +25,7 @@ def _collect_categories(bot: commands.Bot) -> dict[str, list[commands.InvokableS
         "EconomyCommands": "Economy & Shop",
         "ShopCommands": "Economy & Shop",
         "CooldownCommands": "Economy & Shop",
+        "PathwayCommands": "Economy & Shop",
         "CultivationCommands": "Tu Luyện & Khí Vận",
         "Counts": "Fun & Tracking",
         "Tops": "Fun & Tracking",
