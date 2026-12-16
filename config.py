@@ -59,6 +59,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "truong_filter": True,
         "wispbyte_reminder": True,
         "cultivation": True,
+        "boss_raid": True,
     },
     "CULTIVATION_CONFIG": {
         "exp_multiplier": 1.0,
@@ -94,6 +95,33 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "max_due_seconds": 604800,
         "cccd_shield_block_chance": 0.70,
         "alias_cooldown_sec": 7200,
+    },
+    "BOSS_CONFIG": {
+        "daily_ticket_limit": 3,
+        "lobby_timeout_sec": 60,
+        "create_cooldown_sec": 45,
+        "round_seconds": 25,
+        "afk_short_seconds": 8,
+        "max_rounds": 18,
+        "enrage_start_round": 16,
+        "fee_boss_1": 400,
+        "fee_boss_2": 1000,
+        "fee_boss_3": 2500,
+        "loss_refund_pct": 50,
+        "digestion_reward_min": 20,
+        "digestion_reward_max": 30,
+        "material_drop_chance": 0.60,
+        "material_pity_wins": 3,
+        "max_ritual_seals": 3,
+        "seal_bonus_pct": 5,
+        "min_contribution_pct": 15,
+        "hp_scale_2p": 2.05,
+        "hp_scale_3p": 3.35,
+        "atk_scale_2p": 1.12,
+        "atk_scale_3p": 1.22,
+        "boss_1_enabled": True,
+        "boss_2_enabled": True,
+        "boss_3_enabled": True,
     },
     "ECONOMY_CONFIG": {
         "currency_name": "Shiina Coin",
@@ -255,6 +283,7 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "FEATURE_FLAGS.truong_filter": {"type": "bool"},
     "FEATURE_FLAGS.wispbyte_reminder": {"type": "bool"},
     "FEATURE_FLAGS.cultivation": {"type": "bool"},
+    "FEATURE_FLAGS.boss_raid": {"type": "bool"},
     # Cultivation & Khi Van
     "CULTIVATION_CONFIG.exp_multiplier": {"type": "float", "min": 0.2, "max": 5.0},
     "CULTIVATION_CONFIG.chat_event_chance": {"type": "float", "min": 0.0, "max": 25.0},
@@ -286,6 +315,32 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "CCCD_CONFIG.max_due_seconds": {"type": "int", "min": 300, "max": 2592000},
     "CCCD_CONFIG.cccd_shield_block_chance": {"type": "float", "min": 0.05, "max": 1.0},
     "CCCD_CONFIG.alias_cooldown_sec": {"type": "int", "min": 60, "max": 86400},
+    # Beyonder Boss Raid (/boss)
+    "BOSS_CONFIG.daily_ticket_limit": {"type": "int", "min": 1, "max": 20},
+    "BOSS_CONFIG.lobby_timeout_sec": {"type": "int", "min": 20, "max": 300},
+    "BOSS_CONFIG.create_cooldown_sec": {"type": "int", "min": 5, "max": 600},
+    "BOSS_CONFIG.round_seconds": {"type": "int", "min": 12, "max": 90},
+    "BOSS_CONFIG.afk_short_seconds": {"type": "int", "min": 4, "max": 45},
+    "BOSS_CONFIG.max_rounds": {"type": "int", "min": 10, "max": 40},
+    "BOSS_CONFIG.enrage_start_round": {"type": "int", "min": 6, "max": 40},
+    "BOSS_CONFIG.fee_boss_1": {"type": "int", "min": 0, "max": 1000000},
+    "BOSS_CONFIG.fee_boss_2": {"type": "int", "min": 0, "max": 1000000},
+    "BOSS_CONFIG.fee_boss_3": {"type": "int", "min": 0, "max": 1000000},
+    "BOSS_CONFIG.loss_refund_pct": {"type": "int", "min": 0, "max": 100},
+    "BOSS_CONFIG.digestion_reward_min": {"type": "int", "min": 0, "max": 100},
+    "BOSS_CONFIG.digestion_reward_max": {"type": "int", "min": 0, "max": 100},
+    "BOSS_CONFIG.material_drop_chance": {"type": "float", "min": 0.0, "max": 1.0},
+    "BOSS_CONFIG.material_pity_wins": {"type": "int", "min": 1, "max": 20},
+    "BOSS_CONFIG.max_ritual_seals": {"type": "int", "min": 1, "max": 10},
+    "BOSS_CONFIG.seal_bonus_pct": {"type": "int", "min": 1, "max": 25},
+    "BOSS_CONFIG.min_contribution_pct": {"type": "int", "min": 0, "max": 40},
+    "BOSS_CONFIG.hp_scale_2p": {"type": "float", "min": 1.2, "max": 4.0},
+    "BOSS_CONFIG.hp_scale_3p": {"type": "float", "min": 1.5, "max": 6.0},
+    "BOSS_CONFIG.atk_scale_2p": {"type": "float", "min": 1.0, "max": 2.5},
+    "BOSS_CONFIG.atk_scale_3p": {"type": "float", "min": 1.0, "max": 3.0},
+    "BOSS_CONFIG.boss_1_enabled": {"type": "bool"},
+    "BOSS_CONFIG.boss_2_enabled": {"type": "bool"},
+    "BOSS_CONFIG.boss_3_enabled": {"type": "bool"},
     # Economy
     "ECONOMY_CONFIG.currency_name": {"type": "str", "min_len": 1, "max_len": 32},
     "ECONOMY_CONFIG.currency_symbol": {"type": "str", "min_len": 1, "max_len": 8},
@@ -653,6 +708,13 @@ def _validate_cross_field_invariants(settings: dict[str, Any]) -> None:
     cccd = settings.get("CCCD_CONFIG", {})
     if cccd.get("min_due_seconds", 60) > cccd.get("max_due_seconds", 300):
         raise ValueError("CCCD_CONFIG.min_due_seconds không được lớn hơn max_due_seconds.")
+    boss = settings.get("BOSS_CONFIG", {})
+    if boss.get("digestion_reward_min", 0) > boss.get("digestion_reward_max", 0):
+        raise ValueError("BOSS_CONFIG.digestion_reward_min không được lớn hơn digestion_reward_max.")
+    if boss.get("afk_short_seconds", 8) > boss.get("round_seconds", 25):
+        raise ValueError("BOSS_CONFIG.afk_short_seconds không được lớn hơn round_seconds.")
+    if boss.get("enrage_start_round", 16) > boss.get("max_rounds", 18):
+        raise ValueError("BOSS_CONFIG.enrage_start_round không được lớn hơn max_rounds.")
 
 
 def update_config_patch(patch: dict[str, Any]) -> list[dict[str, Any]]:
