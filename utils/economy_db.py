@@ -306,6 +306,42 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
         "max_per_user": 5,
         "effect_meta": {},
     },
+    {
+        "effect_code": "pve_dai_hoan_dan",
+        "name": "Đại Hoàn Đan",
+        "description": "Dùng trong trận /khieuchien để hồi ngay 50% Sinh Lực tối đa (tối đa 1 viên/trận).",
+        "price": 120,
+        "item_type": "powerup",
+        "max_per_user": 10,
+        "effect_meta": {"heal_pct": 50},
+    },
+    {
+        "effect_code": "pve_thien_cong_phu",
+        "name": "Thiên Công Phù",
+        "description": "Chọn khi /phapbao cuonghoa để cộng thêm +5% tỉ lệ thành công tuyệt đối cho 1 lần đập.",
+        "price": 900,
+        "item_type": "powerup",
+        "max_per_user": 10,
+        "effect_meta": {"bonus_pct": 5},
+    },
+    {
+        "effect_code": "pve_hoi_linh_dan",
+        "name": "Hồi Linh Đan",
+        "description": "Dùng /use để hồi ngay +50 Linh Lực đi Trấn Yêu Tháp (tối đa 1 lần/ngày từ cửa hàng).",
+        "price": 1500,
+        "item_type": "powerup",
+        "max_per_user": 3,
+        "effect_meta": {"stamina_gain": 50, "max_per_day": 1},
+    },
+    {
+        "effect_code": "pve_chuyen_tu_dan",
+        "name": "Chuyển Tu Đan",
+        "description": "Dùng /use để chuyển đổi sang Lưu Phái khác trong Trấn Yêu Tháp (giữ nguyên Cấp và Pháp Bảo).",
+        "price": 5000,
+        "item_type": "powerup",
+        "max_per_user": 3,
+        "effect_meta": {},
+    },
 ]
 
 LEGACY_DEFAULT_SHOP_DESCRIPTIONS: dict[str, tuple[str, ...]] = {

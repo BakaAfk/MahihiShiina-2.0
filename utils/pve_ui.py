@@ -1,0 +1,514 @@
+"""Tiện ích giao diện, khóa đồng bộ theo người chơi, kiểm tra kênh/tính năng và cổng Tâm Ma Khảo Nghiệm cho PvE."""
+
+from __future__ import annotations
+
+import asyncio
+from collections import defaultdict
+import random
+import time
+from typing import Any
+
+import disnake
+
+import config
+from pve.captcha import CaptchaChallenge, create_captcha_challenge, should_trigger_captcha
+from pve.data import get_game_data
+from pve.items import compute_item_main_stats, format_item_label, get_item_display_name
+from utils.audit_logger import emit_log
+from utils.economy_db import fmt_coins
+from utils.pve_db import get_pve_db
+from utils.ui import (
+    Theme,
+    disable_all_buttons,
+    format_duration,
+    info_embed,
+    make_embed,
+    progress_bar,
+    send_error,
+    success_embed,
+    warning_embed,
+)
+
+# Singleton khóa bất đồng bộ và lịch sử hành động theo (guild_id, user_id)
+_USER_LOCKS: dict[tuple[int, int], asyncio.Lock] = {}
+_ACTION_TIMESTAMPS: dict[tuple[int, int], list[float]] = defaultdict(list)
+_ACTIVE_CAPTCHAS: set[tuple[int, int]] = set()
+
+STAT_LABELS: dict[str, str] = {
+    "hp": "Sinh Lực",
+    "atk": "Công",
+    "def": "Thủ",
+    "spd": "Tốc",
+    "crit": "Bạo Kích",
+    "cdmg": "Bạo Thương",
+    "atk_pct": "Công",
+    "hp_pct": "Sinh Lực",
+    "def_pct": "Thủ",
+    "pen": "Phá Giáp",
+    "ls": "Hấp Huyết",
+    "boss_dmg": "Trấn Yêu",
+    "dr": "Hộ Thể",
+    "ten": "Định Thần",
+    "regen": "Hồi Nguyên",
+    "mf": "Cơ Duyên",
+    "reward_pct": "+SC & Tu Vi PvE",
+}
+
+
+def get_pve_user_lock(guild_id: int, user_id: int) -> asyncio.Lock:
+    key = (int(guild_id), int(user_id))
+    lock = _USER_LOCKS.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _USER_LOCKS[key] = lock
+    return lock
+
+
+def hp_bar(cur: int, maximum: int, length: int = 14) -> str:
+    pct = (max(0, int(cur)) / max(1, int(maximum))) * 100.0
+    return f"`{progress_bar(pct, length)}`"
+
+
+def check_pve_channel_access(channel: Any) -> str | None:
+    """Kiểm tra quyền dùng lệnh Economy + danh sách kênh riêng `PVE_CONFIG.allowed_channel_ids`."""
+    eco_err = config.check_economy_channel_access(channel)
+    if eco_err:
+        return eco_err
+    if channel is None:
+        return None
+    pve_cfg = config.get_setting("PVE_CONFIG", {}) or {}
+    allowed = [int(x) for x in (pve_cfg.get("allowed_channel_ids") or []) if x]
+    if not allowed:
+        return None
+
+    ch_id = int(getattr(channel, "id", 0) or 0)
+    parent_id = int(getattr(channel, "parent_id", 0) or 0)
+    allowed_set = set(allowed)
+    if ch_id not in allowed_set and (not parent_id or parent_id not in allowed_set):
+        mentions = ", ".join(f"<#{cid}>" for cid in allowed[:5])
+        return f"Lệnh Trấn Yêu Tháp chỉ được phép dùng tại các kênh: {mentions}."
+    return None
+
+
+async def ensure_pve_access(
+    inter: disnake.ApplicationCommandInteraction,
+    *,
+    check_channel: bool = True,
+    check_jail: bool = True,
+) -> bool:
+    """Kiểm tra bật/tắt feature, kênh hợp lệ và trạng thái Tẩu Hỏa Nhập Ma."""
+    if inter.guild is None:
+        await send_error(inter, "Lệnh Trấn Yêu Tháp chỉ hoạt động trong server.")
+        return False
+    if not config.is_feature_enabled("economy", True) or not config.is_feature_enabled("pve_tower", True):
+        await send_error(inter, "Hệ thống **Trấn Yêu Tháp** hiện đang tạm đóng để bảo trì.", title="Tính năng đang tắt")
+        return False
+    if check_channel:
+        ch_err = check_pve_channel_access(getattr(inter, "channel", None))
+        if ch_err:
+            await send_error(inter, ch_err, title="Kênh bị giới hạn")
+            return False
+
+    if check_jail:
+        key = (inter.guild.id, inter.author.id)
+        if key in _ACTIVE_CAPTCHAS:
+            await send_error(
+                inter,
+                "Bạn đang có một **Tâm Ma Khảo Nghiệm** chưa hoàn thành! Hãy trả lời câu hỏi Tâm Ma trước.",
+                title="Tâm Ma Cản Đạo",
+            )
+            return False
+
+        pve_db = get_pve_db()
+        char_state = await asyncio.to_thread(pve_db.get_character_state, inter.guild.id, inter.author.id)
+        now = int(time.time())
+        if char_state["jail_until"] > now:
+            rem = format_duration(char_state["jail_until"] - now)
+            await send_error(
+                inter,
+                f"Bạn đang rơi vào trạng thái **Tẩu Hỏa Nhập Ma**, cần tĩnh tâm thêm **{rem}** (<t:{char_state['jail_until']}:R>).",
+                title="Tẩu Hỏa Nhập Ma",
+            )
+            return False
+
+    return True
+
+
+class TamMaCaptchaView(disnake.ui.View):
+    """Bảng 5 nút nhận diện binh khí để hóa giải Tâm Ma Khảo Nghiệm (60 giây, tối đa 3 lần chọn)."""
+
+    def __init__(self, author_id: int, challenge: CaptchaChallenge):
+        super().__init__(timeout=60.0)
+        self.author_id = author_id
+        self.challenge = challenge
+        self.attempts = 0
+        self.passed: bool | None = None
+        self.done_event = asyncio.Event()
+
+        for idx, (opt_id, opt_label) in enumerate(challenge.options):
+            btn = disnake.ui.Button(
+                label=opt_label,
+                style=disnake.ButtonStyle.secondary,
+                custom_id=f"pve:captcha:{author_id}:{idx}:{opt_id}",
+                row=0 if idx < 3 else 1,
+            )
+            btn.callback = self._make_cb(opt_id)
+            self.add_item(btn)
+
+    async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
+        if interaction.author.id != self.author_id:
+            await interaction.response.send_message(
+                embed=warning_embed("Không phải khảo nghiệm của bạn", "Tâm ma của ai người nấy tự độ!", use_now=False),
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    def _make_cb(self, chosen_id: str):
+        async def _cb(interaction: disnake.MessageInteraction):
+            if self.passed is not None:
+                return
+            if chosen_id == self.challenge.correct_id:
+                self.passed = True
+                disable_all_buttons(self)
+                await interaction.response.edit_message(
+                    embed=success_embed(
+                        "Đạo Tâm Kiên Định!",
+                        "Bạn đã nhận diện chính xác binh khí, phá tan Tâm Ma và nhận thưởng **+1 Huyền Thiết**!",
+                    ),
+                    view=self,
+                )
+                self.done_event.set()
+                self.stop()
+                return
+
+            self.attempts += 1
+            if self.attempts >= 3:
+                self.passed = False
+                disable_all_buttons(self)
+                await interaction.response.edit_message(
+                    embed=warning_embed(
+                        "Tẩu Hỏa Nhập Ma!",
+                        "Bạn đã chọn sai 3 lần liên tiếp trước Tâm Ma và rơi vào trạng thái Tẩu Hỏa Nhập Ma.",
+                    ),
+                    view=self,
+                )
+                self.done_event.set()
+                self.stop()
+            else:
+                left = 3 - self.attempts
+                await interaction.response.send_message(
+                    embed=warning_embed("Chưa chính xác", f"Đạo tâm dao động! Bạn còn **{left}** lần chọn.", use_now=False),
+                    ephemeral=True,
+                )
+
+        return _cb
+
+    async def on_timeout(self) -> None:
+        if self.passed is None:
+            self.passed = False
+            self.done_event.set()
+
+
+async def record_and_gate_captcha(
+    inter: disnake.ApplicationCommandInteraction,
+    bot: disnake.Client,
+    *,
+    is_hunt: bool = False,
+) -> bool:
+    """Ghi nhận nhịp lệnh PvE và kích hoạt Tâm Ma Khảo Nghiệm nếu phát hiện dấu hiệu auto/macro.
+
+    Trả về `True` nếu được phép tiếp tục thực thi lệnh, `False` nếu trượt khảo nghiệm.
+    """
+    gid, uid = inter.guild.id, inter.author.id
+    key = (gid, uid)
+    now = time.time()
+    hist = _ACTION_TIMESTAMPS[key]
+    hist.append(now)
+    # Giữ tối đa các mốc trong 1 giờ gần nhất
+    cutoff = now - 3600.0
+    while len(hist) > 25 and hist[0] < cutoff:
+        hist.pop(0)
+
+    pve_cfg = config.get_setting("PVE_CONFIG", {}) or {}
+    rng = random.Random(random.SystemRandom().getrandbits(64))
+    triggered, reason = should_trigger_captcha(
+        hist,
+        now,
+        rng,
+        is_hunt=is_hunt,
+        actions_per_hour_limit=int(pve_cfg.get("captcha_actions_per_hour", 60) or 60),
+        random_one_in=int(pve_cfg.get("captcha_random_one_in", 150) or 0),
+    )
+    if not triggered:
+        return True
+
+    # Xóa lịch sử nhịp đều sau khi đã bật khảo nghiệm để không lặp vô tận ngay câu kế tiếp
+    hist.clear()
+    challenge = create_captcha_challenge(rng)
+    view = TamMaCaptchaView(uid, challenge)
+    _ACTIVE_CAPTCHAS.add(key)
+    try:
+        embed = warning_embed("Tâm Ma Khảo Nghiệm", challenge.prompt, requester=inter.author)
+        if inter.response.is_done():
+            await inter.followup.send(embed=embed, view=view)
+        else:
+            await inter.response.send_message(embed=embed, view=view)
+
+        await view.done_event.wait()
+        pve_db = get_pve_db()
+        if view.passed:
+            await asyncio.to_thread(pve_db.record_captcha_pass, gid, uid)
+            return True
+
+        jail_until, strikes, alert_admin = await asyncio.to_thread(pve_db.record_captcha_fail, gid, uid)
+        await emit_log(
+            bot,
+            guild_id=gid,
+            category="economy",
+            action="pve_tau_hoa_nhap_ma",
+            level="warn" if alert_admin else "info",
+            actor=inter.author,
+            channel=inter.channel,
+            title="Tu Sĩ Tẩu Hỏa Nhập Ma (Trượt Tâm Ma Khảo Nghiệm)",
+            summary=(
+                f"{inter.author.display_name} trượt Tâm Ma Khảo Nghiệm (lý do: `{reason}`, lần vi phạm 24h: #{strikes}). "
+                f"Khóa lệnh PvE đến <t:{jail_until}:F>."
+            ),
+            details={"reason": reason, "strikes": strikes, "jail_until": jail_until},
+        )
+        return False
+    finally:
+        _ACTIVE_CAPTCHAS.discard(key)
+
+
+def format_item_detail_embed(
+    item: dict[str, Any],
+    *,
+    school_id: str | None = None,
+    requester: disnake.abc.User | None = None,
+) -> disnake.Embed:
+    """Tạo Embed chi tiết của 1 Pháp Bảo (chỉ số chính, phẩm chất, affix, Binh Khí Kỹ, Set, Dòng Truyền Thuyết/Thiên Ấn)."""
+    gd = get_game_data()
+    rarity = str(item["rarity"])
+    rcfg = gd.rarities[rarity]
+    slot = str(item["slot"])
+    slot_cfg = gd.slots[slot]
+    base_type = str(item.get("base_type") or slot)
+
+    mains = compute_item_main_stats(item, school_id=school_id, apply_weapon_bonuses=True)
+    main_parts: list[str] = []
+    for sk, sv in mains.items():
+        unit = "%" if sk in ("crit", "cdmg") else ""
+        val_txt = f"{sv:.1f}{unit}" if sk in ("crit", "cdmg") else f"{round(sv):,}"
+        main_parts.append(f"**{STAT_LABELS.get(sk, sk)}:** `{val_txt}`")
+
+    q_pct = round(float(item.get("quality", 0.5)) * 100)
+    enh = int(item.get("enhance", 0))
+    max_enh = int(rcfg["max_enhance"])
+
+    type_line = slot_cfg["name"]
+    skill_block: str | None = None
+    if slot == "weapon" and base_type in gd.weapons:
+        w = gd.weapons[base_type]
+        fam_sch = gd.schools[w["family"]]
+        two_txt = " • **Song Thủ (+12% Công)**" if w.get("two_handed") else ""
+        aff_txt = " • **Sở trường (+8% Công)**" if school_id == w["family"] else ""
+        type_line = f"Chủ Khí — {w['name']} ({fam_sch['emoji']} {fam_sch['name']}){two_txt}{aff_txt}"
+        sk_cfg = w["skill"]
+        eff_cd = max(1, int(sk_cfg["cd"]) - (1 if w.get("two_handed") else 0))
+        skill_block = f"**{sk_cfg['name']}** *(Hồi {eff_cd} lượt)* — {sk_cfg['description']}"
+    elif slot == "offhand" and base_type in gd.offhands:
+        o = gd.offhands[base_type]
+        type_line = f"Phụ Khí — {o['name']}"
+        sk_cfg = o["skill"]
+        skill_block = f"**{sk_cfg['name']}** *(Hồi {sk_cfg['cd']} lượt)* — {sk_cfg['description']}"
+
+    desc_lines = [
+        f"Mã ID: `{str(item['id'])[:8]}` *(đầy đủ: `{item['id']}`)*",
+        f"Vị trí: **{type_line}**",
+        f"Cấp vật phẩm: **iLv {item['ilv']}** • Phẩm Chất: **{q_pct}%** • Cường Hóa: **+{enh}/{max_enh}**",
+        "Trạng thái: "
+        + ("**Đang trang bị** " if item.get("equipped") else "Trong kho ")
+        + ("• **Đã khóa**" if item.get("locked") else ""),
+    ]
+
+    embed = make_embed(
+        title=f"{rcfg['emoji']} [{rcfg['name']}] {get_item_display_name(item)}" + (f" +{enh}" if enh > 0 else ""),
+        description="\n".join(desc_lines),
+        color=int(rcfg["color"]),
+        requester=requester,
+    )
+    embed.add_field(name="Chỉ số chính", value=" • ".join(main_parts) or "—", inline=False)
+
+    affixes = item.get("affixes") or []
+    if affixes:
+        aff_lines: list[str] = []
+        for idx, aff in enumerate(affixes, start=1):
+            aid = str(aff["id"])
+            acfg = gd.affixes.get(aid, {})
+            bounds = (acfg.get("ranges") or {}).get(rarity, [0, 0])
+            unit = acfg.get("unit", "")
+            fixed_tag = " *(Cố định Set)*" if aff.get("fixed") else ""
+            aff_lines.append(
+                f"`#{idx}` **{acfg.get('name', aid)}:** `+{aff['val']}{unit}` *(khoảng {bounds[0]}–{bounds[1]}{unit})*{fixed_tag}"
+            )
+        embed.add_field(name="Dòng chỉ số (Affix)", value="\n".join(aff_lines), inline=False)
+
+    if skill_block:
+        embed.add_field(name="Kỹ năng Binh Khí", value=skill_block, inline=False)
+
+    uid = item.get("unique_id")
+    if uid and uid in gd.uniques:
+        ucfg = gd.uniques[uid]
+        header = "Thiên Ấn (Đỏ)" if rarity == "do" else "Dòng Truyền Thuyết (Cam)"
+        embed.add_field(
+            name=header,
+            value=f"**{ucfg['effect_name']}** — {ucfg['description']}",
+            inline=False,
+        )
+
+    sid = item.get("set_id")
+    if sid and sid in gd.sets:
+        scfg = gd.sets[sid]
+        embed.add_field(
+            name=f"Bộ Trang Phục: {scfg['emoji']} {scfg['name']}",
+            value=f"• **2 món:** {scfg['bonus_2']['description']}\n• **4 món:** {scfg['bonus_4']['description']}",
+            inline=False,
+        )
+
+    if int(item.get("pity_level", 0)) > 0 and float(item.get("pity_bonus", 0.0)) > 0:
+        embed.set_footer(
+            text=f"Thiên Công Tích Lũy ở +{item['pity_level']}: +{item['pity_bonus']:.1f}% • Tẩy Luyện: {item.get('reroll_count', 0)} lần"
+        )
+    return embed
+
+
+def build_character_profile_embed(
+    member: disnake.abc.User,
+    char_state: dict[str, Any],
+    *,
+    detailed: bool = False,
+    requester: disnake.abc.User | None = None,
+) -> disnake.Embed:
+    """Tạo Embed Hồ Sơ Tu Sĩ `/nhanvat` đúng chuẩn GDD §10.2 & V22 §5.1."""
+    gd = get_game_data()
+    prog = char_state["level_progress"]
+    realm = char_state["realm"]
+    stats = char_state["stats"]
+    sch_id = char_state["school_id"]
+    sch = gd.schools.get(sch_id) if sch_id else None
+    sch_txt = f"{sch['emoji']} {sch['name']}" if sch else "Chưa nhập môn"
+
+    stamina = char_state["stamina"]
+    st_max = char_state["stamina_max"]
+    full_note = "đã đầy" if char_state["seconds_to_full"] <= 0 else f"đầy sau {format_duration(char_state['seconds_to_full'])}"
+
+    cap_note = f"(trần {realm['name']})" if prog.is_realm_capped else f"(trần {realm['name']}: {prog.realm_cap})"
+    bar = f"`{progress_bar(prog.progress_pct, 14)}` {prog.progress_pct:.1f}%"
+    next_note = "Đạt trần Cảnh Giới — dùng `/dotpha`" if prog.is_realm_capped else (
+        "Cấp tối đa" if prog.level >= 50 else f"→ Cấp {prog.level + 1}"
+    )
+
+    # Danh hiệu đang hiệu lực
+    now = int(time.time())
+    active_titles: list[str] = []
+    for tid, tmeta in (char_state.get("titles") or {}).items():
+        exp_ts = int((tmeta or {}).get("expires_at", 0))
+        if exp_ts == 0 or exp_ts > now:
+            label = "Đồ Long Giả" if tid == "do_long_gia" else ("Trảm Yêu Giả" if tid == "tram_yeu_gia" else tid)
+            active_titles.append(f"「{label}」")
+    title_str = (" • " + " ".join(active_titles)) if active_titles else ""
+
+    header_lines = [
+        f"Cảnh giới: {realm['emoji']} **{realm['name']}** • Lưu Phái: **{sch_txt}**{title_str}",
+        f"Cấp **{prog.level}** / {prog.realm_cap} {cap_note}",
+        f"{bar} {next_note}",
+        f"Linh Lực: **{stamina}/{st_max}** *({full_note})*",
+    ]
+
+    embed = make_embed(
+        title=f"Hồ Sơ Tu Sĩ — {member.display_name}",
+        description="\n".join(header_lines),
+        color=int(realm.get("color", Theme.PRIMARY)),
+        thumbnail=member.display_avatar.url,
+        footer=f"Bảo hiểm Cam: {char_state['cam_pity']}/80 • Ví: {fmt_coins(char_state['wallet_balance'])}",
+        requester=requester,
+    )
+
+    stat_lines = [
+        f"Sinh Lực **{stats.hp:,}** • Công **{stats.atk:,}** • Thủ **{stats.def_:,}** • Tốc **{stats.spd}**",
+        f"Bạo Kích **{stats.crit:.1f}%** • Bạo Thương **{stats.cdmg:.1f}%** • Chiến Lực **{stats.combat_power:,}**",
+    ]
+    if detailed:
+        stat_lines.append(
+            f"Phá Giáp **{stats.pen:.1f}%** • Hấp Huyết **{stats.ls:.1f}%** • Trấn Yêu **{stats.boss_dmg:.1f}%**"
+        )
+        stat_lines.append(
+            f"Hộ Thể **{stats.dr:.1f}%** • Định Thần **{stats.ten:.1f}%** • Hồi Nguyên **{stats.regen:.1f}%** • Cơ Duyên **{stats.mf:.1f}%**"
+        )
+        if sch:
+            sig = sch["signature"]
+            stat_lines.append(f"Thần Thông: **{sig['name']}** — {sig['description']}")
+    embed.add_field(name="1. Chỉ số chiến đấu", value="\n".join(stat_lines), inline=False)
+
+    by_slot = {str(it["slot"]): it for it in char_state["equipped"]}
+    eq_lines: list[str] = []
+    for slot_id in gd.items_base["slot_order"]:
+        slot_name = gd.slots[slot_id]["name"]
+        it = by_slot.get(slot_id)
+        if slot_id == "offhand" and stats.two_handed:
+            eq_lines.append(f"`{slot_name:<8}` *(Khóa bởi vũ khí Song Thủ)*")
+        elif it is None:
+            eq_lines.append(f"`{slot_name:<8}` *(Trống)*")
+        else:
+            set_note = ""
+            if it.get("set_id") and it["set_id"] in stats.set_counts:
+                set_note = f" *(Set {stats.set_counts[it['set_id']]}/4)*"
+            eq_lines.append(f"`{slot_name:<8}` {format_item_label(it, include_short_id=True)}{set_note}")
+    embed.add_field(name=f"2. Pháp Bảo ({char_state['inv_count']}/{char_state['inv_cap']} kho)", value="\n".join(eq_lines), inline=False)
+
+    z_id = ((char_state["tower_floor"] - 1) // 10) + 1
+    z_cfg = gd.zones[z_id]
+    res_lines = [
+        f"{z_cfg['emoji']} **{z_cfg['name']}** — Tầng **{char_state['tower_floor']}/50** (Thắng tầng: {char_state['floor_wins']}/3)",
+        f"Huyền Thiết: **{char_state['huyen_thiet']:,}** • Linh Trần: **{char_state['linh_tran']:,}** • Cống Hiến: **{char_state['cong_hien']:,}**",
+        f"Mảnh Thiên Đạo: **{char_state['manh_thien_dao']}/15** • Hồi Linh Đan: **{char_state['hoi_linh_dan']}** • Hộ Phù: **{char_state['ho_phu']}**",
+    ]
+    embed.add_field(name="3. Trấn Yêu Tháp & Tài nguyên", value="\n".join(res_lines), inline=False)
+    return embed
+
+
+async def autocomplete_user_items(
+    inter: disnake.ApplicationCommandInteraction,
+    user_input: str,
+    *,
+    only_unequipped: bool = False,
+    allowed_slots: set[str] | None = None,
+) -> dict[str, str]:
+    """Autocomplete mã ID ngắn 6 ký tự kèm tên Pháp Bảo cho nhóm lệnh `/phapbao`."""
+    if inter.guild is None:
+        return {}
+    pve_db = get_pve_db()
+    items = await asyncio.to_thread(pve_db.list_items, inter.guild.id, inter.author.id)
+    q = (user_input or "").strip().lower()
+    gd = get_game_data()
+
+    choices: dict[str, str] = {}
+    for it in items:
+        if only_unequipped and it.get("equipped"):
+            continue
+        if allowed_slots and it["slot"] not in allowed_slots:
+            continue
+        short_id = str(it["id"])[:6]
+        rcfg = gd.rarities[it["rarity"]]
+        name = get_item_display_name(it)
+        enh = f" +{it['enhance']}" if int(it.get("enhance", 0)) > 0 else ""
+        eq_tag = "[Mặc] " if it.get("equipped") else ""
+        label = f"{eq_tag}[{short_id}] [{rcfg['name']}] {name}{enh} (iLv{it['ilv']})"[:100]
+        if q and (q not in short_id.lower()) and (q not in label.lower()):
+            continue
+        choices[label] = short_id
+        if len(choices) >= 25:
+            break
+    return choices

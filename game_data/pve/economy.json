@@ -1,0 +1,93 @@
+{
+  "formulas": {
+    "sc_hunt": { "const": 5.0, "per_lv": 0.9 },
+    "tuvi_hunt": { "const": 8.0, "per_lv": 3.2 },
+    "exp_to_next": { "quad": 10, "lin": 80 }
+  },
+  "realm_level_caps": [7, 11, 17, 23, 30, 38, 47, 50],
+  "max_level": 50,
+  "loss_stamina_refund_pct": 0.50,
+  "activities": {
+    "hunt": {
+      "sc_mult": 1.0,
+      "tuvi_mult": 1.0,
+      "stone_chance": 0.25,
+      "stone_count": 1,
+      "item_drop_chance": 0.12
+    },
+    "hunt_elite": {
+      "sc_mult": 3.0,
+      "tuvi_mult": 3.0,
+      "stone_chance": 1.00,
+      "stone_count": 1,
+      "item_drop_chance": 0.40
+    },
+    "sub_boss": {
+      "sc_mult": 4.0,
+      "tuvi_mult": 4.0,
+      "stone_count": 2,
+      "item_count": 1
+    },
+    "zone_boss": {
+      "sc_mult": 6.0,
+      "tuvi_mult": 6.0,
+      "stone_count": 4,
+      "item_count": 2
+    },
+    "first_clear_bonus": {
+      "sc_mult": 10.0,
+      "tuvi_mult": 5.0,
+      "stone_count": 5,
+      "item_count": 1,
+      "min_rarity": "lam"
+    }
+  },
+  "inventory": {
+    "base_capacity": 60,
+    "expansion_step": 20,
+    "expansion_prices": [1250, 3750, 10000, 25000]
+  },
+  "mythic_craft": {
+    "manh_thien_dao_cost": 15
+  },
+  "cong_hien_shop": {
+    "ho_phu": {
+      "id": "ho_phu",
+      "name": "Hộ Phù",
+      "cost": 40,
+      "weekly_limit": 5,
+      "description": "Chống tụt cấp Cường Hóa 1 lần khi đập từ +13 trở lên."
+    },
+    "cam_ruong_chon_o": {
+      "id": "cam_ruong_chon_o",
+      "name": "Cam Bảo Rương (Chọn Ô)",
+      "cost": 300,
+      "weekly_limit": 1,
+      "description": "Mở nhận ngay 1 Pháp Bảo phẩm Cam ở vị trí bạn chọn (iLv theo cấp hiện tại)."
+    },
+    "manh_thien_dao": {
+      "id": "manh_thien_dao",
+      "name": "Mảnh Thiên Đạo",
+      "cost": 150,
+      "weekly_limit": 1,
+      "description": "Thu thập đủ 15 mảnh để Luyện Chế 1 Pháp Bảo Đỏ tự chọn."
+    },
+    "hoi_linh_dan": {
+      "id": "hoi_linh_dan",
+      "name": "Hồi Linh Đan (Tông Môn)",
+      "cost": 25,
+      "weekly_limit": 3,
+      "description": "Cộng vào túi tài nguyên PvE (+50 Linh Lực khi dùng trong /nhanvat)."
+    },
+    "danh_hieu_do_long_gia": {
+      "id": "danh_hieu_do_long_gia",
+      "name": "Danh Hiệu: Đồ Long Giả",
+      "cost": 500,
+      "weekly_limit": 1,
+      "lifetime_once": true,
+      "title_id": "do_long_gia",
+      "title_name": "Đồ Long Giả",
+      "description": "Mở khóa vĩnh viễn danh hiệu 'Đồ Long Giả' trên hồ sơ Tu Sĩ và Dashboard."
+    }
+  }
+}

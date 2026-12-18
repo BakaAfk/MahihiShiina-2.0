@@ -1,0 +1,36 @@
+{
+  "max_level": 15,
+  "stat_bonus_per_level": 0.04,
+  "success_rates": [100, 100, 95, 90, 85, 75, 65, 55, 45, 40, 35, 30, 25, 20, 15],
+  "downgrade_from_target": 13,
+  "pity_bonus_fraction": 0.50,
+  "thien_cong_phu_flat_bonus": 5.0,
+  "sc_formula": {
+    "base_mult": 2.0,
+    "ilv_divisor": 5.0
+  },
+  "transfer": {
+    "nominal_sc_ratio": 0.30,
+    "dust_per_level": 10
+  },
+  "dismantle": {
+    "stone_refund_ratio": 0.50
+  },
+  "reroll": {
+    "cost_growth": 1.5,
+    "max_cost_mult": 8.0,
+    "mai_giua": {
+      "sc_hunt_mult": 2.0,
+      "dust_by_rarity": { "luc": 3, "lam": 5, "tim": 12, "cam": 30, "do": 75 }
+    },
+    "tay_luyen": {
+      "sc_hunt_mult": 5.0,
+      "dust_by_rarity": { "luc": 5, "lam": 10, "tim": 25, "cam": 60, "do": 150 }
+    }
+  },
+  "hoanhinh": {
+    "sc_hunt_mult": 5.0,
+    "dust_per_rarity_index": 30,
+    "allowed_slots": ["weapon", "offhand"]
+  }
+}

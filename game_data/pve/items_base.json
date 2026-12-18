@@ -1,0 +1,165 @@
+{
+  "slots": {
+    "weapon": {
+      "id": "weapon",
+      "name": "Chủ Khí",
+      "main_stats": {
+        "atk": { "base": 5.0, "per_ilv": 1.5, "use_weapon_mult": true }
+      }
+    },
+    "offhand": {
+      "id": "offhand",
+      "name": "Phụ Khí",
+      "main_stats": {
+        "def": { "base": 2.0, "per_ilv": 0.6 }
+      }
+    },
+    "helmet": {
+      "id": "helmet",
+      "name": "Đạo Quan",
+      "main_stats": {
+        "hp": { "base": 20.0, "per_ilv": 6.0 }
+      }
+    },
+    "armor": {
+      "id": "armor",
+      "name": "Đạo Bào",
+      "main_stats": {
+        "def": { "base": 3.0, "per_ilv": 1.2 },
+        "hp": { "base": 10.0, "per_ilv": 3.0 }
+      }
+    },
+    "boots": {
+      "id": "boots",
+      "name": "Vân Hài",
+      "main_stats": {
+        "spd": { "base": 4.0, "per_ilv": 0.2 },
+        "def": { "base": 1.0, "per_ilv": 0.4 }
+      }
+    },
+    "ring": {
+      "id": "ring",
+      "name": "Giới Chỉ",
+      "main_stats": {
+        "atk": { "base": 2.0, "per_ilv": 0.5 },
+        "crit": { "base": 2.0, "per_ilv": 0.06 }
+      }
+    },
+    "necklace": {
+      "id": "necklace",
+      "name": "Ngọc Bội",
+      "main_stats": {
+        "hp": { "base": 15.0, "per_ilv": 4.0 },
+        "cdmg": { "base": 5.0, "per_ilv": 0.3 }
+      }
+    }
+  },
+  "slot_order": ["weapon", "offhand", "helmet", "armor", "boots", "ring", "necklace"],
+  "rarities": {
+    "pham": {
+      "id": "pham",
+      "index": 0,
+      "name": "Phàm",
+      "emoji": "⬜",
+      "color": 13750739,
+      "mult": 1.00,
+      "affix_count": 0,
+      "max_enhance": 5,
+      "dust": 1
+    },
+    "luc": {
+      "id": "luc",
+      "index": 1,
+      "name": "Lục",
+      "emoji": "🟩",
+      "color": 2278750,
+      "mult": 1.15,
+      "affix_count": 1,
+      "max_enhance": 7,
+      "dust": 3
+    },
+    "lam": {
+      "id": "lam",
+      "index": 2,
+      "name": "Lam",
+      "emoji": "🟦",
+      "color": 3900150,
+      "mult": 1.30,
+      "affix_count": 2,
+      "max_enhance": 10,
+      "dust": 8
+    },
+    "tim": {
+      "id": "tim",
+      "index": 3,
+      "name": "Tím",
+      "emoji": "🟪",
+      "color": 11032055,
+      "mult": 1.50,
+      "affix_count": 3,
+      "max_enhance": 12,
+      "dust": 20
+    },
+    "cam": {
+      "id": "cam",
+      "index": 4,
+      "name": "Cam",
+      "emoji": "🟧",
+      "color": 16348950,
+      "mult": 1.75,
+      "affix_count": 4,
+      "named_affix_count": 3,
+      "max_enhance": 15,
+      "dust": 60
+    },
+    "do": {
+      "id": "do",
+      "index": 5,
+      "name": "Đỏ",
+      "emoji": "🟥",
+      "color": 15680580,
+      "mult": 2.00,
+      "affix_count": 4,
+      "max_enhance": 15,
+      "dust": 200
+    }
+  },
+  "rarity_order": ["pham", "luc", "lam", "tim", "cam", "do"],
+  "zone_armor_names": {
+    "1": {
+      "helmet": "Quan Da Thú",
+      "armor": "Bào Vải Thô",
+      "boots": "Hài Cỏ Bện",
+      "ring": "Giới Chỉ Đồng Đen",
+      "necklace": "Bội Răng Sói"
+    },
+    "2": {
+      "helmet": "Quan Thợ Mỏ",
+      "armor": "Bào Lưới Thép",
+      "boots": "Hài Đinh Sắt",
+      "ring": "Giới Chỉ Bạc",
+      "necklace": "Bội Ngọc Thô"
+    },
+    "3": {
+      "helmet": "Quan Vảy Thằn Lằn",
+      "armor": "Bào Vảy Giao",
+      "boots": "Hài Da Cóc",
+      "ring": "Giới Chỉ Phỉ Thúy",
+      "necklace": "Bội Nanh Nhện"
+    },
+    "4": {
+      "helmet": "Quan Sừng Quỷ",
+      "armor": "Bào Hỏa Luyện",
+      "boots": "Hài Tro Than",
+      "ring": "Giới Chỉ Hồng Ngọc",
+      "necklace": "Bội Địa Hỏa"
+    },
+    "5": {
+      "helmet": "Quan Sừng Tuyết Viên",
+      "armor": "Bào Vạn Niên Băng",
+      "boots": "Hài Lông Tuyết",
+      "ring": "Giới Chỉ Lam Ngọc",
+      "necklace": "Bội Hàn Tâm"
+    }
+  }
+}

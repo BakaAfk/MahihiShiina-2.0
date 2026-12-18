@@ -23,6 +23,9 @@ Discord Bot đa năng viết bằng Python & `disnake`, chạy nhúng chung **Pu
 - **Tiện ích & Cấu hình**: `/dashboard` (`/dash`, `/stats`), `/help`, `/ping`, `/load`, `/info`, `/serverinfo`, `/userinfo`, `/setnick`, `/hex2text`, `/random`, `/config`.
 - **Voice & TTS**: `/voicejoin`, `/voiceleave`, `/tts` (hỗ trợ giao thức DAVE và fallback `imageio-ffmpeg`), tự rời kênh khi không còn người nghe.
 - **Tracking & Minigame**: Hệ thống AFK (`/afk`, `/afklist`, `/removeafk`), minigame Tower of Karma (`/tok`), thống kê Karuta (`/record`), bộ đếm vui (`/count`, `/top`).
+- **Economy, Tu Luyện & Trấn Yêu Tháp (PvE RPG)**:
+  - Kinh tế Shiina Coin (`/daily`, `/work`, `/rob`, `/shop`, `/use`, `/inventory`, `/cooldowns`), Khí Vận & Cảnh Giới (`/khivan`, `/dotpha`), Con Đường Phi Phàm (`/pathway`).
+  - **Trấn Yêu Tháp (`pve/` + `cogs/PvE/` + `game_data/pve/*.json`)**: 50 tầng × 5 khu vực, 6 Lưu Phái cảm hứng *Kiếm Lai* (mỗi phái có 1 Bản Mệnh Thần Thông), hệ thống chiến đấu dựa trên trang bị (7 ô Pháp Bảo, 16 Chủ Khí bao gồm 5 vũ khí Song Thủ + 8 Phụ Khí mang Binh Khí Kỹ riêng, 6 phẩm màu Phàm → Đỏ, 14 Affix, 5 bộ Set, 25 Pháp Bảo Cam/Đỏ có tên), Lò Rèn (`/phapbao cuonghoa|tayluyen|kethua|luyenhoa|hoanhinh|morong`, `/pve luyenche`), Săn Yêu tự động (`/sanyeu`, `/sy`), Khiêu Chiến Yêu Vương theo lượt bằng Button (`/khieuchien`, `/kc`), Hung Thú Giáng Thế toàn server lúc 12:00 VN (`/hungthu`, `/ht`), Nhiệm Vụ Tông Môn (`/pve nhiemvu`), Shop Cống Hiến (`/pve conghien`) và Tâm Ma Khảo Nghiệm chống macro.
 - **Tự động hóa**: Backfill lịch sử tin nhắn an toàn rate-limit, đếm trạng thái thành viên, log sửa/xóa tin nhắn & cập nhật thành viên, giải mã hex, ping Poketwo spawn, nhắc check-in Wispbyte trước 14 ngày.
 
 ### 2. Public Server Telemetry Dashboard (`/`)
@@ -53,9 +56,17 @@ python -m pip install -r requirements.txt
 copy .env.example .env          # Windows
 # cp .env.example .env          # Linux / macOS
 
-# 4. Chạy bot (tự động mở cả web server ở http://localhost:14640)
+# 4. Chạy bộ kiểm thử đơn vị (bao gồm Combat Engine, Lò Rèn & Concurrency Hung Thú)
+python -m unittest discover -s tests -v
+
+# 5. Chạy bot (tự động mở cả web server ở http://localhost:14640)
 python main.py
 ```
+
+> **Thiết lập nhanh Trấn Yêu Tháp (PvE) sau khi bot lên sóng:**
+> 1. Dùng `/shop seed` (Admin) để cập nhật 4 vật phẩm PvE mới (`Đại Hoàn Đan`, `Thiên Công Phù`, `Hồi Linh Đan`, `Chuyển Tu Đan`) vào cửa hàng server.
+> 2. Dùng `/pve admin setchannel #kenh-hung-thu` (Admin) để bật Hung Thú Giáng Thế tự động lúc 12:00 giờ VN hằng ngày (hoặc `/pve admin spawnraid` để triệu hồi thử ngay).
+> 3. Người chơi gõ `/nhanvat` (`/nv`) để chọn Lưu Phái nhập môn và nhận Chủ Khí khởi đầu.
 
 Sau khi chạy:
 - Server Dashboard: `http://localhost:14640/`

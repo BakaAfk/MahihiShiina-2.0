@@ -1,0 +1,333 @@
+"""Tính toán chỉ số nhân vật từ Cấp, Lưu Phái, 7 ô Pháp Bảo, Set Bonus, Unique và Chiến Lực."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from pve.constants import SCHOOL_IDS, STAT_CAPS
+from pve.data import get_game_data
+from pve.items import compute_item_main_stats, is_two_handed_weapon
+
+
+@dataclass
+class CharacterStats:
+    level: int
+    school_id: str | None
+    hp: int
+    atk: int
+    def_: int
+    spd: int
+    crit: float
+    cdmg: float
+    pen: float = 0.0
+    ls: float = 0.0
+    boss_dmg: float = 0.0
+    dr: float = 0.0
+    ten: float = 0.0
+    regen: float = 0.0
+    mf: float = 0.0
+    reward_pct: float = 0.0
+    sc_bonus_pct: float = 0.0
+    skill_dmg_pct: float = 0.0
+    double_basic_mult: float = 0.0
+    weapon_id: str | None = None
+    offhand_id: str | None = None
+    two_handed: bool = False
+    set_counts: dict[str, int] = field(default_factory=dict)
+    effect_codes: list[str] = field(default_factory=list)
+    unique_ids: list[str] = field(default_factory=list)
+    combat_power: int = 0
+
+
+def compute_combat_power(
+    *,
+    hp: int,
+    atk: int,
+    def_: int,
+    spd: int,
+    crit: float,
+    cdmg: float,
+) -> int:
+    """Chiến Lực theo SPEC §3:
+    `ATK * (1 + CRIT/100 * (CDMG/100 - 1)) * 2 + HP * 0.2 + DEF * 1.5 + (SPD - 100) * 5`
+    """
+    eff_atk = atk * (1.0 + (crit / 100.0) * ((cdmg / 100.0) - 1.0)) * 2.0
+    raw = eff_atk + hp * 0.2 + def_ * 1.5 + (spd - 100) * 5.0
+    return max(1, round(raw))
+
+
+def aggregate_character_stats(
+    level: int,
+    school_id: str | None,
+    equipped_items: list[dict[str, Any]] | dict[str, dict[str, Any]],
+) -> CharacterStats:
+    """Gộp toàn bộ chỉ số gốc, trang bị, đặc tính binh khí, Lưu Phái, Set và Unique."""
+    gd = get_game_data()
+    lv = max(1, min(50, int(level)))
+    sch = school_id if (school_id in SCHOOL_IDS) else None
+
+    if isinstance(equipped_items, dict):
+        by_slot = {k: v for k, v in equipped_items.items() if v is not None}
+    else:
+        by_slot = {str(it["slot"]): it for it in equipped_items if it is not None}
+
+    weapon_item = by_slot.get("weapon")
+    weapon_id = str(weapon_item["base_type"]) if weapon_item else None
+    two_handed = is_two_handed_weapon(weapon_id)
+    if two_handed and "offhand" in by_slot:
+        # Vũ khí Song Thủ vô hiệu hóa ô Phụ Khí
+        by_slot = {k: v for k, v in by_slot.items() if k != "offhand"}
+
+    offhand_item = by_slot.get("offhand")
+    offhand_id = str(offhand_item["base_type"]) if offhand_item else None
+
+    # 1. Chỉ số gốc theo Cấp (SPEC §3)
+    flat_hp = 100.0 + 20.0 * (lv - 1)
+    flat_atk = 10.0 + 2.0 * (lv - 1)
+    flat_def = 5.0 + 1.0 * (lv - 1)
+    flat_spd = 100.0
+    crit = 5.0
+    cdmg = 150.0
+
+    pct_hp = 0.0
+    pct_atk = 0.0
+    pct_def = 0.0
+
+    pen = 0.0
+    ls = 0.0
+    boss_dmg = 0.0
+    dr = 0.0
+    ten = 0.0
+    regen = 0.0
+    mf = 0.0
+    reward_pct = 0.0
+    sc_bonus_pct = 0.0
+    skill_dmg_pct = 0.0
+    double_basic_mult = 0.0
+
+    def _add_mod(stat_key: str, val: float) -> None:
+        nonlocal flat_hp, flat_atk, flat_def, flat_spd, crit, cdmg
+        nonlocal pct_hp, pct_atk, pct_def, pen, ls, boss_dmg, dr, ten, regen, mf
+        nonlocal reward_pct, sc_bonus_pct, skill_dmg_pct, double_basic_mult
+        if stat_key == "hp":
+            flat_hp += val
+        elif stat_key == "atk":
+            flat_atk += val
+        elif stat_key == "def":
+            flat_def += val
+        elif stat_key == "spd":
+            flat_spd += val
+        elif stat_key == "crit":
+            crit += val
+        elif stat_key == "cdmg":
+            cdmg += val
+        elif stat_key == "hp_pct":
+            pct_hp += val
+        elif stat_key == "atk_pct":
+            pct_atk += val
+        elif stat_key == "def_pct":
+            pct_def += val
+        elif stat_key == "pen":
+            pen += val
+        elif stat_key == "ls":
+            ls += val
+        elif stat_key == "boss_dmg":
+            boss_dmg += val
+        elif stat_key == "dr":
+            dr += val
+        elif stat_key == "ten":
+            ten += val
+        elif stat_key == "regen":
+            regen += val
+        elif stat_key == "mf":
+            mf += val
+        elif stat_key == "reward_pct":
+            reward_pct += val
+        elif stat_key == "sc_bonus_pct":
+            sc_bonus_pct += val
+        elif stat_key == "skill_dmg_pct":
+            skill_dmg_pct += val
+        elif stat_key == "double_basic_mult":
+            double_basic_mult += val
+
+    # 2. Chỉ số cộng nhẹ của Lưu Phái
+    if sch:
+        for sk, sv in (gd.schools[sch].get("stats") or {}).items():
+            _add_mod(sk, float(sv))
+
+    # 3. Đặc tính ẩn của Chủ Khí
+    if weapon_id and weapon_id in gd.weapons:
+        for tk, tv in (gd.weapons[weapon_id].get("traits") or {}).items():
+            _add_mod(tk, float(tv))
+
+    # 4. Chỉ số chính, Affix, Set và Unique trên từng món trang bị
+    set_counts: dict[str, int] = {}
+    effect_codes: list[str] = []
+    unique_ids: list[str] = []
+
+    for item in by_slot.values():
+        mains = compute_item_main_stats(item, school_id=sch, apply_weapon_bonuses=True)
+        for mk, mv in mains.items():
+            _add_mod(mk, float(mv))
+
+        for aff in item.get("affixes") or []:
+            _add_mod(str(aff["id"]), float(aff["val"]))
+
+        sid = item.get("set_id")
+        if sid and sid in gd.sets:
+            set_counts[sid] = set_counts.get(sid, 0) + 1
+
+        uid = item.get("unique_id")
+        if uid and uid in gd.uniques:
+            unique_ids.append(uid)
+            ucfg = gd.uniques[uid]
+            for uk, uv in (ucfg.get("stats") or {}).items():
+                _add_mod(uk, float(uv))
+            ecode = ucfg.get("effect_code")
+            if ecode and ecode not in effect_codes:
+                effect_codes.append(str(ecode))
+
+    # 5. Kích hoạt hiệu ứng Set 2 món / 4 món
+    for sid, cnt in set_counts.items():
+        scfg = gd.sets[sid]
+        if cnt >= 2:
+            for bk, bv in (scfg["bonus_2"].get("stats") or {}).items():
+                _add_mod(bk, float(bv))
+        if cnt >= 4:
+            ecode = scfg["bonus_4"].get("effect_code")
+            if ecode and ecode not in effect_codes:
+                effect_codes.append(str(ecode))
+
+    # 6. Nhân % tổng và áp trần chỉ số
+    final_hp = max(1, round(flat_hp * (1.0 + pct_hp / 100.0)))
+    final_atk = max(1, round(flat_atk * (1.0 + pct_atk / 100.0)))
+    final_def = max(0, round(flat_def * (1.0 + pct_def / 100.0)))
+    final_spd = max(20, round(flat_spd))
+
+    final_crit = max(0.0, min(STAT_CAPS["crit"], round(crit, 2)))
+    final_cdmg = max(100.0, round(cdmg, 2))
+    final_pen = max(0.0, min(STAT_CAPS["pen"], round(pen, 2)))
+    final_ls = max(0.0, min(STAT_CAPS["ls"], round(ls, 2)))
+    final_boss_dmg = max(0.0, round(boss_dmg, 2))
+    final_dr = max(0.0, min(STAT_CAPS["dr"], round(dr, 2)))
+    final_ten = max(0.0, min(STAT_CAPS["ten"], round(ten, 2)))
+    final_regen = max(0.0, min(STAT_CAPS["regen"], round(regen, 2)))
+    final_mf = max(0.0, min(STAT_CAPS["mf"], round(mf, 2)))
+
+    cp = compute_combat_power(
+        hp=final_hp,
+        atk=final_atk,
+        def_=final_def,
+        spd=final_spd,
+        crit=final_crit,
+        cdmg=final_cdmg,
+    )
+
+    return CharacterStats(
+        level=lv,
+        school_id=sch,
+        hp=final_hp,
+        atk=final_atk,
+        def_=final_def,
+        spd=final_spd,
+        crit=final_crit,
+        cdmg=final_cdmg,
+        pen=final_pen,
+        ls=final_ls,
+        boss_dmg=final_boss_dmg,
+        dr=final_dr,
+        ten=final_ten,
+        regen=final_regen,
+        mf=final_mf,
+        reward_pct=round(reward_pct, 2),
+        sc_bonus_pct=round(sc_bonus_pct, 2),
+        skill_dmg_pct=round(skill_dmg_pct, 2),
+        double_basic_mult=round(double_basic_mult, 3),
+        weapon_id=weapon_id,
+        offhand_id=None if two_handed else offhand_id,
+        two_handed=two_handed,
+        set_counts=set_counts,
+        effect_codes=effect_codes,
+        unique_ids=unique_ids,
+        combat_power=cp,
+    )
+
+
+def build_expected_player_stats(
+    level: int,
+    school_id: str,
+    weapon_id: str,
+    offhand_id: str | None = None,
+    *,
+    gear_level: int | None = None,
+) -> CharacterStats:
+    """Tạo hồ sơ chỉ số trang bị kỳ vọng ở Cấp `level` (khớp `sim_v22.mjs`).
+
+    Dùng cho:
+    - Tính `expected_damage(L)` để co giãn Sinh Lực Hung Thú theo server (SPEC §8).
+    - Unit test kiểm chứng cân bằng winrate 12 build trước 10 Yêu Vương (SPEC §12.6).
+    """
+    gd = get_game_data()
+    lv = max(1, min(50, int(level)))
+    glv = max(1, min(50, int(gear_level if gear_level is not None else lv)))
+    z = min(4, (glv - 1) // 10)
+
+    r_profile = [1.05, 1.15, 1.30, 1.40, 1.55][z]
+    e_profile = [2, 4, 6, 8, 10][z]
+    atk_p = [0.0, 5.0, 10.0, 15.0, 20.0][z]
+    hp_p = [0.0, 5.0, 10.0, 15.0, 20.0][z]
+    crit_p = [0.0, 2.0, 4.0, 6.0, 8.0][z]
+    cdmg_p = [0.0, 5.0, 10.0, 15.0, 20.0][z]
+
+    w_cfg = gd.weapons[weapon_id]
+    two = bool(w_cfg.get("two_handed", False))
+    eff_offhand = None if two else offhand_id
+
+    ilv = max(1, glv - 2)
+    m = r_profile * (1.0 + 0.04 * e_profile)
+    aff = (1.0 + float(gd.weapons_cfg["school_affinity_atk_bonus"])) if w_cfg.get("family") == school_id else 1.0
+    two_mult = (1.0 + float(gd.weapons_cfg["two_handed_atk_bonus"])) if two else 1.0
+    tilt = gd.schools[school_id].get("stats") or {}
+    traits = w_cfg.get("traits") or {}
+
+    g_atk = (5.0 + 1.5 * ilv) * m * float(w_cfg["mult"]) * aff * two_mult + (2.0 + 0.5 * ilv) * m
+    g_hp = (20.0 + 6.0 * ilv) * m + (10.0 + 3.0 * ilv) * m + (15.0 + 4.0 * ilv) * m
+    off_def = 0.0 if (two or not eff_offhand) else (2.0 + 0.6 * ilv) * m
+    g_def = (3.0 + 1.2 * ilv) * m + (1.0 + 0.4 * ilv) * m + off_def
+    g_spd = (4.0 + 0.2 * ilv) * m
+
+    hp = round((100.0 + 20.0 * (lv - 1) + g_hp) * (1.0 + hp_p / 100.0) * (1.0 + float(tilt.get("hp_pct", 0)) / 100.0))
+    atk = round((10.0 + 2.0 * (lv - 1) + g_atk) * (1.0 + atk_p / 100.0) * (1.0 + float(tilt.get("atk_pct", 0)) / 100.0))
+    def_ = round((5.0 + 1.0 * (lv - 1) + g_def) * (1.0 + float(tilt.get("def_pct", 0)) / 100.0))
+    spd = round(100.0 + float(traits.get("spd", 0)) + g_spd)
+
+    crit = min(
+        STAT_CAPS["crit"],
+        5.0 + (2.0 + 0.06 * ilv) * m + crit_p + float(traits.get("crit", 0)) + float(tilt.get("crit", 0)),
+    )
+    cdmg = 150.0 + (5.0 + 0.3 * ilv) * m + cdmg_p + float(traits.get("cdmg", 0)) + float(tilt.get("cdmg", 0))
+    pen = min(STAT_CAPS["pen"], float(traits.get("pen", 0)))
+    ls = min(STAT_CAPS["ls"], float(traits.get("ls", 0)))
+    skill_dmg_pct = float(traits.get("skill_dmg_pct", 0))
+    double_basic_mult = float(traits.get("double_basic_mult", 0))
+
+    cp = compute_combat_power(hp=hp, atk=atk, def_=def_, spd=spd, crit=crit, cdmg=cdmg)
+    return CharacterStats(
+        level=lv,
+        school_id=school_id,
+        hp=hp,
+        atk=atk,
+        def_=def_,
+        spd=spd,
+        crit=round(crit, 2),
+        cdmg=round(cdmg, 2),
+        pen=pen,
+        ls=ls,
+        skill_dmg_pct=skill_dmg_pct,
+        double_basic_mult=double_basic_mult,
+        weapon_id=weapon_id,
+        offhand_id=eff_offhand,
+        two_handed=two,
+        combat_power=cp,
+    )

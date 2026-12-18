@@ -1,0 +1,62 @@
+{
+  "max_floor": 50,
+  "floors_per_zone": 10,
+  "hunt_wins_to_unlock_next": 3,
+  "zones": [
+    {
+      "id": 1,
+      "name": "Vạn Thú Sơn Lâm",
+      "emoji": "🌲",
+      "floor_min": 1,
+      "floor_max": 10,
+      "recommended_realms": "Phàm Nhân → Luyện Khí",
+      "sub_boss_floor": 5,
+      "boss_floor": 10,
+      "special_ailment": "poison"
+    },
+    {
+      "id": 2,
+      "name": "Hắc Thạch Quặng Động",
+      "emoji": "⛏️",
+      "floor_min": 11,
+      "floor_max": 20,
+      "recommended_realms": "Trúc Cơ → Kết Tinh",
+      "sub_boss_floor": 15,
+      "boss_floor": 20,
+      "special_ailment": "poison"
+    },
+    {
+      "id": 3,
+      "name": "Độc Chướng Đầm Lầy",
+      "emoji": "🐸",
+      "floor_min": 21,
+      "floor_max": 30,
+      "recommended_realms": "Kết Tinh → Kim Đan",
+      "sub_boss_floor": 25,
+      "boss_floor": 30,
+      "special_ailment": "poison"
+    },
+    {
+      "id": 4,
+      "name": "Hỏa Diễm Sơn",
+      "emoji": "🌋",
+      "floor_min": 31,
+      "floor_max": 40,
+      "recommended_realms": "Nguyên Anh → Hóa Thần",
+      "sub_boss_floor": 35,
+      "boss_floor": 40,
+      "special_ailment": "burn"
+    },
+    {
+      "id": 5,
+      "name": "Vạn Niên Băng Uyên",
+      "emoji": "❄️",
+      "floor_min": 41,
+      "floor_max": 50,
+      "recommended_realms": "Hóa Thần → Đăng Tiên",
+      "sub_boss_floor": 45,
+      "boss_floor": 50,
+      "special_ailment": "slow"
+    }
+  ]
+}
