@@ -166,12 +166,23 @@ class PotionSelectView(disnake.ui.View):
 class AdvanceConfirmView(disnake.ui.View):
     """Private confirmation view before attempting Sequence breakthrough."""
 
-    def __init__(self, db, guild_id: int, user_id: int, *, lose_control_penalty: int):
+    def __init__(
+        self,
+        db,
+        guild_id: int,
+        user_id: int,
+        *,
+        lose_control_penalty: int,
+        seal_bonus_pct: int = 5,
+        max_ritual_seals: int = 3,
+    ):
         super().__init__(timeout=60)
         self.db = db
         self.guild_id = guild_id
         self.user_id = user_id
         self.lose_control_penalty = lose_control_penalty
+        self.seal_bonus_pct = seal_bonus_pct
+        self.max_ritual_seals = max_ritual_seals
 
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.user_id:
@@ -187,6 +198,8 @@ class AdvanceConfirmView(disnake.ui.View):
                 self.guild_id,
                 self.user_id,
                 lose_control_penalty=self.lose_control_penalty,
+                seal_bonus_pct=self.seal_bonus_pct,
+                max_ritual_seals=self.max_ritual_seals,
             )
         except EconomyError as exc:
             await interaction.response.send_message(embed=warning_embed("Không thể đột phá", str(exc)), ephemeral=True)
@@ -197,6 +210,8 @@ class AdvanceConfirmView(disnake.ui.View):
         prof = res["profile"]
         s_info = prof["seq_info"]
         pdef = get_pathway_def(res["pathway_id"])
+        seals_used = int(res.get("seals_used", 0))
+        seal_note = f"\n- **Ấn Hộ Tâm đã kích hoạt:** `{seals_used}` ấn" if seals_used > 0 else ""
         if res["success"]:
             embed = success_embed(
                 "Đột phá Danh Sách thành công",
@@ -204,18 +219,20 @@ class AdvanceConfirmView(disnake.ui.View):
                     f"Bạn đã vượt qua tiếng thì thầm điên loạn (tỉ lệ `{res['chance_pct']:.1f}%`) và tấn thăng.\n\n"
                     f"- **Con Đường:** **{pdef.name}**\n"
                     f"- **Danh Sách mới:** {s_info['sequence_label']} — **{s_info['sequence_name']}** (*{s_info['tier_label']}*)\n"
-                    f"- **Thưởng `/work` mới:** `+{s_info['work_bonus_pct']}%`"
+                    f"- **Thưởng `/work` mới:** `+{s_info['work_bonus_pct']}%`{seal_note}"
                 ),
                 requester=interaction.author,
             )
         else:
+            eff_pen = int(res.get("effective_penalty", self.lose_control_penalty))
+            shield_txt = f" *(đã giảm một nửa nhờ {seals_used} Ấn Hộ Tâm)*" if seals_used > 0 else ""
             embed = warning_embed(
                 "Mất Kiểm Soát — Đột phá thất bại",
                 (
                     f"Tiếng thì thầm quá dữ dội khiến nghi thức thất bại (tỉ lệ `{res['chance_pct']:.1f}%`).\n\n"
                     f"- Bạn giữ nguyên **{s_info['sequence_label']} — {s_info['sequence_name']}**\n"
-                    f"- Hao tổn **1** nguyên liệu và giảm **{self.lose_control_penalty}%** độ tiêu hóa (còn `{prof['digestion']}%`).\n"
-                    f"- Hãy tiếp tục `/work` để tiêu hóa đủ 100% trước khi thử lại."
+                    f"- Hao tổn **1** nguyên liệu và giảm **{eff_pen}%** độ tiêu hóa{shield_txt} (còn `{prof['digestion']}%`).\n"
+                    f"- Hãy tiếp tục `/work` hoặc khiêu chiến `/boss` để tiêu hóa đủ 100% trước khi thử lại."
                 ),
                 requester=interaction.author,
             )
@@ -327,14 +344,30 @@ class PathwayCommands(commands.Cog):
                 inline=False,
             )
             if s_info["next_sequence"] is not None:
-                bt_chance = compute_breakthrough_chance(s_info["next_sequence"], prof["digestion"])
+                boss_cfg = config.get_setting("BOSS_CONFIG", {}) or {}
+                seal_bonus = int(boss_cfg.get("seal_bonus_pct", 5))
+                max_seals = int(boss_cfg.get("max_ritual_seals", 3))
+                seals = min(max_seals, int(prof.get("ritual_seals", 0)))
+                bt_chance = compute_breakthrough_chance(
+                    s_info["next_sequence"],
+                    prof["digestion"],
+                    ritual_seals=seals,
+                    seal_bonus_pct=seal_bonus,
+                    max_ritual_seals=max_seals,
+                )
+                seal_txt = (
+                    f" *(+{seals * seal_bonus}% tỉ lệ & giảm 50% phạt thất bại)*"
+                    if seals > 0
+                    else " *(nhận thêm khi thắng `/boss`)*"
+                )
                 embed.add_field(
                     name="Tiến độ tiêu hóa & Đột phá",
                     value=(
                         f"Tiêu hóa: `{make_digestion_bar(prof['digestion'])}`\n"
                         f"Nguyên liệu ({pdef.characteristic_name}): **{prof['materials']}/{s_info['materials_for_next']}**\n"
+                        f"Ấn Hộ Tâm: **{seals}/{max_seals}**{seal_txt}\n"
                         f"Tỉ lệ đột phá Danh Sách {s_info['next_sequence']} hiện tại: **`{bt_chance:.1f}%`** "
-                        f"*(tối đa `{s_info['max_breakthrough_pct']}%` khi tiêu hóa 100%)*"
+                        f"*(cơ bản tối đa `{s_info['max_breakthrough_pct']}%` khi tiêu hóa 100%)*"
                     ),
                     inline=False,
                 )
@@ -424,11 +457,26 @@ class PathwayCommands(commands.Cog):
             )
             return
 
-        chance_pct = compute_breakthrough_chance(s_info["next_sequence"], prof["digestion"])
+        boss_cfg = config.get_setting("BOSS_CONFIG", {}) or {}
+        seal_bonus = int(boss_cfg.get("seal_bonus_pct", 5))
+        max_seals = int(boss_cfg.get("max_ritual_seals", 3))
+        seals = min(max_seals, int(prof.get("ritual_seals", 0)))
+        chance_pct = compute_breakthrough_chance(
+            s_info["next_sequence"],
+            prof["digestion"],
+            ritual_seals=seals,
+            seal_bonus_pct=seal_bonus,
+            max_ritual_seals=max_seals,
+        )
         warn_line = (
             "\n*Độ tiêu hóa chưa đạt 100% — tỉ lệ thành công đang bị giảm và có nguy cơ Mất Kiểm Soát.*"
             if prof["digestion"] < 100
             else "\n*Đã tiêu hóa 100% — đạt tỉ lệ đột phá tối đa của bậc này.*"
+        )
+        seal_line = (
+            f"- **Ấn Hộ Tâm hộ thể:** `{seals}/{max_seals}` *(+{seals * seal_bonus}% tỉ lệ & giảm một nửa phạt tiêu hóa nếu thất bại)*\n"
+            if seals > 0
+            else ""
         )
         embed = make_embed(
             title=f"Nghi thức Đột Phá -> Danh Sách {s_info['next_sequence']}",
@@ -437,13 +485,21 @@ class PathwayCommands(commands.Cog):
                 f"- **Hiện tại:** {s_info['sequence_label']} — **{s_info['sequence_name']}**\n"
                 f"- **Độ tiêu hóa:** `{make_digestion_bar(prof['digestion'])}`\n"
                 f"- **Nguyên liệu tiêu hao:** `{needed}x {pdef.characteristic_name}`\n"
-                f"- **Tỉ lệ thành công:** **`{chance_pct:.1f}%`** *(tối đa `{s_info['max_breakthrough_pct']}%`)*"
+                f"{seal_line}"
+                f"- **Tỉ lệ thành công:** **`{chance_pct:.1f}%`** *(cơ bản tối đa `{s_info['max_breakthrough_pct']}%`)*"
                 f"{warn_line}"
             ),
             color=Theme.WARNING,
             requester=inter.author,
         )
-        view = AdvanceConfirmView(self.db, inter.guild.id, inter.author.id, lose_control_penalty=lose_penalty)
+        view = AdvanceConfirmView(
+            self.db,
+            inter.guild.id,
+            inter.author.id,
+            lose_control_penalty=lose_penalty,
+            seal_bonus_pct=seal_bonus,
+            max_ritual_seals=max_seals,
+        )
         await inter.response.send_message(embed=embed, view=view, ephemeral=True)
 
     @pathway_group.sub_command(name="switch", description="Dùng Thuốc Chuyển Đổi Con Đường (5,000 ở /shop) để đổi sang Con Đường khác")
