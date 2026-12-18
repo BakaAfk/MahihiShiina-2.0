@@ -588,7 +588,7 @@ class ServerConfig(commands.Cog):
         inter: disnake.ApplicationCommandInteraction,
         section: str = commands.Param(
             default="all",
-            choices=["all", "ECONOMY_CONFIG", "CASINO_CONFIG", "LOGGING_CONFIG", "FEATURE_FLAGS"],
+            choices=["all", "ECONOMY_CONFIG", "CASINO_CONFIG", "STORY_CONFIG", "LOGGING_CONFIG", "FEATURE_FLAGS"],
             description="Nhóm cấu hình muốn đặt lại",
         ),
     ):
