@@ -36,11 +36,11 @@ BEYONDER_SPECIAL_DROP_CHANCE = 0.03  # Reduced to ~1/3 after drinking a potion
 BEYONDER_AFFINITY_BONUS = 0.01       # Reduced affinity bonus after drinking a potion
 
 POTION_PITY_WORKS = 80               # Guaranteed potion drop on 80th /work (can still miss rate-up)
-DIGESTION_TRIGGER_CHANCE = 0.65      # 65% chance /work triggers potion digestion
+DIGESTION_TRIGGER_CHANCE = 0.22      # 22% chance /work triggers potion digestion (reduced 3x from 65%)
 DIGESTION_GAIN_MIN = 20
 DIGESTION_GAIN_MAX = 30
-MATERIAL_DROP_CHANCE = 0.35          # 35% chance /work drops a Beyonder Characteristic
-MATERIAL_PITY_WORKS = 4              # Guaranteed characteristic every 4 works
+MATERIAL_DROP_CHANCE = 0.12          # 12% chance /work drops a Beyonder Characteristic (reduced 3x from 35%)
+MATERIAL_PITY_WORKS = 12             # Guaranteed characteristic every 12 works (scaled 3x from 4)
 LOSE_CONTROL_DIGESTION_PENALTY = 20  # Lose 20% digestion on failed breakthrough
 
 FIRST_DISCOVERY_LORE = (

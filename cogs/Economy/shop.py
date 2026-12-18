@@ -977,9 +977,8 @@ class ShopCommands(commands.Cog):
             from cogs.Economy.cultivation import (
                 CaiMenhSlotSelectView,
                 LockSlotView,
-                _fmt_destiny_line,
+                TayTuyChooseView,
             )
-            from utils.destiny_data import roll_innate_destinies
 
             cult_cog = self.bot.get_cog("CultivationCommands") or self
             prof = await asyncio.to_thread(self.db.get_cultivation_profile, gid, uid)
@@ -1003,43 +1002,37 @@ class ShopCommands(commands.Cog):
                 return
 
             if item == "tay_tuy_dan":
-                if not prof["has_initialized_innate"]:
-                    await send_error(inter, "Hãy dùng `/khivan` nhận 3 Tiên Thiên Khí Vận miễn phí lần đầu trước khi dùng Tẩy Tủy Đan!")
+                try:
+                    reroll = await asyncio.to_thread(self.db.begin_tay_tuy_reroll, gid, uid)
+                except EconomyError as exc:
+                    await send_error(inter, str(exc))
                     return
-                consumed = await asyncio.to_thread(self.db.consume_inventory_by_effect, gid, uid, "tay_tuy_dan")
-                if not consumed:
-                    await send_error(inter, "Bạn chưa có Tẩy Tủy Đan.")
-                    return
-                guarantee = prof["pity_counter"] >= 10
-                new_3 = roll_innate_destinies(3, guarantee_orange_plus=guarantee)
-                hit_high = any(d.rarity in ("orange", "red") for d in new_3)
-                entries = [(idx, d.code, d.rarity, False) for idx, d in enumerate(new_3)]
-                await asyncio.to_thread(
-                    self.db.save_innate_destinies,
+                view = TayTuyChooseView(
+                    cult_cog,
                     gid,
-                    uid,
-                    entries,
-                    decrement_free=False,
-                    pity_action="reset" if hit_high else "increment",
+                    inter.author,
+                    reroll["old_innate"],
+                    reroll["new_innate"],
+                    pity_after=reroll["pity_after"],
+                    guarantee=reroll["guarantee"],
+                    resumed=reroll["resumed"],
                 )
-                pity_txt = (
-                    "\n🌟 *Bảo hiểm 10 lần đã kích hoạt — chắc chắn có Cam/Đỏ!*"
-                    if guarantee
-                    else f"\n*(Bảo hiểm Cam/Đỏ tiếp theo: {0 if hit_high else prof['pity_counter'] + 1}/10)*"
-                )
-                lines = [_fmt_destiny_line(d, f"`Slot {idx + 1}` ") for idx, d in enumerate(new_3)]
-                await inter.response.send_message(
-                    embed=success_embed(
-                        "Tẩy Tủy Thành Công — 3 Tiên Thiên Mới!",
-                        "\n\n".join(lines) + pity_txt,
-                        requester=inter.author,
-                    )
-                )
+                await inter.response.send_message(embed=view.build_embed(), view=view)
+                try:
+                    view.message = await inter.original_message()
+                except Exception:
+                    pass
                 return
 
             if item == "dinh_menh_thach":
                 if not prof["has_initialized_innate"]:
                     await send_error(inter, "Hãy dùng `/khivan` nhận 3 Tiên Thiên Khí Vận miễn phí lần đầu trước!")
+                    return
+                if prof.get("innate_reroll"):
+                    await send_error(
+                        inter,
+                        "Bạn đang có bộ Tẩy Tủy Đan chưa quyết định. Hãy dùng `/use tay_tuy_dan` để chọn lấy bộ mới hoặc giữ bộ cũ trước!",
+                    )
                     return
                 view = LockSlotView(cult_cog, gid, inter.author, prof["innate"], prof["pity_counter"])
                 await inter.response.send_message(embed=view.build_embed(), view=view)

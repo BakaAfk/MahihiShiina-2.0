@@ -18,10 +18,12 @@ from cogs.Economy.cultivation import (
     CaiMenhSlotSelectView,
     CultivationCommands,
     InnateInitView,
+    TayTuyChooseView,
     _format_destiny_modifiers,
 )
 from cogs.Economy.economy import EconomyCommands
 from cogs.Economy.pathway import PathwayCommands
+from cogs.Economy.shop import ShopCommands
 from cogs.Moderation.modmail import ModmailCommands
 from cogs.Utils.help import _collect_categories
 from events.economy_activity import EconomyActivityEngine
@@ -35,7 +37,12 @@ from utils.data_files import (
     save_truong_counts,
 )
 from utils.destiny_data import compute_modifiers
-from utils.economy_db import EconomyDB
+from utils.economy_db import EconomyDB, EconomyError
+from utils.pathway_data import (
+    DIGESTION_TRIGGER_CHANCE,
+    MATERIAL_DROP_CHANCE,
+    MATERIAL_PITY_WORKS,
+)
 from utils.ui import disable_all_buttons, resolve_user_display_name
 
 
@@ -622,6 +629,163 @@ class TestSixBugFixes(unittest.TestCase):
             view2.stop()
 
         asyncio.run(_run())
+
+    def test_tay_tuy_dan_keep_old_or_accept_new_and_resume_pending(self):
+        guild = types.SimpleNamespace(id=self.gid, name="TayTuyGuild")
+        user = _make_member(808, "TuSiTayTuy", guild=guild)
+
+        # Seed initial 3 innate destinies & grant 2 Tẩy Tủy Đan + 1 Định Mệnh Thạch
+        old_entries = [
+            (0, "co_than_chi_khi", "red", False),
+            (1, "tu_bao_bon", "red", False),
+            (2, "ban_tay_vang", "purple", False),
+        ]
+        self.db.save_innate_destinies(self.gid, user.id, old_entries, decrement_free=False, pity_action="none")
+        self.db.seed_default_shop_items(self.gid)
+        self.db.grant_inventory_by_effect(self.gid, user.id, "tay_tuy_dan", 2)
+        self.db.grant_inventory_by_effect(self.gid, user.id, "dinh_menh_thach", 1)
+
+        bad_entries = [
+            (0, "cham_chi", "green", False),
+            (1, "khoe_manh", "green", False),
+            (2, "nhanh_nhen", "green", False),
+        ]
+        good_entries = [
+            (0, "do_than_tai_the", "red", False),
+            (1, "quy_coc_noi_mon", "orange", False),
+            (2, "linh_khi_tu_the", "purple", False),
+        ]
+
+        # 1) Roll a bad set -> consumes 1 pill, increments pity 0 -> 1, keeps old set active while pending
+        r1 = self.db.begin_tay_tuy_reroll(self.gid, user.id, rolled_entries=bad_entries)
+        self.assertFalse(r1["resumed"])
+        self.assertEqual(r1["pity_after"], 1)
+        self.assertEqual(self.db.count_inventory_by_effect(self.gid, user.id, "tay_tuy_dan"), 1)
+        prof_pending = self.db.get_cultivation_profile(self.gid, user.id)
+        self.assertEqual([d["code"] for d in prof_pending["innate"]], [e[1] for e in old_entries])
+        self.assertEqual([d["code"] for d in prof_pending["innate_reroll"]], [e[1] for e in bad_entries])
+        # Active modifiers must still come from OLD innate destinies, NOT pending roll
+        self.assertEqual(self.db.get_destiny_modifiers(self.gid, user.id)["work_cd_reduce_pct"], 25)
+
+        # 2) Re-calling begin_tay_tuy_reroll resumes pending choice without consuming 2nd pill or changing pity
+        r1_resume = self.db.begin_tay_tuy_reroll(self.gid, user.id)
+        self.assertTrue(r1_resume["resumed"])
+        self.assertEqual(r1_resume["pity_after"], 1)
+        self.assertEqual(self.db.count_inventory_by_effect(self.gid, user.id, "tay_tuy_dan"), 1)
+        self.assertEqual([d["code"] for d in r1_resume["new_innate"]], [e[1] for e in bad_entries])
+
+        # 3) Test ShopCommands /use interaction: Dinh Menh Thach blocked while pending; Keep Old preserves old set
+        fake_bot = types.SimpleNamespace(get_cog=lambda _name: None, wait_until_ready=AsyncMock())
+
+        async def _run():
+            with patch("cogs.Economy.shop.get_economy_db", return_value=self.db):
+                shop_cog = ShopCommands(bot=fake_bot)
+            try:
+                inter_lock, sent_lock, _ = self._make_inter(user, guild)
+                await shop_cog.use_item.callback(shop_cog, inter_lock, item="dinh_menh_thach", member=None, nickname="")
+                self.assertIn("chưa quyết định", sent_lock[0]["embed"].description)
+
+                inter_resume, sent_resume, _ = self._make_inter(user, guild)
+                inter_resume.original_message = AsyncMock(return_value=types.SimpleNamespace(edit=AsyncMock()))
+                await shop_cog.use_item.callback(shop_cog, inter_resume, item="tay_tuy_dan", member=None, nickname="")
+                view1: TayTuyChooseView = sent_resume[0]["view"]
+                self.assertIsInstance(view1, TayTuyChooseView)
+                self.assertTrue(view1.resumed)
+
+                keep_btn = next(b for b in view1.children if b.label == "Giữ bộ cũ")
+                inter_keep, _, edited_keep = self._make_inter(user, guild)
+                await keep_btn.callback(inter_keep)
+                self.assertEqual(len(edited_keep), 1)
+                self.assertIn("Đã Giữ Bộ Cũ", edited_keep[0]["embed"].title)
+
+                prof_kept = self.db.get_cultivation_profile(self.gid, user.id)
+                self.assertEqual([d["code"] for d in prof_kept["innate"]], [e[1] for e in old_entries])
+                self.assertEqual(prof_kept["innate_reroll"], [])
+                self.assertEqual(prof_kept["pity_counter"], 1)
+                self.assertEqual(self.db.count_inventory_by_effect(self.gid, user.id, "tay_tuy_dan"), 1)
+
+                # 4) Roll 2nd pill with Orange/Red -> pity resets to 0; click "Lấy bộ mới" updates active set & modifiers
+                r2 = self.db.begin_tay_tuy_reroll(self.gid, user.id, rolled_entries=good_entries)
+                self.assertFalse(r2["resumed"])
+                self.assertEqual(r2["pity_after"], 0)
+                self.assertEqual(self.db.count_inventory_by_effect(self.gid, user.id, "tay_tuy_dan"), 0)
+
+                view2 = TayTuyChooseView(
+                    shop_cog,
+                    self.gid,
+                    user,
+                    r2["old_innate"],
+                    r2["new_innate"],
+                    pity_after=r2["pity_after"],
+                    guarantee=r2["guarantee"],
+                )
+                accept_btn = next(b for b in view2.children if b.label == "Lấy bộ mới")
+                inter_acc, _, edited_acc = self._make_inter(user, guild)
+                await accept_btn.callback(inter_acc)
+                self.assertEqual(len(edited_acc), 1)
+                self.assertIn("Đã Nhận Bộ Mới", edited_acc[0]["embed"].title)
+
+                prof_new = self.db.get_cultivation_profile(self.gid, user.id)
+                self.assertEqual([d["code"] for d in prof_new["innate"]], [e[1] for e in good_entries])
+                self.assertEqual(prof_new["innate_reroll"], [])
+                self.assertEqual(self.db.get_destiny_modifiers(self.gid, user.id)["pve_cashback_pct"], 8)
+                self.assertEqual(self.db.get_destiny_modifiers(self.gid, user.id)["work_cd_reduce_pct"], 0)
+
+                # Resolving again fails cleanly
+                with self.assertRaises(EconomyError):
+                    self.db.resolve_tay_tuy_reroll(self.gid, user.id, keep_new=True)
+
+                view1.stop()
+                view2.stop()
+            finally:
+                shop_cog.cog_unload()
+
+        asyncio.run(_run())
+
+    def test_pathway_digestion_and_characteristic_rates_reduced_3x(self):
+        self.assertEqual(DIGESTION_TRIGGER_CHANCE, 0.22)
+        self.assertEqual(MATERIAL_DROP_CHANCE, 0.12)
+        self.assertEqual(MATERIAL_PITY_WORKS, 12)
+        self.assertEqual(config.DEFAULT_SETTINGS["PATHWAY_CONFIG"]["digestion_chance"], 0.22)
+        self.assertEqual(config.DEFAULT_SETTINGS["PATHWAY_CONFIG"]["material_drop_chance"], 0.12)
+        self.assertEqual(config.DEFAULT_SETTINGS["PATHWAY_CONFIG"]["material_pity_works"], 12)
+
+        # Awaken Error pathway ("Mảnh Thời Chi Trùng") and verify mid-roll (0.30) does NOT trigger digestion/material
+        # until material pity triggers on the 12th work
+        uid = 909
+        with self.db._lock, self.db._connect(write=True) as conn:
+            self.db._ensure_pathway_row(conn, str(self.gid), str(uid), int(time.time()))
+            conn.execute(
+                "UPDATE user_pathways SET pathway_id = 'error', sequence_num = 9, digestion = 0, materials = 0, material_pity = 0 WHERE guild_id = ? AND user_id = ?",
+                (str(self.gid), str(uid)),
+            )
+
+        class MidRng:
+            def random(self):
+                return 0.30  # Previously triggered both 0.65 digestion & 0.35 material; now misses 0.22 & 0.12!
+
+            def randint(self, a, b):
+                return a
+
+            def choice(self, seq):
+                return seq[0]
+
+            def choices(self, population, weights=None, k=1):
+                return [population[0]] * k
+
+        mid_rng = MidRng()
+        for step in range(1, 12):
+            tick = self.db.process_work_pathway_tick(self.gid, uid, rng=mid_rng)
+            self.assertEqual(tick["digestion_added"], 0)
+            self.assertFalse(tick["dropped_material"])
+            self.assertEqual(tick["profile"]["material_pity"], step)
+
+        # 12th work must trigger material pity drop
+        pity_tick = self.db.process_work_pathway_tick(self.gid, uid, rng=mid_rng)
+        self.assertEqual(pity_tick["digestion_added"], 0)
+        self.assertTrue(pity_tick["dropped_material"])
+        self.assertEqual(pity_tick["profile"]["materials"], 1)
+        self.assertEqual(pity_tick["profile"]["material_pity"], 0)
 
 
 if __name__ == "__main__":
