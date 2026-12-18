@@ -24,7 +24,10 @@ from utils.economy_db import (
 )
 from utils.economy_dm import send_economy_dm
 from utils.pathway_data import (
+    DIGESTION_TRIGGER_CHANCE,
     FIRST_DISCOVERY_LORE,
+    MATERIAL_DROP_CHANCE,
+    MATERIAL_PITY_WORKS,
     get_job_def,
     get_pathway_def,
     make_digestion_bar,
@@ -871,11 +874,11 @@ class EconomyCommands(commands.Cog):
             beyonder_special_drop_chance=float(pathway_cfg.get("beyonder_special_drop_chance", 0.03)),
             beyonder_affinity_bonus=float(pathway_cfg.get("beyonder_affinity_bonus", 0.01)),
             potion_pity_max=int(pathway_cfg.get("potion_pity_works", 80)),
-            digestion_chance=float(pathway_cfg.get("digestion_chance", 0.65)),
+            digestion_chance=float(pathway_cfg.get("digestion_chance", DIGESTION_TRIGGER_CHANCE)),
             digestion_gain_min=int(pathway_cfg.get("digestion_gain_min", 20)),
             digestion_gain_max=int(pathway_cfg.get("digestion_gain_max", 30)),
-            material_chance=float(pathway_cfg.get("material_drop_chance", 0.35)),
-            material_pity_max=int(pathway_cfg.get("material_pity_works", 4)),
+            material_chance=float(pathway_cfg.get("material_drop_chance", MATERIAL_DROP_CHANCE)),
+            material_pity_max=int(pathway_cfg.get("material_pity_works", MATERIAL_PITY_WORKS)),
         )
 
         exp_note = ""

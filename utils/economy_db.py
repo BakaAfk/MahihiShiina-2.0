@@ -25,6 +25,7 @@ from utils.destiny_data import (
     compute_modifiers,
     get_next_realm_info,
     get_realm_info,
+    roll_innate_destinies,
 )
 from utils.pathway_data import (
     AFFINITY_DROP_BONUS,
@@ -254,7 +255,7 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
     {
         "effect_code": "tay_tuy_dan",
         "name": "Tẩy Tủy Đan",
-        "description": "Dùng /use để roll lại toàn bộ 3 Tiên Thiên Khí Vận mới (có bảo hiểm Cam/Đỏ sau 10 lần).",
+        "description": "Dùng /use để roll 3 Tiên Thiên Khí Vận mới và chọn lấy bộ mới hoặc giữ lại bộ cũ (có bảo hiểm Cam/Đỏ sau 10 lần).",
         "price": 2500,
         "item_type": "powerup",
         "max_per_user": 10,
@@ -316,6 +317,9 @@ LEGACY_DEFAULT_SHOP_DESCRIPTIONS: dict[str, tuple[str, ...]] = {
         "TỰ ĐỘNG chặn 1 lần bị người khác /tromcccd đem cắm nhà cái.",
         "TỰ ĐỘNG chặn 1 lần bị người khác /steal_id đem cắm nhà cái.",
         "TỰ ĐỘNG kích hoạt khi có người /id steal đúng biệt danh: 70% chặn đứng (30% vỡ khiên).",
+    ),
+    "tay_tuy_dan": (
+        "Dùng /use để roll lại toàn bộ 3 Tiên Thiên Khí Vận mới (có bảo hiểm Cam/Đỏ sau 10 lần).",
     ),
 }
 
@@ -3281,6 +3285,21 @@ class EconomyDB:
         self._mod_cache[(gid, uid)] = (now_m + 20.0, mods)
         return mods
 
+    @staticmethod
+    def _format_destiny_row(r: sqlite3.Row) -> dict[str, Any]:
+        d_def = ALL_DESTINIES.get(r["destiny_code"])
+        return {
+            "id": int(r["id"]),
+            "layer": r["layer"],
+            "slot_idx": int(r["slot_idx"]),
+            "code": r["destiny_code"],
+            "name": d_def.name if d_def else r["destiny_code"],
+            "rarity": d_def.rarity if d_def else r["rarity"],
+            "summary": d_def.summary if d_def else "",
+            "locked": bool(r["locked"]),
+            "expires_at": int(r["expires_at"]),
+        }
+
     def get_cultivation_profile(self, guild_id: int | str, user_id: int | str) -> dict[str, Any]:
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
@@ -3297,28 +3316,20 @@ class EconomyDB:
 
         innate: list[dict[str, Any]] = []
         innate_draft: list[dict[str, Any]] = []
+        innate_reroll: list[dict[str, Any]] = []
         breakthrough: list[dict[str, Any]] = []
         acquired: list[dict[str, Any]] = []
         active_codes: list[str] = []
 
         for r in d_rows:
-            d_def = ALL_DESTINIES.get(r["destiny_code"])
-            entry = {
-                "id": int(r["id"]),
-                "layer": r["layer"],
-                "slot_idx": int(r["slot_idx"]),
-                "code": r["destiny_code"],
-                "name": d_def.name if d_def else r["destiny_code"],
-                "rarity": d_def.rarity if d_def else r["rarity"],
-                "summary": d_def.summary if d_def else "",
-                "locked": bool(r["locked"]),
-                "expires_at": int(r["expires_at"]),
-            }
+            entry = self._format_destiny_row(r)
             if r["layer"] == "innate":
                 innate.append(entry)
                 active_codes.append(entry["code"])
             elif r["layer"] == "innate_draft":
                 innate_draft.append(entry)
+            elif r["layer"] == "innate_reroll":
+                innate_reroll.append(entry)
             elif r["layer"] == "breakthrough":
                 breakthrough.append(entry)
                 active_codes.append(entry["code"])
@@ -3339,6 +3350,7 @@ class EconomyDB:
             "last_event_ts": int(c_row["last_event_ts"]),
             "innate": innate,
             "innate_draft": innate_draft,
+            "innate_reroll": innate_reroll,
             "breakthrough": breakthrough,
             "acquired": acquired,
             "has_initialized_innate": len(innate) > 0,
@@ -3399,7 +3411,7 @@ class EconomyDB:
                 (free_left, pity, now, gid, uid),
             )
             conn.execute(
-                "DELETE FROM user_destinies WHERE guild_id = ? AND user_id = ? AND layer IN ('innate', 'innate_draft')",
+                "DELETE FROM user_destinies WHERE guild_id = ? AND user_id = ? AND layer IN ('innate', 'innate_draft', 'innate_reroll')",
                 (gid, uid),
             )
             for slot_idx, code, rarity, locked in entries:
@@ -3481,7 +3493,7 @@ class EconomyDB:
                 (now, gid, uid),
             )
             conn.execute(
-                "DELETE FROM user_destinies WHERE guild_id = ? AND user_id = ? AND layer IN ('innate', 'innate_draft')",
+                "DELETE FROM user_destinies WHERE guild_id = ? AND user_id = ? AND layer IN ('innate', 'innate_draft', 'innate_reroll')",
                 (gid, uid),
             )
             for slot_idx, code, rarity, locked in entries:
@@ -3494,6 +3506,181 @@ class EconomyDB:
                     (gid, uid, int(slot_idx), code, rarity, 1 if locked else 0, now),
                 )
         self._invalidate_mod_cache(gid, uid)
+
+    def begin_tay_tuy_reroll(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        *,
+        rolled_entries: list[tuple[int, str, str, bool]] | None = None,
+    ) -> dict[str, Any]:
+        """Atomically consume 1 Tẩy Tủy Đan, update pity, and store 3 pending innate choices.
+
+        If a 3-slot `innate_reroll` draft is already pending (e.g. after timeout or restart),
+        resume it without consuming another pill or changing pity.
+        """
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            c_row = self._ensure_cultivation_row(conn, gid, uid, now)
+            old_rows = conn.execute(
+                """
+                SELECT * FROM user_destinies
+                WHERE guild_id = ? AND user_id = ? AND layer = 'innate'
+                ORDER BY slot_idx ASC, id ASC
+                """,
+                (gid, uid),
+            ).fetchall()
+            if not old_rows:
+                raise EconomyError(
+                    "Hãy dùng `/khivan` nhận 3 Tiên Thiên Khí Vận miễn phí lần đầu trước khi dùng Tẩy Tủy Đan!"
+                )
+
+            pending_rows = conn.execute(
+                """
+                SELECT * FROM user_destinies
+                WHERE guild_id = ? AND user_id = ? AND layer = 'innate_reroll'
+                ORDER BY slot_idx ASC, id ASC
+                """,
+                (gid, uid),
+            ).fetchall()
+            if len(pending_rows) == 3:
+                cur_pity = int(c_row["pity_counter"])
+                return {
+                    "resumed": True,
+                    "guarantee": False,
+                    "hit_high": any(r["rarity"] in ("orange", "red") for r in pending_rows),
+                    "pity_before": cur_pity,
+                    "pity_after": cur_pity,
+                    "old_innate": [self._format_destiny_row(r) for r in old_rows],
+                    "new_innate": [self._format_destiny_row(r) for r in pending_rows],
+                }
+
+            consumed = self._consume_inventory_by_effect_locked(conn, gid, uid, "tay_tuy_dan")
+            if consumed is None:
+                raise EconomyError("Bạn chưa có Tẩy Tủy Đan.")
+
+            pity_before = int(c_row["pity_counter"])
+            guarantee = pity_before >= 10
+            if rolled_entries is not None:
+                entries = [
+                    (int(slot_idx), str(code), str(rarity), bool(locked))
+                    for slot_idx, code, rarity, locked in rolled_entries
+                ]
+            else:
+                new_3 = roll_innate_destinies(3, guarantee_orange_plus=guarantee)
+                entries = [(idx, d.code, d.rarity, False) for idx, d in enumerate(new_3)]
+
+            hit_high = any(rarity in ("orange", "red") for _, _, rarity, _ in entries)
+            pity_after = 0 if hit_high else pity_before + 1
+
+            conn.execute(
+                "UPDATE user_cultivation SET pity_counter = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (pity_after, now, gid, uid),
+            )
+            conn.execute(
+                "DELETE FROM user_destinies WHERE guild_id = ? AND user_id = ? AND layer = 'innate_reroll'",
+                (gid, uid),
+            )
+            for slot_idx, code, rarity, locked in entries:
+                conn.execute(
+                    """
+                    INSERT INTO user_destinies (
+                        guild_id, user_id, layer, slot_idx, destiny_code, rarity, locked, expires_at, created_at
+                    ) VALUES (?, ?, 'innate_reroll', ?, ?, ?, ?, 0, ?)
+                    """,
+                    (gid, uid, int(slot_idx), code, rarity, 1 if locked else 0, now),
+                )
+            new_rows = conn.execute(
+                """
+                SELECT * FROM user_destinies
+                WHERE guild_id = ? AND user_id = ? AND layer = 'innate_reroll'
+                ORDER BY slot_idx ASC, id ASC
+                """,
+                (gid, uid),
+            ).fetchall()
+            return {
+                "resumed": False,
+                "guarantee": guarantee,
+                "hit_high": hit_high,
+                "pity_before": pity_before,
+                "pity_after": pity_after,
+                "old_innate": [self._format_destiny_row(r) for r in old_rows],
+                "new_innate": [self._format_destiny_row(r) for r in new_rows],
+            }
+
+    def resolve_tay_tuy_reroll(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        *,
+        keep_new: bool,
+        expected_codes: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Finalize a pending Tẩy Tủy Đan roll by either applying the new 3 slots or keeping the old 3."""
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            c_row = self._ensure_cultivation_row(conn, gid, uid, now)
+            pending_rows = conn.execute(
+                """
+                SELECT * FROM user_destinies
+                WHERE guild_id = ? AND user_id = ? AND layer = 'innate_reroll'
+                ORDER BY slot_idx ASC, id ASC
+                """,
+                (gid, uid),
+            ).fetchall()
+            if not pending_rows:
+                raise EconomyError("Lựa chọn Tẩy Tủy này đã được xử lý trước đó.")
+            if expected_codes is not None and [r["destiny_code"] for r in pending_rows] != list(expected_codes):
+                raise EconomyError("Lựa chọn Tẩy Tủy này đã hết hiệu lực hoặc đã được thay thế.")
+
+            if keep_new:
+                conn.execute(
+                    "DELETE FROM user_destinies WHERE guild_id = ? AND user_id = ? AND layer IN ('innate', 'innate_draft', 'innate_reroll')",
+                    (gid, uid),
+                )
+                for r in pending_rows:
+                    conn.execute(
+                        """
+                        INSERT INTO user_destinies (
+                            guild_id, user_id, layer, slot_idx, destiny_code, rarity, locked, expires_at, created_at
+                        ) VALUES (?, ?, 'innate', ?, ?, ?, 0, 0, ?)
+                        """,
+                        (gid, uid, int(r["slot_idx"]), r["destiny_code"], r["rarity"], now),
+                    )
+                final_rows = conn.execute(
+                    """
+                    SELECT * FROM user_destinies
+                    WHERE guild_id = ? AND user_id = ? AND layer = 'innate'
+                    ORDER BY slot_idx ASC, id ASC
+                    """,
+                    (gid, uid),
+                ).fetchall()
+            else:
+                conn.execute(
+                    "DELETE FROM user_destinies WHERE guild_id = ? AND user_id = ? AND layer = 'innate_reroll'",
+                    (gid, uid),
+                )
+                final_rows = conn.execute(
+                    """
+                    SELECT * FROM user_destinies
+                    WHERE guild_id = ? AND user_id = ? AND layer = 'innate'
+                    ORDER BY slot_idx ASC, id ASC
+                    """,
+                    (gid, uid),
+                ).fetchall()
+
+            pity_after = int(c_row["pity_counter"])
+            chosen = [self._format_destiny_row(r) for r in final_rows]
+
+        if keep_new:
+            self._invalidate_mod_cache(gid, uid)
+        return {
+            "kept_new": bool(keep_new),
+            "innate": chosen,
+            "pity_after": pity_after,
+        }
 
     def perform_breakthrough(
         self,

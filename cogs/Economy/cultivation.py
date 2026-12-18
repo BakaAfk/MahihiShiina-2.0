@@ -190,6 +190,146 @@ class InnateInitView(disnake.ui.View):
         await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
 
+class TayTuyChooseView(disnake.ui.View):
+    """Choose between applying the newly rolled 3 innate destinies or keeping the old 3."""
+
+    def __init__(
+        self,
+        cog: "CultivationCommands",
+        guild_id: int,
+        user: disnake.abc.User,
+        old_innate: list[dict],
+        new_innate: list[dict],
+        *,
+        pity_after: int,
+        guarantee: bool = False,
+        resumed: bool = False,
+    ):
+        super().__init__(timeout=180.0)
+        self.cog = cog
+        self.guild_id = guild_id
+        self.user = user
+        self.old_innate = old_innate
+        self.new_innate = new_innate
+        self.pity_after = pity_after
+        self.guarantee = guarantee
+        self.resumed = resumed
+        self.resolved = False
+        self.message: disnake.Message | None = None
+
+    def build_embed(self, *, timed_out: bool = False) -> disnake.Embed:
+        if timed_out:
+            desc = (
+                "Đã hết thời gian lựa chọn — **bộ Tiên Thiên cũ vẫn đang được giữ nguyên**.\n"
+                "Hãy dùng lại `/use tay_tuy_dan` để mở lại bảng chọn này *(không tốn thêm Tẩy Tủy Đan)*."
+            )
+            color = Theme.WARNING
+        else:
+            if self.resumed:
+                note = "*Khôi phục bộ Tẩy Tủy chưa chọn trước đó (không tốn thêm Tẩy Tủy Đan).*"
+            elif self.guarantee:
+                note = "*Bảo hiểm 10 lần đã kích hoạt — chắc chắn có Cam/Đỏ!*"
+            else:
+                note = f"*(Bảo hiểm Cam/Đỏ tiếp theo: {self.pity_after}/10)*"
+            desc = (
+                "So sánh bộ Tiên Thiên mới với bộ hiện tại rồi chọn **Lấy bộ mới** hoặc **Giữ bộ cũ**.\n"
+                + note
+            )
+            color = Theme.GOLD
+
+        embed = make_embed(
+            title="Tẩy Tủy Đan — Chọn Bộ Tiên Thiên Khí Vận",
+            description=desc,
+            color=color,
+            author=self.user,
+            footer=f"Bảo hiểm Cam/Đỏ: {self.pity_after}/10 • Đan đã tiêu thụ khi roll",
+        )
+        old_lines = [_fmt_destiny_line(d, f"`Slot {idx + 1}` ") for idx, d in enumerate(self.old_innate)]
+        new_lines = [_fmt_destiny_line(d, f"`Slot {idx + 1}` ") for idx, d in enumerate(self.new_innate)]
+        embed.add_field(
+            name="Bộ hiện tại (Giữ bộ cũ)",
+            value="\n\n".join(old_lines) if old_lines else "*(Không có)*",
+            inline=False,
+        )
+        embed.add_field(
+            name="Bộ mới vừa Tẩy Tủy (Lấy bộ mới)",
+            value="\n\n".join(new_lines) if new_lines else "*(Không có)*",
+            inline=False,
+        )
+        return embed
+
+    async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
+        if interaction.author.id != self.user.id:
+            await interaction.response.send_message(
+                embed=warning_embed("Không phải bảng của bạn", "Đây là giao diện Tẩy Tủy Đan của người khác.", use_now=False),
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    async def _finalize(self, interaction: disnake.MessageInteraction, *, keep_new: bool) -> None:
+        if self.resolved:
+            await interaction.response.send_message(
+                embed=info_embed("Đã xử lý", "Lựa chọn Tẩy Tủy này đã được xác nhận trước đó."),
+                ephemeral=True,
+            )
+            return
+        self.resolved = True
+        expected_codes = [d["code"] for d in self.new_innate]
+        try:
+            res = await asyncio.to_thread(
+                self.cog.db.resolve_tay_tuy_reroll,
+                self.guild_id,
+                self.user.id,
+                keep_new=keep_new,
+                expected_codes=expected_codes,
+            )
+        except EconomyError as exc:
+            disable_all_buttons(self)
+            await interaction.response.edit_message(view=self)
+            await interaction.followup.send(embed=info_embed("Không thể xác nhận", str(exc)), ephemeral=True)
+            self.stop()
+            return
+
+        disable_all_buttons(self)
+        lines = [_fmt_destiny_line(d, f"`Slot {idx + 1}` ") for idx, d in enumerate(res["innate"])]
+        pity_txt = f"\n\n*(Bảo hiểm Cam/Đỏ tiếp theo: {res['pity_after']}/10)*"
+        if keep_new:
+            embed = success_embed(
+                "Tẩy Tủy Thành Công — Đã Nhận Bộ Mới!",
+                "\n\n".join(lines) + pity_txt,
+                requester=self.user,
+            )
+        else:
+            embed = info_embed(
+                "Tẩy Tủy Hoàn Tất — Đã Giữ Bộ Cũ",
+                "Bạn đã từ chối bộ 3 mới và giữ nguyên 3 Tiên Thiên Khí Vận hiện tại:\n\n"
+                + "\n\n".join(lines)
+                + pity_txt,
+                requester=self.user,
+            )
+        await interaction.response.edit_message(embed=embed, view=self)
+        self.stop()
+
+    @disnake.ui.button(label="Lấy bộ mới", style=disnake.ButtonStyle.success)
+    async def accept_new_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+        await self._finalize(interaction, keep_new=True)
+
+    @disnake.ui.button(label="Giữ bộ cũ", style=disnake.ButtonStyle.secondary)
+    async def keep_old_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+        await self._finalize(interaction, keep_new=False)
+
+    async def on_timeout(self) -> None:
+        if self.resolved:
+            return
+        disable_all_buttons(self)
+        if self.message is not None:
+            try:
+                await self.message.edit(embed=self.build_embed(timed_out=True), view=self)
+            except (disnake.Forbidden, disnake.HTTPException):
+                pass
+
+
 class LockSlotView(disnake.ui.View):
     """Select 1–2 innate slots to keep when consuming Định Mệnh Thạch."""
 
@@ -701,6 +841,8 @@ class CultivationCommands(commands.Cog):
             if prof["innate"]
             else "*(Chưa Đoán Mệnh — chạy `/khivan` để nhận 3 Tiên Thiên Khí Vận miễn phí)*"
         )
+        if target.id == inter.author.id and prof.get("innate_reroll"):
+            innate_txt += "\n\n*Bạn đang có bộ Tẩy Tủy chờ chọn — dùng `/use tay_tuy_dan` để chọn lấy bộ mới hoặc giữ bộ cũ.*"
         embed.add_field(name="1. Tiên Thiên Khí Vận (3 Slot)", value=innate_txt, inline=False)
 
         bt_txt = (
