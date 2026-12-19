@@ -232,7 +232,7 @@ class ServerConfig(commands.Cog):
     @commands.slash_command(name="config", description="Cấu hình toàn bộ hệ thống bot cho server (Admin)")
     @commands.has_permissions(administrator=True)
     async def config_command(self, inter: disnake.ApplicationCommandInteraction):
-        await inter.response.send_message(embed=self._current_config_embed(inter.guild, inter.author), ephemeral=True)
+        pass
 
     @config_command.sub_command(name="show", description="Xem tổng quan cấu hình hiện tại")
     @commands.has_permissions(administrator=True)
@@ -588,7 +588,17 @@ class ServerConfig(commands.Cog):
         inter: disnake.ApplicationCommandInteraction,
         section: str = commands.Param(
             default="all",
-            choices=["all", "ECONOMY_CONFIG", "CASINO_CONFIG", "STORY_CONFIG", "LOGGING_CONFIG", "FEATURE_FLAGS"],
+            choices=[
+                "all",
+                "ECONOMY_CONFIG",
+                "PATHWAY_CONFIG",
+                "STORY_CONFIG",
+                "PET_CONFIG",
+                "CCCD_CONFIG",
+                "CASINO_CONFIG",
+                "LOGGING_CONFIG",
+                "FEATURE_FLAGS",
+            ],
             description="Nhóm cấu hình muốn đặt lại",
         ),
     ):
