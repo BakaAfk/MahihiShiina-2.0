@@ -67,7 +67,19 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "daily_probability_limit": 100,
         "min_casino_bet": 500,
         "sub_scenario_chance": 0.12,
+        "bribe_reward_sc": 5000,
         "constellation_req_count": 5,
+        "work_cd_cap_pct": 45,
+        "lie_eater_window_games": 100,
+        "lie_eater_min_mult": 1.9,
+        "sage_eye_prob_cost": 10,
+        "lie_eater_prob_cost": 20,
+        "supreme_skill_prob_cost": 20,
+        "effect_scale_pct": 100,
+        "dao_heart_streak_g1": 7,
+        "dao_heart_streak_g2": 14,
+        "dao_heart_streak_g3": 30,
+        "dao_heart_streak_g4": 60,
     },
     "PET_CONFIG": {
         "roll_1_cost": 1500,
@@ -82,6 +94,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "pity_mythic": 400,
         "upgrade_essence_base": 10,
         "upgrade_coin_base": 800,
+        "exp_daily": 12,
+        "exp_work": 8,
+        "effect_scale_pct": 100,
     },
     "CULTIVATION_CONFIG": {
         "exp_multiplier": 1.0,
@@ -307,7 +322,19 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "STORY_CONFIG.daily_probability_limit": {"type": "int", "min": 10, "max": 1000},
     "STORY_CONFIG.min_casino_bet": {"type": "int", "min": 10, "max": 1000000},
     "STORY_CONFIG.sub_scenario_chance": {"type": "float", "min": 0.0, "max": 1.0},
+    "STORY_CONFIG.bribe_reward_sc": {"type": "int", "min": 0, "max": 1000000},
     "STORY_CONFIG.constellation_req_count": {"type": "int", "min": 1, "max": 8},
+    "STORY_CONFIG.work_cd_cap_pct": {"type": "int", "min": 0, "max": 75},
+    "STORY_CONFIG.lie_eater_window_games": {"type": "int", "min": 20, "max": 500},
+    "STORY_CONFIG.lie_eater_min_mult": {"type": "float", "min": 1.1, "max": 5.0},
+    "STORY_CONFIG.sage_eye_prob_cost": {"type": "int", "min": 1, "max": 100},
+    "STORY_CONFIG.lie_eater_prob_cost": {"type": "int", "min": 1, "max": 100},
+    "STORY_CONFIG.supreme_skill_prob_cost": {"type": "int", "min": 1, "max": 100},
+    "STORY_CONFIG.effect_scale_pct": {"type": "int", "min": 50, "max": 200},
+    "STORY_CONFIG.dao_heart_streak_g1": {"type": "int", "min": 1, "max": 365},
+    "STORY_CONFIG.dao_heart_streak_g2": {"type": "int", "min": 1, "max": 365},
+    "STORY_CONFIG.dao_heart_streak_g3": {"type": "int", "min": 1, "max": 365},
+    "STORY_CONFIG.dao_heart_streak_g4": {"type": "int", "min": 1, "max": 365},
     "PET_CONFIG.roll_1_cost": {"type": "int", "min": 50, "max": 1000000},
     "PET_CONFIG.roll_10_cost": {"type": "int", "min": 500, "max": 10000000},
     "PET_CONFIG.rate_common": {"type": "float", "min": 0.0, "max": 100.0},
@@ -320,6 +347,9 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "PET_CONFIG.pity_mythic": {"type": "int", "min": 10, "max": 5000},
     "PET_CONFIG.upgrade_essence_base": {"type": "int", "min": 1, "max": 10000},
     "PET_CONFIG.upgrade_coin_base": {"type": "int", "min": 0, "max": 1000000},
+    "PET_CONFIG.exp_daily": {"type": "int", "min": 0, "max": 200},
+    "PET_CONFIG.exp_work": {"type": "int", "min": 0, "max": 200},
+    "PET_CONFIG.effect_scale_pct": {"type": "int", "min": 50, "max": 200},
     # Cultivation & Khi Van
     "CULTIVATION_CONFIG.exp_multiplier": {"type": "float", "min": 0.2, "max": 5.0},
     "CULTIVATION_CONFIG.chat_event_chance": {"type": "float", "min": 0.0, "max": 25.0},
@@ -743,6 +773,13 @@ def _validate_cross_field_invariants(settings: dict[str, Any]) -> None:
     cccd = settings.get("CCCD_CONFIG", {})
     if cccd.get("min_due_seconds", 60) > cccd.get("max_due_seconds", 300):
         raise ValueError("CCCD_CONFIG.min_due_seconds không được lớn hơn max_due_seconds.")
+    story = settings.get("STORY_CONFIG", {})
+    s1 = int(story.get("dao_heart_streak_g1", 7))
+    s2 = int(story.get("dao_heart_streak_g2", 14))
+    s3 = int(story.get("dao_heart_streak_g3", 30))
+    s4 = int(story.get("dao_heart_streak_g4", 60))
+    if not (s1 <= s2 <= s3 <= s4):
+        raise ValueError("Mốc chuỗi ngày Đạo Tâm Bất Diệt trong STORY_CONFIG phải tăng dần (g1 <= g2 <= g3 <= g4).")
     pet = settings.get("PET_CONFIG", {})
     total_rate = (
         float(pet.get("rate_common", 58.9))
@@ -751,8 +788,8 @@ def _validate_cross_field_invariants(settings: dict[str, Any]) -> None:
         + float(pet.get("rate_legendary", 1.0))
         + float(pet.get("rate_mythic", 0.1))
     )
-    if total_rate <= 0:
-        raise ValueError("Tổng tỉ lệ rơi trong PET_CONFIG phải lớn hơn 0.")
+    if abs(total_rate - 100.0) > 0.05:
+        raise ValueError(f"Tổng 5 tỉ lệ rơi trong PET_CONFIG phải bằng đúng 100.0% (hiện tại: {total_rate:.2f}%).")
     if int(pet.get("pity_epic", 15)) > int(pet.get("pity_legendary", 80)):
         raise ValueError("PET_CONFIG.pity_epic không được lớn hơn pity_legendary.")
     if int(pet.get("pity_legendary", 80)) > int(pet.get("pity_mythic", 400)):
