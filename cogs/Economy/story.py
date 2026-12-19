@@ -9,12 +9,14 @@ import disnake
 from disnake.ext import commands
 
 import config
+from utils.audit_logger import emit_log
 from utils.economy_db import EconomyError, fmt_coins, get_economy_db
 from utils.story_pet_data import (
     STORY_DEFS,
     STORY_GRADE_META,
     STORY_ORDER,
-    get_story_def,
+    format_story_grade_cond,
+    format_story_grade_effect,
 )
 from utils.ui import (
     Theme,
@@ -22,14 +24,25 @@ from utils.ui import (
     make_embed,
     send_error,
     success_embed,
-    warning_embed,
 )
 
 STORY_CONFIG_KEYS: dict[str, str] = {
     "daily_probability_limit": "STORY_CONFIG.daily_probability_limit",
     "min_casino_bet": "STORY_CONFIG.min_casino_bet",
     "sub_scenario_chance": "STORY_CONFIG.sub_scenario_chance",
+    "bribe_reward_sc": "STORY_CONFIG.bribe_reward_sc",
     "constellation_req_count": "STORY_CONFIG.constellation_req_count",
+    "work_cd_cap_pct": "STORY_CONFIG.work_cd_cap_pct",
+    "lie_eater_window_games": "STORY_CONFIG.lie_eater_window_games",
+    "lie_eater_min_mult": "STORY_CONFIG.lie_eater_min_mult",
+    "sage_eye_prob_cost": "STORY_CONFIG.sage_eye_prob_cost",
+    "lie_eater_prob_cost": "STORY_CONFIG.lie_eater_prob_cost",
+    "supreme_skill_prob_cost": "STORY_CONFIG.supreme_skill_prob_cost",
+    "effect_scale_pct": "STORY_CONFIG.effect_scale_pct",
+    "dao_heart_streak_g1": "STORY_CONFIG.dao_heart_streak_g1",
+    "dao_heart_streak_g2": "STORY_CONFIG.dao_heart_streak_g2",
+    "dao_heart_streak_g3": "STORY_CONFIG.dao_heart_streak_g3",
+    "dao_heart_streak_g4": "STORY_CONFIG.dao_heart_streak_g4",
 }
 
 SLOT_CHOICES: dict[str, str] = {
@@ -37,6 +50,13 @@ SLOT_CHOICES: dict[str, str] = {
     "Ô Khắc Ấn 2 (Mọi cấp)": "slot_2",
     "Ô Khổng Lồ (Chòm Sao — Cấp Khổng Lồ)": "slot_giant",
 }
+
+
+def _cfg_val(cfg: dict[str, Any] | None, key: str, default: Any) -> Any:
+    if not cfg:
+        return default
+    raw = cfg.get(key)
+    return default if raw is None else raw
 
 
 class StoryCodexView(disnake.ui.View):
@@ -82,9 +102,10 @@ class StoryCodexView(disnake.ui.View):
     @staticmethod
     def build_overview_embed(requester: disnake.abc.User) -> disnake.Embed:
         story_cfg = config.get_setting("STORY_CONFIG", {}) or {}
-        prob_lim = int(story_cfg.get("daily_probability_limit", 100))
-        min_bet = int(story_cfg.get("min_casino_bet", 500))
-        req_cnt = int(story_cfg.get("constellation_req_count", 5))
+        prob_lim = int(_cfg_val(story_cfg, "daily_probability_limit", 100))
+        min_bet = int(_cfg_val(story_cfg, "min_casino_bet", 500))
+        req_cnt = int(_cfg_val(story_cfg, "constellation_req_count", 5))
+        cd_cap = int(_cfg_val(story_cfg, "work_cd_cap_pct", 45))
 
         lines: list[str] = []
         for sid in STORY_ORDER:
@@ -98,7 +119,8 @@ class StoryCodexView(disnake.ui.View):
                 "Mỗi kỳ tích kịch tính bạn lập nên trên server sẽ được **Kênh Tinh Lưu** kết tinh thành **Câu Chuyện** "
                 "mang lại hệ số nhân độc lập và cơ chế riêng.\n\n"
                 f"- **Ô Khắc Ấn:** Tối đa **2 Ô Chính** (+ **1 Ô Khổng Lồ** khi tốt nghiệp **Chòm Sao** với `{req_cnt}` Câu Chuyện bậc Huyền Thoại trở lên).\n"
-                f"- **Điểm Xác Suất Casino:** **`{prob_lim}` điểm/ngày** (hồi đầy lúc `00:00 GMT+7`, cược tối thiểu **`{fmt_coins(min_bet)}`** để tích lũy kỳ tích Casino).\n\n"
+                f"- **Điểm Xác Suất Casino:** **`{prob_lim}` điểm/ngày** (hồi đầy lúc `00:00 GMT+7`, cược tối thiểu **`{fmt_coins(min_bet)}`** để tích lũy kỳ tích Casino).\n"
+                f"- **Trần giảm hồi `/work`:** tối đa **`-{cd_cap}%`**.\n\n"
                 "**Danh sách 8 Câu Chuyện:**\n" + "\n".join(lines)
             ),
             color=Theme.PRIMARY,
@@ -107,6 +129,7 @@ class StoryCodexView(disnake.ui.View):
 
     @staticmethod
     def build_story_embed(story_id: str, requester: disnake.abc.User) -> disnake.Embed:
+        story_cfg = config.get_setting("STORY_CONFIG", {}) or {}
         sdef = STORY_DEFS[story_id]
         max_color = STORY_GRADE_META[sdef.max_grade]["color"]
         embed = make_embed(
@@ -121,8 +144,8 @@ class StoryCodexView(disnake.ui.View):
             embed.add_field(
                 name=f"{g_meta['tag']} {g_info['title']}",
                 value=(
-                    f"- **Điều kiện:** {g_info['cond']}\n"
-                    f"- **Hiệu ứng:** {g_info['effect_desc']}"
+                    f"- **Điều kiện:** {format_story_grade_cond(story_id, g, story_cfg)}\n"
+                    f"- **Hiệu ứng:** {format_story_grade_effect(story_id, g, story_cfg)}"
                 ),
                 inline=False,
             )
@@ -247,16 +270,19 @@ class StoryCommands(commands.Cog):
             )
         else:
             embed.add_field(
-                name="Kho Câu Chuyện Đã Khai Sinh (0/8)",
+                name=f"Kho Câu Chuyện Đã Khai Sinh (0/{len(STORY_ORDER)})",
                 value="*Chưa có Câu Chuyện nào. Dùng `/story codex` để xem các kỳ tích khai sinh Câu Chuyện!*",
                 inline=False,
             )
 
+        story_cfg = config.get_setting("STORY_CONFIG", {}) or {}
+        min_mult = float(_cfg_val(story_cfg, "lie_eater_min_mult", 1.9))
         embed.add_field(
             name="Dấu Ấn Hành Trình",
             value=(
                 f"- Nghề đã phá Kịch Bản Phụ `/work`: **`{len(prof['rebel_jobs'])}/7`**\n"
-                f"- Ván Casino chuẩn (`>= x1.90`): **`{prof['casino_qual_total']}`** ván (Thắng: **`{prof['casino_qual_wr']:.1f}%`**)\n"
+                f"- Cửa sổ Casino chuẩn (`>= x{min_mult:.2f}`): **`{prof['casino_qual_total']}/{prof['casino_qual_window_limit']}`** ván "
+                f"(Thắng: **`{prof['casino_qual_wr']:.1f}%`**)\n"
                 f"- Chuỗi Natural Blackjack hiện tại: **`{prof['bj_nat_streak']}`** • Phản đòn trộm/cướp: **`{prof['rob_defenses_count']}`**"
             ),
             inline=False,
@@ -345,7 +371,7 @@ class StoryCommands(commands.Cog):
         name="config",
         description="Xem hoặc chỉnh cấu hình Hệ thống Câu Chuyện ORV (Admin)",
     )
-    @commands.has_permissions(manage_guild=True)
+    @commands.has_permissions(administrator=True)
     async def story_config(
         self,
         inter: disnake.ApplicationCommandInteraction,
@@ -370,15 +396,33 @@ class StoryCommands(commands.Cog):
 
         full_path = STORY_CONFIG_KEYS[setting]
         try:
-            await asyncio.to_thread(config.update_config_patch, {full_path: value.strip()})
+            changes = await asyncio.to_thread(config.update_config_patch, {full_path: value.strip()})
         except (ValueError, TypeError) as exc:
             await send_error(inter, f"Giá trị không hợp lệ cho `{setting}`: {exc}")
             return
 
+        new_val = config.get_nested(full_path)
+        for ch in changes:
+            await emit_log(
+                self.bot,
+                guild_id=inter.guild.id,
+                category="config",
+                action="config_update",
+                level="info",
+                source="discord",
+                actor=inter.author,
+                channel=inter.channel,
+                title=f"Cập nhật cấu hình ({ch['key']})",
+                summary=f"{inter.author.display_name} đổi `{ch['key']}` từ `{ch['old']}` -> `{ch['new']}` qua `/story config`.",
+                details={"key": ch["key"], "before": ch["old"], "after": ch["new"]},
+                send_to_discord=False,
+                respect_ignore_user=False,
+            )
+
         await inter.response.send_message(
             embed=success_embed(
                 "Đã cập nhật cấu hình Câu Chuyện",
-                f"`{full_path}` = **{config.get_nested(full_path)}** *(đồng bộ ngay với Dashboard `/admin`)*.",
+                f"`{full_path}` = **{new_val}** *(đồng bộ ngay với Dashboard `/admin`)*.",
                 requester=inter.author,
             ),
             ephemeral=True,
@@ -387,7 +431,7 @@ class StoryCommands(commands.Cog):
     @story_config.error
     async def story_config_error(self, inter: disnake.ApplicationCommandInteraction, error):
         if isinstance(error, commands.MissingPermissions):
-            await send_error(inter, "Bạn cần quyền `Manage Server` để dùng lệnh này.", title="Thiếu quyền hạn")
+            await send_error(inter, "Bạn cần quyền `Administrator` để dùng lệnh này.", title="Thiếu quyền hạn")
         else:
             await send_error(inter, f"Đã xảy ra lỗi: `{error}`")
 

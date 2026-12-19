@@ -9,6 +9,7 @@ import disnake
 from disnake.ext import commands
 
 import config
+from utils.audit_logger import emit_story_unlock_logs
 from utils.economy_db import (
     EconomyError,
     get_economy_db,
@@ -166,8 +167,9 @@ class PotionSelectView(disnake.ui.View):
 class AdvanceConfirmView(disnake.ui.View):
     """Private confirmation view before attempting Sequence breakthrough."""
 
-    def __init__(self, db, guild_id: int, user_id: int, *, lose_control_penalty: int):
+    def __init__(self, bot: commands.Bot, db, guild_id: int, user_id: int, *, lose_control_penalty: int):
         super().__init__(timeout=60)
+        self.bot = bot
         self.db = db
         self.guild_id = guild_id
         self.user_id = user_id
@@ -228,6 +230,17 @@ class AdvanceConfirmView(disnake.ui.View):
                 requester=interaction.author,
             )
         await interaction.response.edit_message(embed=embed, view=self)
+        if res["success"]:
+            adv_unlocked = res.get("unlocked_stories") or ([res["unlocked_story"]] if res.get("unlocked_story") else [])
+            if adv_unlocked:
+                await emit_story_unlock_logs(
+                    self.bot,
+                    guild_id=self.guild_id,
+                    actor=interaction.author,
+                    channel=getattr(interaction, "channel", None),
+                    unlocked_stories=adv_unlocked,
+                    trigger_source="pathway_advance",
+                )
 
     @disnake.ui.button(label="Hủy", style=disnake.ButtonStyle.secondary)
     async def cancel_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
@@ -459,7 +472,7 @@ class PathwayCommands(commands.Cog):
             color=Theme.WARNING,
             requester=inter.author,
         )
-        view = AdvanceConfirmView(self.db, inter.guild.id, inter.author.id, lose_control_penalty=lose_penalty)
+        view = AdvanceConfirmView(self.bot, self.db, inter.guild.id, inter.author.id, lose_control_penalty=lose_penalty)
         await inter.response.send_message(embed=embed, view=view, ephemeral=True)
 
     @pathway_group.sub_command(name="switch", description="Dùng Thuốc Chuyển Đổi Con Đường (5,000 ở /shop) để đổi sang Con Đường khác")

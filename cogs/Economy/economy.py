@@ -11,7 +11,7 @@ import disnake
 from disnake.ext import commands
 
 import config
-from utils.audit_logger import emit_log
+from utils.audit_logger import emit_log, emit_story_unlock_logs
 from utils.economy_db import (
     CooldownError,
     EconomyError,
@@ -35,8 +35,8 @@ from utils.pathway_data import (
 )
 from utils.story_pet_data import (
     GRADE_GIANT,
-    SPECIAL_BRIBE_SCENARIO,
     WORK_SUB_SCENARIOS,
+    build_special_bribe_scenario,
 )
 from utils.ui import (
     EmbedPaginatorView,
@@ -471,7 +471,8 @@ class StealIdAliasQuizView(disnake.ui.View):
                 )
             elif res.get("blocked_by_shield"):
                 kept_txt = " *(Khiên không bị vỡ nhờ Câu Chuyện!)*" if res.get("shield_kept") else ""
-                t_story = _format_story_unlock_note(res.get("target_unlocked_story"), prefix_user=self.target.mention)
+                t_unlocked = res.get("target_unlocked_stories") or ([res["target_unlocked_story"]] if res.get("target_unlocked_story") else [])
+                t_story = _format_story_unlock_note(t_unlocked, prefix_user=self.target.mention)
                 embed = warning_embed(
                     "Bị Bảo Vệ CCCD chặn đứng",
                     (
@@ -491,7 +492,8 @@ class StealIdAliasQuizView(disnake.ui.View):
                     requester=interaction.author,
                 )
             else:
-                story_txt = _format_story_unlock_note(res.get("unlocked_story"))
+                s_unlocked = res.get("unlocked_stories") or ([res["unlocked_story"]] if res.get("unlocked_story") else [])
+                story_txt = _format_story_unlock_note(s_unlocked)
                 embed = success_embed(
                     "Trộm CCCD và cắm nhà cái thành công",
                     (
@@ -507,6 +509,26 @@ class StealIdAliasQuizView(disnake.ui.View):
                 interaction.response.edit_message(content=mention, embed=embed, view=self),
                 self._notify_target(res),
             )
+            if res.get("blocked_by_shield"):
+                t_u = res.get("target_unlocked_stories") or ([res["target_unlocked_story"]] if res.get("target_unlocked_story") else [])
+                await emit_story_unlock_logs(
+                    self.cog.bot,
+                    guild_id=self.guild_id,
+                    actor=self.target,
+                    channel=getattr(interaction, "channel", None),
+                    unlocked_stories=t_u,
+                    trigger_source="id_steal_defense",
+                )
+            elif res.get("success"):
+                s_u = res.get("unlocked_stories") or ([res["unlocked_story"]] if res.get("unlocked_story") else [])
+                await emit_story_unlock_logs(
+                    self.cog.bot,
+                    guild_id=self.guild_id,
+                    actor=self.thief,
+                    channel=getattr(interaction, "channel", None),
+                    unlocked_stories=s_u,
+                    trigger_source="id_steal",
+                )
 
         return _cb
 
@@ -546,15 +568,21 @@ class StealIdAliasQuizView(disnake.ui.View):
             await self._notify_target(result)
 
 
-def _format_story_unlock_note(unlocked: dict | None, *, prefix_user: str = "") -> str:
+def _format_story_unlock_note(unlocked: dict | list[dict] | None, *, prefix_user: str = "") -> str:
     if not unlocked:
         return ""
-    verb = "thăng cấp" if unlocked.get("is_upgrade") else "khai sinh"
-    who = f"{prefix_user} vừa {verb} Câu Chuyện" if prefix_user else f"Kênh Tinh Lưu khắc ghi Câu Chuyện mới ({verb})"
-    return (
-        f"\n\n**[KÊNH TINH LƯU]** {who}: **{unlocked['grade_tag']} {unlocked['story_name']} — {unlocked['grade_title']}**\n"
-        f"*{unlocked['lore_quote']}*"
-    )
+    items = unlocked if isinstance(unlocked, list) else [unlocked]
+    parts: list[str] = []
+    for item in items:
+        if not item:
+            continue
+        verb = "thăng cấp" if item.get("is_upgrade") else "khai sinh"
+        who = f"{prefix_user} vừa {verb} Câu Chuyện" if prefix_user else f"Kênh Tinh Lưu khắc ghi Câu Chuyện mới ({verb})"
+        parts.append(
+            f"\n\n**[KÊNH TINH LƯU]** {who}: **{item['grade_tag']} {item['story_name']} — {item['grade_title']}**\n"
+            f"*{item['lore_quote']}*"
+        )
+    return "".join(parts)
 
 
 class WorkSubScenarioView(disnake.ui.View):
@@ -562,6 +590,7 @@ class WorkSubScenarioView(disnake.ui.View):
 
     def __init__(
         self,
+        bot: commands.Bot,
         db,
         guild_id: int,
         author: disnake.abc.User,
@@ -569,18 +598,25 @@ class WorkSubScenarioView(disnake.ui.View):
         job_id: str,
         base_wage: int,
         is_special_bribe: bool = False,
+        bribe_amount: int = 5000,
     ):
         super().__init__(timeout=15.0)
+        self.bot = bot
         self.db = db
         self.guild_id = guild_id
         self.author = author
         self.job_id = job_id
         self.base_wage = base_wage
         self.is_special_bribe = is_special_bribe
+        self.bribe_amount = max(0, int(bribe_amount))
         self.resolved = False
         self.message: disnake.Message | None = None
 
-        sc = SPECIAL_BRIBE_SCENARIO if is_special_bribe else WORK_SUB_SCENARIOS.get(job_id, WORK_SUB_SCENARIOS["dunggay"])
+        sc = (
+            build_special_bribe_scenario(self.bribe_amount)
+            if is_special_bribe
+            else WORK_SUB_SCENARIOS.get(job_id, WORK_SUB_SCENARIOS["dunggay"])
+        )
         self.scenario = sc
         self.safe_btn.label = sc["safe_btn"][:80]
         self.rebel_btn.label = sc["rebel_btn"][:80]
@@ -601,23 +637,38 @@ class WorkSubScenarioView(disnake.ui.View):
         self.stop()
         disable_all_buttons(self)
 
-        res = await asyncio.to_thread(
-            self.db.resolve_work_sub_scenario,
-            self.guild_id,
-            self.author.id,
-            self.job_id,
-            rebelled=rebelled,
-            base_wage=self.base_wage,
-            is_special_bribe=self.is_special_bribe,
+        try:
+            res = await asyncio.to_thread(
+                self.db.resolve_work_sub_scenario,
+                self.guild_id,
+                self.author.id,
+                self.job_id,
+                rebelled=rebelled,
+                base_wage=self.base_wage,
+                is_special_bribe=self.is_special_bribe,
+            )
+        except EconomyError as exc:
+            await interaction.response.edit_message(
+                embed=warning_embed("Không thể xử lý Kịch Bản Phụ", str(exc), requester=interaction.author),
+                view=self,
+            )
+            return
+
+        unlocked_list = res.get("unlocked_stories") or ([res["unlocked_story"]] if res.get("unlocked_story") else [])
+        unlock_txt = _format_story_unlock_note(unlocked_list)
+        garnish_txt = (
+            f"\n**Anh Thơ Nụ siết nợ:** Đã thu họ ngay **-{fmt_coins(res['garnished'])}** "
+            f"(còn nợ `{fmt_coins(res['debt_remaining'])}`)."
+            if res.get("garnished", 0) > 0
+            else ""
         )
-        unlock_txt = _format_story_unlock_note(res.get("unlocked_story"))
 
         if self.is_special_bribe:
             if not rebelled:
                 embed = info_embed(
                     "Đã Nhận Phong Bì Thỏa Hiệp",
                     (
-                        f"{self.author.mention} đã nhận ngay **+{fmt_coins(res['coin_delta'])}** và ký giấy đi làm đúng khuôn mẫu.\n"
+                        f"{self.author.mention} đã nhận ngay **+{fmt_coins(res['coin_delta'])}** và ký giấy đi làm đúng khuôn mẫu.{garnish_txt}\n"
                         f"*(Các Chòm Sao thở dài tiếc nuối rồi chuyển kênh...)*"
                     ),
                     requester=interaction.author,
@@ -626,7 +677,7 @@ class WorkSubScenarioView(disnake.ui.View):
                 embed = success_embed(
                     "Xé Nát Phong Bì — Huyền Thoại Phố Thị",
                     (
-                        f"{self.author.mention} thẳng tay xé đôi chiếc phong bì **5,000 SC** trước sự chấn động của toàn Kênh Tinh Lưu!"
+                        f"{self.author.mention} thẳng tay xé đôi chiếc phong bì **{fmt_coins(self.bribe_amount)}** trước sự chấn động của toàn Kênh Tinh Lưu!"
                         f"{unlock_txt}"
                     ),
                     requester=interaction.author,
@@ -636,7 +687,7 @@ class WorkSubScenarioView(disnake.ui.View):
                 "Hoàn Tất Theo Đúng Kịch Bản",
                 (
                     f"{self.author.mention} chọn phương án an toàn và nhận thêm tiền bo **+{fmt_coins(res['coin_delta'])}** "
-                    f"(Ví: **{fmt_coins(res['balance_after'])}**)."
+                    f"(Ví: **{fmt_coins(res['balance_after'])}**).{garnish_txt}"
                 ),
                 requester=interaction.author,
             )
@@ -646,7 +697,7 @@ class WorkSubScenarioView(disnake.ui.View):
                 (
                     f"{self.scenario['win_text']}\n"
                     f"- Thưởng đột biến: **+{fmt_coins(res['coin_delta'])}** (Ví: **{fmt_coins(res['balance_after'])}**)\n"
-                    f"- Nghề đã phá kịch bản: **`{res['rebel_jobs_count']}/7`**"
+                    f"- Nghề đã phá kịch bản: **`{res['rebel_jobs_count']}/7`**{garnish_txt}"
                     f"{unlock_txt}"
                 ),
                 requester=interaction.author,
@@ -662,6 +713,15 @@ class WorkSubScenarioView(disnake.ui.View):
                 requester=interaction.author,
             )
         await interaction.response.edit_message(embed=embed, view=self)
+        if unlocked_list:
+            await emit_story_unlock_logs(
+                self.bot,
+                guild_id=self.guild_id,
+                actor=self.author,
+                channel=getattr(interaction, "channel", None),
+                unlocked_stories=unlocked_list,
+                trigger_source="work_sub_scenario",
+            )
 
     @disnake.ui.button(label="Làm theo kịch bản", style=disnake.ButtonStyle.secondary)
     async def safe_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
@@ -996,7 +1056,8 @@ class EconomyCommands(commands.Cog):
             if pet_lv
             else ""
         )
-        story_note = _format_story_unlock_note(res.get("unlocked_story"))
+        daily_unlocked = res.get("unlocked_stories") or ([res["unlocked_story"]] if res.get("unlocked_story") else [])
+        story_note = _format_story_unlock_note(daily_unlocked)
         embed = success_embed(
             "Điểm danh thành công",
             f"Bạn nhận được **+{fmt_coins(res['reward'])}** vào ví tiền mặt!{freeze_note}{exp_note}{streak_box_note}{pet_note}{garnish_note}{story_note}",
@@ -1006,6 +1067,16 @@ class EconomyCommands(commands.Cog):
         embed.add_field(name="Chuỗi điểm danh", value=f"**{res['streak']} ngày liên tiếp**", inline=True)
         embed.add_field(name="Số dư ví hiện tại", value=f"**{fmt_coins(res['balance'])}**", inline=True)
         await inter.response.send_message(embed=embed)
+
+        if daily_unlocked:
+            await emit_story_unlock_logs(
+                self.bot,
+                guild_id=inter.guild.id,
+                actor=inter.author,
+                channel=inter.channel,
+                unlocked_stories=daily_unlocked,
+                trigger_source="daily",
+            )
 
         cult_cog = self.bot.get_cog("CultivationCommands")
         if cult_cog is not None and hasattr(cult_cog, "maybe_trigger_ky_ngo"):
@@ -1027,7 +1098,9 @@ class EconomyCommands(commands.Cog):
         w_min = int(eco_cfg.get("work_min", 80))
         w_max = int(eco_cfg.get("work_max", 180))
         base_work_cd = int(eco_cfg.get("work_cooldown_sec", 1800))
-        cd_red = min(45, (int(mods.get("work_cd_reduce_pct", 0)) if cult_on else 0) + int(sp_bonuses["work_cd_pct"]))
+        raw_cd_cap = config.get_nested("STORY_CONFIG.work_cd_cap_pct", 45)
+        cd_cap = max(0, min(75, 45 if raw_cd_cap is None else int(raw_cd_cap)))
+        cd_red = min(cd_cap, (int(mods.get("work_cd_reduce_pct", 0)) if cult_on else 0) + int(sp_bonuses["work_cd_pct"]))
         cd = compute_effective_cooldown(base_work_cd, cd_red)
         raw_reward = random.randint(min(w_min, w_max), max(w_min, w_max))
         rebel_crit = sp_bonuses["rebel_proc_chance"] > 0 and random.random() < float(sp_bonuses["rebel_proc_chance"])
@@ -1095,7 +1168,8 @@ class EconomyCommands(commands.Cog):
             if res.get("garnished", 0) > 0
             else ""
         )
-        story_note = _format_story_unlock_note(res.get("unlocked_story"))
+        work_unlocked = res.get("unlocked_stories") or ([res["unlocked_story"]] if res.get("unlocked_story") else [])
+        story_note = _format_story_unlock_note(work_unlocked)
         job_tip = "\n*Mẹo: Dùng `/pathway job` để chọn nghề nghiệp của riêng bạn.*" if jdef is None else ""
 
         embed = success_embed(
@@ -1108,6 +1182,16 @@ class EconomyCommands(commands.Cog):
         embed.add_field(name="Ví hiện tại", value=f"**{fmt_coins(res['balance'])}**", inline=True)
         embed.add_field(name="Lần làm việc tiếp theo", value=f"<t:{res['next_work_ts']}:R>{work_cd_suffix}", inline=True)
         await inter.response.send_message(embed=embed)
+
+        if work_unlocked:
+            await emit_story_unlock_logs(
+                self.bot,
+                guild_id=inter.guild.id,
+                actor=inter.author,
+                channel=inter.channel,
+                unlocked_stories=work_unlocked,
+                trigger_source="work",
+            )
 
         # Secret private (ephemeral) notification for Beyonder drops & digestion
         dropped_pid = tick.get("dropped_potion_id")
@@ -1161,23 +1245,29 @@ class EconomyCommands(commands.Cog):
                 await inter.followup.send(embed=secret_embed, ephemeral=True)
 
         if config.is_feature_enabled("stories", True):
-            sub_chance = float(config.get_nested("STORY_CONFIG.sub_scenario_chance", 0.12) or 0.12)
-            if random.random() < sub_chance:
+            raw_sub = config.get_nested("STORY_CONFIG.sub_scenario_chance", 0.12)
+            sub_chance = 0.12 if raw_sub is None else float(raw_sub)
+            if sub_chance > 0.0 and random.random() < sub_chance:
                 s_prof = await asyncio.to_thread(self.db.get_story_profile, inter.guild.id, inter.author.id)
                 rebel_owned = s_prof["owned_map"].get("rebel_scenario")
                 is_bribe = (
                     len(s_prof["rebel_jobs"]) >= 7
                     and not s_prof["refused_bribe"]
+                    and not s_prof["bribe_claimed"]
                     and (rebel_owned is None or int(rebel_owned["grade"]) < GRADE_GIANT)
                 )
+                raw_bribe = config.get_nested("STORY_CONFIG.bribe_reward_sc", 5000)
+                bribe_amt = 5000 if raw_bribe is None else int(raw_bribe)
                 eff_jid = jdef.id if jdef is not None else random.choice(tuple(WORK_SUB_SCENARIOS.keys()))
                 sc_view = WorkSubScenarioView(
+                    self.bot,
                     self.db,
                     inter.guild.id,
                     inter.author,
                     job_id=eff_jid,
                     base_wage=raw_reward,
                     is_special_bribe=is_bribe,
+                    bribe_amount=bribe_amt,
                 )
                 sc_embed = make_embed(
                     title=sc_view.scenario["title"],
@@ -1457,9 +1547,11 @@ class EconomyCommands(commands.Cog):
             if res.get("shield_broken")
             else ""
         )
+        robber_unlocked = res.get("unlocked_stories") or ([res["unlocked_story"]] if res.get("unlocked_story") else [])
+        target_unlocked = res.get("target_unlocked_stories") or ([res["target_unlocked_story"]] if res.get("target_unlocked_story") else [])
         if res.get("shield_triggered"):
             kept_txt = " *(Khiên không bị vỡ nhờ Câu Chuyện!)*" if res.get("shield_kept") else ""
-            t_story = _format_story_unlock_note(res.get("target_unlocked_story"), prefix_user=member.mention)
+            t_story = _format_story_unlock_note(target_unlocked, prefix_user=member.mention)
             embed = make_embed(
                 title="Bị Chặn Bởi Khiên Chống Cướp!",
                 description=(
@@ -1472,7 +1564,7 @@ class EconomyCommands(commands.Cog):
             embed.add_field(name="Ví của bạn", value=f"**{fmt_coins(res['robber_balance'])}**", inline=True)
             embed.add_field(name=f"Ví của {member.display_name}", value=f"**{fmt_coins(res['target_balance'])}**", inline=True)
         elif res["success"]:
-            story_txt = _format_story_unlock_note(res.get("unlocked_story"))
+            story_txt = _format_story_unlock_note(robber_unlocked)
             embed = make_embed(
                 title="Phi vụ thành công",
                 description=f"{inter.author.mention} đã lấy gọn **{fmt_coins(res['amount'])}** từ ví của {member.mention}!{charm_note}{shield_broken_note}{hap_tinh_note}{story_txt}",
@@ -1482,7 +1574,7 @@ class EconomyCommands(commands.Cog):
             embed.add_field(name="Ví của bạn", value=f"**{fmt_coins(res['robber_balance'])}**", inline=True)
             embed.add_field(name=f"Ví của {member.display_name}", value=f"**{fmt_coins(res['target_balance'])}**", inline=True)
         else:
-            t_story = _format_story_unlock_note(res.get("target_unlocked_story"), prefix_user=member.mention)
+            t_story = _format_story_unlock_note(target_unlocked, prefix_user=member.mention)
             fine_text = (
                 f"bị phạt **{fmt_coins(res['amount'])}** bồi thường cho {member.mention}"
                 if res["amount"] > 0
@@ -1533,6 +1625,24 @@ class EconomyCommands(commands.Cog):
             send_to_discord=False,
             respect_ignore_user=False,
         )
+        if robber_unlocked:
+            await emit_story_unlock_logs(
+                self.bot,
+                guild_id=inter.guild.id,
+                actor=inter.author,
+                channel=inter.channel,
+                unlocked_stories=robber_unlocked,
+                trigger_source="rob",
+            )
+        if target_unlocked:
+            await emit_story_unlock_logs(
+                self.bot,
+                guild_id=inter.guild.id,
+                actor=member,
+                channel=inter.channel,
+                unlocked_stories=target_unlocked,
+                trigger_source="rob_defense",
+            )
 
     async def _run_richest(self, inter: disnake.ApplicationCommandInteraction, mode: str):
         if not await self._ensure_enabled(inter):
@@ -1975,7 +2085,8 @@ class EconomyCommands(commands.Cog):
             if res.get("loan_kind") == "p2p" and res.get("lender_id")
             else " cho nhà cái"
         )
-        story_txt = _format_story_unlock_note(res.get("unlocked_story"))
+        redeem_unlocked = res.get("unlocked_stories") or ([res["unlocked_story"]] if res.get("unlocked_story") else [])
+        story_txt = _format_story_unlock_note(redeem_unlocked)
         embed = success_embed(
             "Đã chuộc lại CCCD thành công",
             (
@@ -1988,6 +2099,15 @@ class EconomyCommands(commands.Cog):
         embed.add_field(name="Ví còn lại", value=f"**{fmt_coins(res['balance'])}**", inline=True)
         embed.add_field(name="Ngân hàng còn lại", value=f"**{fmt_coins(res['bank'])}**", inline=True)
         await inter.response.send_message(embed=embed)
+        if redeem_unlocked:
+            await emit_story_unlock_logs(
+                self.bot,
+                guild_id=inter.guild.id,
+                actor=inter.author,
+                channel=inter.channel,
+                unlocked_stories=redeem_unlocked,
+                trigger_source="id_redeem",
+            )
 
     @id_group.sub_command(
         name="config",

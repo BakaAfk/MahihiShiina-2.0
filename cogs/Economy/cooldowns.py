@@ -134,8 +134,11 @@ class CooldownCommands(commands.Cog):
         else:
             daily_line = "**Sẵn sàng ngay**"
 
+        raw_cd_cap = config.get_nested("STORY_CONFIG.work_cd_cap_pct", 45)
+        work_cd_cap = max(0, min(75, 45 if raw_cd_cap is None else int(raw_cd_cap)))
+
         def _fmt_cmd_cd(last_ts: int, cd: int, red: int, *, story_red: int = 0) -> str:
-            eff_red = min(45, red + story_red) if story_red > 0 else red
+            eff_red = min(work_cd_cap, red + story_red) if story_red > 0 else red
             tags: list[str] = []
             if red > 0:
                 tags.append(f"Khí Vận -{red}%")

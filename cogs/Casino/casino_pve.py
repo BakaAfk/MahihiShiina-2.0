@@ -20,7 +20,7 @@ from cogs.Casino.game_logic import (
     mines_multiplier,
     spin_slots,
 )
-from utils.audit_logger import emit_log
+from utils.audit_logger import emit_log, emit_story_unlock_logs
 from utils.economy_db import EconomyError, fmt_coins, get_economy_db
 from utils.ui import Theme, disable_all_buttons, make_embed, send_error, warning_embed
 
@@ -34,10 +34,13 @@ def _insurance_note(res: dict) -> str:
     story_note = res.get("story_note")
     if story_note:
         parts.append(f"\n**Câu Chuyện**: {story_note}")
-    unl = res.get("unlocked_story")
-    if unl:
+    unlocked_list = res.get("unlocked_stories") or ([res["unlocked_story"]] if res.get("unlocked_story") else [])
+    for unl in unlocked_list:
+        if not unl:
+            continue
+        verb = "Thăng bậc" if unl.get("is_upgrade") else "Khai sinh"
         parts.append(
-            f"\n**[KÊNH TINH LƯU]** Khai sinh: **{unl['grade_tag']} {unl['story_name']} — {unl['grade_title']}**\n*{unl['lore_quote']}*"
+            f"\n**[KÊNH TINH LƯU]** {verb}: **{unl['grade_tag']} {unl['story_name']} — {unl['grade_title']}**\n*{unl['lore_quote']}*"
         )
     return "".join(parts)
 
@@ -194,6 +197,7 @@ class BlackjackView(disnake.ui.View):
             total_wagered = self.bet + self.insurance_bet
 
             won = False
+            is_push = False
             if surrendered:
                 payout = max(1, self.base_bet // 2)
                 color = Theme.WARNING
@@ -222,6 +226,7 @@ class BlackjackView(disnake.ui.View):
                 outcome = f"Bạn thắng! Nhận **{fmt_coins(payout)}** (lãi **+{fmt_coins(self.bet)}**)."
             elif p_val == d_val:
                 payout = self.bet
+                is_push = True
                 color = Theme.INFO
                 outcome = f"Hòa ({p_val} - {d_val})! Hoàn lại **{fmt_coins(self.bet)}**."
             else:
@@ -243,6 +248,8 @@ class BlackjackView(disnake.ui.View):
                     "player": [str(c) for c in self.player_hand],
                     "dealer": [str(c) for c in self.dealer_hand],
                     "surrendered": surrendered,
+                    "is_push": is_push,
+                    "player_natural_bj": False,
                     "insurance_bet": self.insurance_bet,
                 },
             )
@@ -262,8 +269,10 @@ class BlackjackView(disnake.ui.View):
                     pass
             self.stop()
 
+            story_bonus = int(wallet.get("story_bonus", 0) or 0)
+            total_payout = payout + story_bonus
             big_threshold = int(config.get_nested("CASINO_CONFIG.big_win_log_threshold", 5000) or 5000)
-            if won and (payout - self.bet) >= big_threshold:
+            if won and (total_payout - self.bet) >= big_threshold:
                 await emit_log(
                     self.bot,
                     guild_id=self.guild_id,
@@ -273,10 +282,18 @@ class BlackjackView(disnake.ui.View):
                     actor=self.user,
                     channel_id=self.channel_id,
                     title="Thắng lớn tại Blackjack",
-                    summary=f"{self.user.display_name} thắng {fmt_coins(payout)} (cược {fmt_coins(self.bet)}) tại Blackjack.",
-                    details={"game": "blackjack", "bet": self.bet, "payout": payout},
+                    summary=f"{self.user.display_name} thắng {fmt_coins(total_payout)} (cược {fmt_coins(self.bet)}) tại Blackjack.",
+                    details={"game": "blackjack", "bet": self.bet, "payout": payout, "story_bonus": story_bonus, "total_payout": total_payout},
                     respect_ignore_user=False,
                 )
+            await emit_story_unlock_logs(
+                self.bot,
+                guild_id=self.guild_id,
+                actor=self.user,
+                channel_id=self.channel_id,
+                unlocked_stories=wallet.get("unlocked_stories"),
+                trigger_source="casino_blackjack",
+            )
         finally:
             self.active_users.discard(self.user.id)
 
@@ -503,6 +520,14 @@ class MinesView(disnake.ui.View):
             )
             await interaction.response.edit_message(embed=embed, view=self)
             self.stop()
+            await emit_story_unlock_logs(
+                self.bot,
+                guild_id=self.guild_id,
+                actor=self.user,
+                channel_id=self.channel_id,
+                unlocked_stories=wallet.get("unlocked_stories"),
+                trigger_source="casino_mines",
+            )
             return
 
         self.revealed.add(idx)
@@ -563,8 +588,10 @@ class MinesView(disnake.ui.View):
                 pass
         self.stop()
 
+        story_bonus = int(wallet.get("story_bonus", 0) or 0)
+        total_payout = payout + story_bonus
         big_threshold = int(config.get_nested("CASINO_CONFIG.big_win_log_threshold", 5000) or 5000)
-        if won and (payout - self.bet) >= big_threshold:
+        if won and (total_payout - self.bet) >= big_threshold:
             await emit_log(
                 self.bot,
                 guild_id=self.guild_id,
@@ -574,10 +601,18 @@ class MinesView(disnake.ui.View):
                 actor=self.user,
                 channel_id=self.channel_id,
                 title="Thắng lớn tại Mines",
-                summary=f"{self.user.display_name} rút {fmt_coins(payout)} (x{mult:.2f}, {self.bombs} bom) tại Mines.",
-                details={"game": "mines", "bet": self.bet, "payout": payout, "multiplier": mult},
+                summary=f"{self.user.display_name} rút {fmt_coins(total_payout)} (x{mult:.2f}, {self.bombs} bom) tại Mines.",
+                details={"game": "mines", "bet": self.bet, "payout": payout, "story_bonus": story_bonus, "total_payout": total_payout, "multiplier": mult},
                 respect_ignore_user=False,
             )
+        await emit_story_unlock_logs(
+            self.bot,
+            guild_id=self.guild_id,
+            actor=self.user,
+            channel_id=self.channel_id,
+            unlocked_stories=wallet.get("unlocked_stories"),
+            trigger_source="casino_mines",
+        )
 
     async def on_timeout(self):
         if not self.finished:
@@ -656,7 +691,24 @@ class SlotsReplayView(disnake.ui.View):
             button.disabled = False
             self.cog.active_users.discard(interaction.author.id)
 
-        await self.cog._maybe_log_slots_win(interaction.guild.id, interaction.author, interaction.channel, self.bet, payout, mult, reels)
+        await self.cog._maybe_log_slots_win(
+            interaction.guild.id,
+            interaction.author,
+            interaction.channel,
+            self.bet,
+            payout,
+            mult,
+            reels,
+            story_bonus=int(res.get("story_bonus", 0) or 0),
+        )
+        await emit_story_unlock_logs(
+            self.cog.bot,
+            guild_id=interaction.guild.id,
+            actor=interaction.author,
+            channel=interaction.channel,
+            unlocked_stories=res.get("unlocked_stories"),
+            trigger_source="casino_slots",
+        )
 
 
 class CasinoPvE(commands.Cog):
@@ -677,9 +729,21 @@ class CasinoPvE(commands.Cog):
             footer="[7]x25 | [DM]x12 | [BL]x6 | [GR]x4 | [LM]x3 | [CH]x2.5",
         )
 
-    async def _maybe_log_slots_win(self, guild_id: int, author, channel, bet: int, payout: int, mult: float, reels):
+    async def _maybe_log_slots_win(
+        self,
+        guild_id: int,
+        author,
+        channel,
+        bet: int,
+        payout: int,
+        mult: float,
+        reels,
+        *,
+        story_bonus: int = 0,
+    ):
+        total_payout = payout + max(0, int(story_bonus))
         big_threshold = int(config.get_nested("CASINO_CONFIG.big_win_log_threshold", 5000) or 5000)
-        if (payout - bet) >= big_threshold:
+        if (total_payout - bet) >= big_threshold:
             await emit_log(
                 self.bot,
                 guild_id=guild_id,
@@ -689,8 +753,15 @@ class CasinoPvE(commands.Cog):
                 actor=author,
                 channel=channel,
                 title="Nổ hũ Slots",
-                summary=f"{author.display_name} trúng {fmt_coins(payout)} (x{mult}) tại Slots!",
-                details={"game": "slots", "bet": bet, "payout": payout, "reels": [r[0] for r in reels]},
+                summary=f"{author.display_name} trúng {fmt_coins(total_payout)} (x{mult}) tại Slots!",
+                details={
+                    "game": "slots",
+                    "bet": bet,
+                    "payout": payout,
+                    "story_bonus": story_bonus,
+                    "total_payout": total_payout,
+                    "reels": [r[0] for r in reels],
+                },
                 respect_ignore_user=False,
             )
 
@@ -791,6 +862,7 @@ class CasinoPvE(commands.Cog):
             # If Dealer shows Ace and player doesn't have Natural BJ, let player see Insurance button first!
             if p_bj or (d_bj and dealer_hand[0].rank != "A"):
                 bj_mult = float(config.get_nested("CASINO_CONFIG.blackjack_natural_payout", 1.5) or 1.5)
+                is_push = False
                 if p_bj and not d_bj:
                     payout = int(round(bet * (1.0 + bj_mult)))
                     won = True
@@ -799,6 +871,7 @@ class CasinoPvE(commands.Cog):
                 elif p_bj and d_bj:
                     payout = bet
                     won = False
+                    is_push = True
                     color = Theme.INFO
                     outcome = f"Cả hai cùng Blackjack — Hòa! Hoàn lại **{fmt_coins(bet)}**."
                 else:
@@ -816,7 +889,13 @@ class CasinoPvE(commands.Cog):
                     total_wagered=bet,
                     payout=payout,
                     won=won,
-                    details={"natural_bj": True, "player": [str(c) for c in player_hand], "dealer": [str(c) for c in dealer_hand]},
+                    details={
+                        "natural_bj": True,
+                        "player_natural_bj": p_bj,
+                        "is_push": is_push,
+                        "player": [str(c) for c in player_hand],
+                        "dealer": [str(c) for c in dealer_hand],
+                    },
                 )
                 embed = make_embed(
                     title="Blackjack (Xì Dách) — PvE",
@@ -829,6 +908,39 @@ class CasinoPvE(commands.Cog):
                 post_view = BlackjackPostGameView(self, inter.author.id, bet)
                 await orig_msg.edit(embed=embed, view=post_view)
                 self.active_users.discard(inter.author.id)
+
+                story_bonus = int(wallet.get("story_bonus", 0) or 0)
+                total_payout = payout + story_bonus
+                big_threshold = int(config.get_nested("CASINO_CONFIG.big_win_log_threshold", 5000) or 5000)
+                if won and (total_payout - bet) >= big_threshold:
+                    await emit_log(
+                        self.bot,
+                        guild_id=inter.guild.id,
+                        category="economy",
+                        action="casino_big_win",
+                        level="info",
+                        actor=inter.author,
+                        channel_id=inter.channel.id,
+                        title="Thắng lớn Natural Blackjack",
+                        summary=f"{inter.author.display_name} thắng {fmt_coins(total_payout)} (cược {fmt_coins(bet)}) với Natural Blackjack.",
+                        details={
+                            "game": "blackjack",
+                            "natural_bj": True,
+                            "bet": bet,
+                            "payout": payout,
+                            "story_bonus": story_bonus,
+                            "total_payout": total_payout,
+                        },
+                        respect_ignore_user=False,
+                    )
+                await emit_story_unlock_logs(
+                    self.bot,
+                    guild_id=inter.guild.id,
+                    actor=inter.author,
+                    channel_id=inter.channel.id,
+                    unlocked_stories=wallet.get("unlocked_stories"),
+                    trigger_source="casino_blackjack",
+                )
                 return
 
             view = BlackjackView(
@@ -915,7 +1027,24 @@ class CasinoPvE(commands.Cog):
         finally:
             self.active_users.discard(inter.author.id)
 
-        await self._maybe_log_slots_win(inter.guild.id, inter.author, inter.channel, bet, payout, mult, reels)
+        await self._maybe_log_slots_win(
+            inter.guild.id,
+            inter.author,
+            inter.channel,
+            bet,
+            payout,
+            mult,
+            reels,
+            story_bonus=int(res.get("story_bonus", 0) or 0),
+        )
+        await emit_story_unlock_logs(
+            self.bot,
+            guild_id=inter.guild.id,
+            actor=inter.author,
+            channel=inter.channel,
+            unlocked_stories=res.get("unlocked_stories"),
+            trigger_source="casino_slots",
+        )
 
     async def _run_coinflip(self, inter: disnake.ApplicationCommandInteraction, bet: int, side: str):
         err = check_casino_allowed(inter, mode="pve", game_key="coinflip", bet=bet)
@@ -971,6 +1100,14 @@ class CasinoPvE(commands.Cog):
             await orig_msg.edit(embed=embed)
         finally:
             self.active_users.discard(inter.author.id)
+        await emit_story_unlock_logs(
+            self.bot,
+            guild_id=inter.guild.id,
+            actor=inter.author,
+            channel=inter.channel,
+            unlocked_stories=res.get("unlocked_stories"),
+            trigger_source="casino_coinflip",
+        )
 
     @commands.slash_command(name="coinflip", description="Tung đồng xu Sấp/Ngửa x2 tiền cược")
     async def coinflip(
@@ -1069,6 +1206,14 @@ class CasinoPvE(commands.Cog):
             await orig_msg.edit(embed=embed)
         finally:
             self.active_users.discard(inter.author.id)
+        await emit_story_unlock_logs(
+            self.bot,
+            guild_id=inter.guild.id,
+            actor=inter.author,
+            channel=inter.channel,
+            unlocked_stories=res.get("unlocked_stories"),
+            trigger_source="casino_dice",
+        )
 
     @commands.slash_command(name="mines", description="Chơi dò mìn Mines 4x4 — Mở ô an toàn tăng hệ số, rút tiền bất cứ lúc nào")
     async def mines(
