@@ -546,6 +546,45 @@ code {
 
 [hidden] { display: none !important; }
 
+/* Auto-Reply & Admin Say helpers */
+.ar-options-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 6px 2px;
+}
+.ar-advanced {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 14px;
+}
+.ar-advanced summary {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--primary-deep);
+  cursor: pointer;
+  user-select: none;
+}
+.ar-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+.ar-code-preview {
+  display: inline-block;
+  max-width: 340px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 7px;
+  font-size: 0.82rem;
+}
+.ar-row-disabled { opacity: 0.62; }
+
 @media (max-width: 980px) {
   .config-grid, .kpi-grid, .logs-filter-row { grid-template-columns: 1fr; }
   .form-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }

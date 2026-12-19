@@ -734,6 +734,7 @@ class ServerConfig(commands.Cog):
                 "PVE_CONFIG",
                 "CASINO_CONFIG",
                 "STORY_CONFIG",
+                "AUTO_REPLY_CONFIG",
                 "LOGGING_CONFIG",
                 "FEATURE_FLAGS",
             ],

@@ -19,6 +19,13 @@
       total_pages: 1,
       timer: null,
     },
+    autoReply: {
+      enabled: true,
+      default_cooldown_sec: 5,
+      ignored_channel_ids: [],
+      rules: [],
+      search: "",
+    },
     activeTab: "config",
   };
 
@@ -36,6 +43,30 @@
     karuta_filter: "Ghi nhận kỷ lục Karuta tự động",
     truong_filter: "Bộ đếm từ khóa 'chửi trường'",
     wispbyte_reminder: "Nhắc check-in Wispbyte chu kỳ 14 ngày",
+    auto_reply: "Bot tự động trả lời theo hành động (Auto-Reply)",
+  };
+
+  const AR_ACTION_LABELS = {
+    message: "Gửi tin nhắn",
+    reaction: "Thả Reaction",
+    member_join: "Vào Server",
+    voice_join: "Vào kênh Voice",
+  };
+
+  const AR_MATCH_LABELS = {
+    contains: "Chứa",
+    exact: "Chính xác",
+    word: "Nguyên từ",
+    starts_with: "Bắt đầu",
+    ends_with: "Kết thúc",
+    regex: "Regex",
+  };
+
+  const AR_REPLY_LABELS = {
+    reply: "Reply",
+    send: "Gửi kênh",
+    react: "Thả Emoji",
+    dm: "Nhắn DM",
   };
 
   const GAME_LABELS = {
@@ -208,7 +239,8 @@
     populateConfigForm();
     populateLogChannelFilter();
     populateEconomySelectors();
-    await Promise.all([loadLogs(true), loadEconomyOverview()]);
+    populateAutoReplySelectors();
+    await Promise.all([loadLogs(true), loadEconomyOverview(), loadAutoReplies()]);
     startLogsAutoRefresh();
   }
 
@@ -476,6 +508,7 @@
       populateConfigForm();
       showToast(`Đã lưu thành công ${res.changes_count} thay đổi cấu hình!`, "success");
       loadLogs(true);
+      loadAutoReplies();
     } catch (err) {
       showToast(`Lỗi lưu cấu hình: ${err.message}`, "error");
     } finally {
@@ -496,6 +529,7 @@
       populateConfigForm();
       showToast(`Đã reset nhóm cấu hình ${section}.`, "success");
       loadLogs(true);
+      loadAutoReplies();
     } catch (err) {
       showToast(`Lỗi reset: ${err.message}`, "error");
     }
@@ -804,6 +838,341 @@
     }
   }
 
+  // --- Auto-Reply & Admin Say ---
+
+  function populateAutoReplySelectors() {
+    const saySel = $("sayChannelSelect");
+    if (saySel) {
+      const opts = ['<option value="">-- Chọn kênh văn bản --</option>'];
+      for (const ch of state.meta.text_channels) {
+        opts.push(`<option value="${esc(ch.id)}">#${esc(ch.name)} (${esc(ch.category)})</option>`);
+      }
+      saySel.innerHTML = opts.join("");
+    }
+
+    const allChannels = [
+      ...state.meta.text_channels.map((c) => ({ id: String(c.id), label: `#${c.name}` })),
+      ...state.meta.voice_channels.map((c) => ({ id: String(c.id), label: `[VC] ${c.name}` })),
+    ];
+
+    const renderChannelChecks = (elId, cls) => {
+      const el = $(elId);
+      if (!el) return;
+      el.innerHTML = allChannels.length
+        ? allChannels
+            .map(
+              (ch) => `
+            <label class="role-chip-check">
+              <input type="checkbox" class="${cls}" value="${esc(ch.id)}" />
+              <span>${esc(ch.label)}</span>
+            </label>`
+            )
+            .join("")
+        : '<span class="muted">Không có kênh nào.</span>';
+    };
+    renderChannelChecks("arGlobalIgnoredChannels", "ar-global-ignored-cb");
+    renderChannelChecks("arRuleChannelsPicker", "ar-rule-ch-cb");
+
+    const rolesEl = $("arRuleRolesPicker");
+    if (rolesEl) {
+      const roles = state.meta.roles.filter((r) => !r.managed);
+      rolesEl.innerHTML = roles.length
+        ? roles
+            .map(
+              (r) => `
+            <label class="role-chip-check">
+              <input type="checkbox" class="ar-rule-role-cb" value="${esc(r.id)}" />
+              <span>@${esc(r.name)}</span>
+            </label>`
+            )
+            .join("")
+        : '<span class="muted">Không có role tùy chỉnh nào.</span>';
+    }
+
+    const memSel = $("arMemberQuickAdd");
+    if (memSel) {
+      memSel.innerHTML =
+        '<option value="">-- Chọn để thêm User ID --</option>' +
+        state.meta.members
+          .map((m) => `<option value="${esc(m.id)}">${esc(m.name)} (@${esc(m.username)})</option>`)
+          .join("");
+    }
+  }
+
+  function updateAutoReplyFormVisibility() {
+    const action = $("arActionType").value;
+    const replyModeEl = $("arReplyMode");
+    const isMsg = action === "message";
+    const isReact = action === "reaction";
+
+    $("arMatchModeField").hidden = !isMsg;
+    $("arTriggerField").hidden = !isMsg && !isReact;
+    $("arCaseWrap").hidden = !isMsg && !isReact;
+    $("arAccentWrap").hidden = !isMsg;
+
+    if (isMsg) {
+      $("arTriggerLabel").textContent = "Từ khóa / Cụm từ kích hoạt";
+      $("arTriggerInput").placeholder = "VD: implement chưa b";
+      $("arTriggerInput").required = true;
+    } else if (isReact) {
+      $("arTriggerLabel").textContent = "Emoji kích hoạt (để trống = mọi reaction)";
+      $("arTriggerInput").placeholder = "VD: 😂 hoặc tên custom emoji";
+      $("arTriggerInput").required = false;
+    } else {
+      $("arTriggerInput").required = false;
+    }
+
+    const disableReplyReact = action === "member_join" || action === "voice_join";
+    Array.from(replyModeEl.options).forEach((opt) => {
+      if (opt.value === "reply" || opt.value === "react") {
+        opt.disabled = disableReplyReact;
+      }
+    });
+    if (disableReplyReact && (replyModeEl.value === "reply" || replyModeEl.value === "react")) {
+      replyModeEl.value = "send";
+    }
+    $("arMentionWrap").hidden = replyModeEl.value !== "reply";
+  }
+
+  function resetAutoReplyForm() {
+    $("arEditingId").value = "";
+    $("arFormTitle").textContent = "Thêm quy tắc Tự động trả lời";
+    $("arSubmitBtn").textContent = "Thêm quy tắc";
+    $("arCancelEditBtn").hidden = true;
+    $("arNameInput").value = "";
+    $("arActionType").value = "message";
+    $("arMatchMode").value = "contains";
+    $("arTriggerInput").value = "";
+    $("arReplyMode").value = "reply";
+    $("arResponseInput").value = "";
+    $("arCooldownInput").value = String(state.autoReply.default_cooldown_sec ?? 5);
+    $("arChanceInput").value = "100";
+    $("arEnabledInput").checked = true;
+    $("arMentionAuthor").checked = true;
+    $("arCaseSensitive").checked = false;
+    $("arIgnoreAccents").checked = false;
+    $("arUserIdsInput").value = "";
+    $("arMemberQuickAdd").value = "";
+    document.querySelectorAll(".ar-rule-ch-cb, .ar-rule-role-cb").forEach((cb) => {
+      cb.checked = false;
+    });
+    updateAutoReplyFormVisibility();
+  }
+
+  function fillAutoReplyFormForEdit(rule) {
+    if (!rule) return;
+    $("arEditingId").value = rule.id;
+    $("arFormTitle").textContent = `Chỉnh sửa quy tắc (${rule.id})`;
+    $("arSubmitBtn").textContent = "Lưu thay đổi";
+    $("arCancelEditBtn").hidden = false;
+
+    $("arNameInput").value = rule.name || "";
+    $("arActionType").value = rule.action_type || "message";
+    $("arMatchMode").value = rule.match_mode || "contains";
+    $("arTriggerInput").value = rule.trigger || "";
+    $("arReplyMode").value = rule.reply_mode || "reply";
+    $("arResponseInput").value = rule.response || "";
+    $("arCooldownInput").value = String(rule.cooldown_sec ?? 5);
+    $("arChanceInput").value = String(rule.chance_pct ?? 100);
+    $("arEnabledInput").checked = Boolean(rule.enabled);
+    $("arMentionAuthor").checked = rule.mention_author !== false;
+    $("arCaseSensitive").checked = Boolean(rule.case_sensitive);
+    $("arIgnoreAccents").checked = Boolean(rule.ignore_accents);
+    $("arUserIdsInput").value = (rule.user_ids || []).join(", ");
+
+    const chSet = new Set((rule.channel_ids || []).map(String));
+    document.querySelectorAll(".ar-rule-ch-cb").forEach((cb) => {
+      cb.checked = chSet.has(cb.value);
+    });
+    const roleSet = new Set((rule.role_ids || []).map(String));
+    document.querySelectorAll(".ar-rule-role-cb").forEach((cb) => {
+      cb.checked = roleSet.has(cb.value);
+    });
+
+    updateAutoReplyFormVisibility();
+    const formCard = $("arRuleForm").closest(".panel-card");
+    if (formCard) formCard.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function renderAutoReplyGlobalControls() {
+    $("arGlobalEnabled").checked = Boolean(state.autoReply.enabled);
+    $("arDefaultCooldown").value = String(state.autoReply.default_cooldown_sec ?? 5);
+    const ignSet = new Set((state.autoReply.ignored_channel_ids || []).map(String));
+    document.querySelectorAll(".ar-global-ignored-cb").forEach((cb) => {
+      cb.checked = ignSet.has(cb.value);
+    });
+  }
+
+  function renderAutoReplyTable() {
+    const tbody = $("arRulesTableBody");
+    const allRules = state.autoReply.rules || [];
+    const activeCount = allRules.filter((r) => r.enabled).length;
+    $("arCountBadge").textContent = `${activeCount}/${allRules.length} đang bật`;
+
+    const q = (state.autoReply.search || "").toLowerCase();
+    const filtered = q
+      ? allRules.filter(
+          (r) =>
+            (r.name || "").toLowerCase().includes(q) ||
+            (r.trigger || "").toLowerCase().includes(q) ||
+            (r.response || "").toLowerCase().includes(q) ||
+            (r.id || "").toLowerCase().includes(q)
+        )
+      : allRules;
+
+    if (!filtered.length) {
+      tbody.innerHTML =
+        '<tr><td colspan="5" class="empty-cell">Chưa có quy tắc Auto-Reply nào phù hợp.</td></tr>';
+      return;
+    }
+
+    const chNameMap = new Map([
+      ...state.meta.text_channels.map((c) => [String(c.id), `#${c.name}`]),
+      ...state.meta.voice_channels.map((c) => [String(c.id), `[VC] ${c.name}`]),
+    ]);
+    const roleNameMap = new Map(state.meta.roles.map((r) => [String(r.id), `@${r.name}`]));
+
+    tbody.innerHTML = filtered
+      .map((r) => {
+        const actLabel = AR_ACTION_LABELS[r.action_type] || r.action_type;
+        const matchLabel = r.action_type === "message" ? ` • ${AR_MATCH_LABELS[r.match_mode] || r.match_mode}` : "";
+        const replyLabel = AR_REPLY_LABELS[r.reply_mode] || r.reply_mode;
+
+        const flags = [];
+        if (r.action_type === "message" && r.ignore_accents) flags.push("Bỏ dấu");
+        if (r.case_sensitive) flags.push("Phân biệt HOA/thường");
+        if (r.reply_mode === "reply" && !r.mention_author) flags.push("Không ping");
+
+        const scopeParts = [];
+        if (r.channel_ids && r.channel_ids.length) {
+          const names = r.channel_ids.slice(0, 3).map((id) => chNameMap.get(String(id)) || id);
+          scopeParts.push(`Kênh: ${names.join(", ")}${r.channel_ids.length > 3 ? ` +${r.channel_ids.length - 3}` : ""}`);
+        }
+        if (r.user_ids && r.user_ids.length) {
+          scopeParts.push(`User: ${r.user_ids.length} người`);
+        }
+        if (r.role_ids && r.role_ids.length) {
+          const rNames = r.role_ids.slice(0, 2).map((id) => roleNameMap.get(String(id)) || id);
+          scopeParts.push(`Role: ${rNames.join(", ")}${r.role_ids.length > 2 ? ` +${r.role_ids.length - 2}` : ""}`);
+        }
+        const scopeHtml = scopeParts.length ? scopeParts.map(esc).join("<br>") : '<span class="muted">Toàn server</span>';
+
+        const triggerHtml =
+          r.action_type === "message" || r.action_type === "reaction"
+            ? `<div style="margin-bottom:4px;"><span class="muted">Khi:</span> <span class="ar-code-preview">${esc(r.trigger || "(Mọi reaction)")}</span></div>`
+            : `<div style="margin-bottom:4px;"><span class="muted">Khi:</span> <span class="pill pill-gray">${esc(actLabel)}</span></div>`;
+
+        return `
+          <tr class="${r.enabled ? "" : "ar-row-disabled"}">
+            <td>
+              <input type="checkbox" class="ar-toggle-cb" data-id="${esc(r.id)}" ${r.enabled ? "checked" : ""} style="width:18px;height:18px;accent-color:var(--primary);cursor:pointer;" />
+            </td>
+            <td>
+              <strong>${esc(r.name || r.id)}</strong>
+              <div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap;">
+                <span class="pill pill-blue">${esc(actLabel + matchLabel)}</span>
+                <span class="pill pill-green">${esc(replyLabel)}</span>
+              </div>
+              ${flags.length ? `<div class="muted" style="font-size:0.78rem;margin-top:4px;">${esc(flags.join(" • "))}</div>` : ""}
+            </td>
+            <td>
+              ${triggerHtml}
+              <div><span class="muted">Trả lời:</span> <span class="ar-code-preview">${esc(r.response)}</span></div>
+            </td>
+            <td>
+              <div>${scopeHtml}</div>
+              <div class="muted" style="font-size:0.78rem;margin-top:4px;">CD: ${r.cooldown_sec}s • Tỉ lệ: ${r.chance_pct}%</div>
+            </td>
+            <td>
+              <div style="display:flex; gap:6px; flex-wrap:nowrap;">
+                <button type="button" class="btn btn-secondary btn-sm ar-edit-btn" data-id="${esc(r.id)}">Sửa</button>
+                <button type="button" class="btn btn-danger-soft btn-sm ar-del-btn" data-id="${esc(r.id)}">Xóa</button>
+              </div>
+            </td>
+          </tr>`;
+      })
+      .join("");
+
+    tbody.querySelectorAll(".ar-toggle-cb").forEach((cb) => {
+      cb.addEventListener("change", async () => {
+        const id = cb.dataset.id;
+        cb.disabled = true;
+        try {
+          const res = await apiFetch(`/api/admin/auto-replies/${encodeURIComponent(id)}`, {
+            method: "PATCH",
+            body: { enabled: cb.checked },
+          });
+          applyAutoReplySnapshot(res);
+          showToast(cb.checked ? `Đã bật quy tắc ${id}.` : `Đã tắt quy tắc ${id}.`, "success");
+        } catch (err) {
+          cb.checked = !cb.checked;
+          showToast(`Lỗi cập nhật: ${err.message}`, "error");
+        } finally {
+          cb.disabled = false;
+        }
+      });
+    });
+
+    tbody.querySelectorAll(".ar-edit-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const rule = state.autoReply.rules.find((r) => r.id === btn.dataset.id);
+        fillAutoReplyFormForEdit(rule);
+      });
+    });
+
+    tbody.querySelectorAll(".ar-del-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.id;
+        if (!window.confirm(`Xóa quy tắc Auto-Reply "${id}"?`)) return;
+        try {
+          const res = await apiFetch(`/api/admin/auto-replies/${encodeURIComponent(id)}`, {
+            method: "DELETE",
+          });
+          if ($("arEditingId").value === id) resetAutoReplyForm();
+          applyAutoReplySnapshot(res);
+          showToast(`Đã xóa quy tắc ${id}.`, "success");
+        } catch (err) {
+          showToast(`Lỗi xóa quy tắc: ${err.message}`, "error");
+        }
+      });
+    });
+  }
+
+  function applyAutoReplySnapshot(data) {
+    state.autoReply.enabled = Boolean(data.enabled);
+    state.autoReply.default_cooldown_sec = Number(data.default_cooldown_sec ?? 5);
+    state.autoReply.ignored_channel_ids = (data.ignored_channel_ids || []).map(String);
+    state.autoReply.rules = data.rules || [];
+
+    if (state.config) {
+      if (state.config.FEATURE_FLAGS) {
+        state.config.FEATURE_FLAGS.auto_reply = state.autoReply.enabled;
+      }
+      if (state.config.AUTO_REPLY_CONFIG) {
+        state.config.AUTO_REPLY_CONFIG.default_cooldown_sec = state.autoReply.default_cooldown_sec;
+        state.config.AUTO_REPLY_CONFIG.ignored_channel_ids = [...state.autoReply.ignored_channel_ids];
+        state.config.AUTO_REPLY_CONFIG.rules = state.autoReply.rules;
+      }
+      const flagEl = document.querySelector('.cfg-field[data-path="FEATURE_FLAGS.auto_reply"]');
+      if (flagEl) flagEl.checked = state.autoReply.enabled;
+    }
+
+    renderAutoReplyGlobalControls();
+    renderAutoReplyTable();
+  }
+
+  async function loadAutoReplies() {
+    try {
+      const data = await apiFetch("/api/admin/auto-replies");
+      applyAutoReplySnapshot(data);
+      if (!$("arEditingId").value) {
+        updateAutoReplyFormVisibility();
+      }
+    } catch (err) {
+      showToast(`Lỗi tải Auto-Reply: ${err.message}`, "error");
+    }
+  }
+
   // --- Event Bindings ---
 
   $("otpForm").addEventListener("submit", async (e) => {
@@ -841,6 +1210,7 @@
       document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tab}`));
       if (tab === "logs") loadLogs(true);
       if (tab === "economy") loadEconomyOverview();
+      if (tab === "autoreply") loadAutoReplies();
     });
   });
 
@@ -990,6 +1360,132 @@
       loadEconomyOverview();
     } catch (err) {
       showToast(`Lỗi thêm Shop: ${err.message}`, "error");
+    }
+  });
+
+  // Auto-Reply & Admin Say event bindings
+  $("arActionType").addEventListener("change", updateAutoReplyFormVisibility);
+  $("arReplyMode").addEventListener("change", updateAutoReplyFormVisibility);
+  $("arCancelEditBtn").addEventListener("click", resetAutoReplyForm);
+  $("arResetFormBtn").addEventListener("click", resetAutoReplyForm);
+
+  $("arMemberQuickAdd").addEventListener("change", () => {
+    const uid = $("arMemberQuickAdd").value;
+    if (!uid) return;
+    const existing = $("arUserIdsInput")
+      .value.split(/[\s,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!existing.includes(uid)) {
+      existing.push(uid);
+      $("arUserIdsInput").value = existing.join(", ");
+    }
+    $("arMemberQuickAdd").value = "";
+  });
+
+  $("arSearchInput").addEventListener("input", () => {
+    state.autoReply.search = $("arSearchInput").value.trim();
+    renderAutoReplyTable();
+  });
+
+  $("arSaveGlobalBtn").addEventListener("click", async () => {
+    const enabled = $("arGlobalEnabled").checked;
+    const defaultCd = Number.parseInt($("arDefaultCooldown").value || "5", 10);
+    const ignored = Array.from(document.querySelectorAll(".ar-global-ignored-cb:checked")).map((c) => String(c.value));
+    $("arSaveGlobalBtn").disabled = true;
+    try {
+      const res = await apiFetch("/api/admin/config", {
+        method: "PUT",
+        body: {
+          "FEATURE_FLAGS.auto_reply": enabled,
+          "AUTO_REPLY_CONFIG.default_cooldown_sec": defaultCd,
+          "AUTO_REPLY_CONFIG.ignored_channel_ids": ignored,
+        },
+      });
+      state.config = res.config;
+      await loadAutoReplies();
+      showToast("Đã lưu cài đặt chung Auto-Reply!", "success");
+    } catch (err) {
+      showToast(`Lỗi lưu cài đặt Auto-Reply: ${err.message}`, "error");
+    } finally {
+      $("arSaveGlobalBtn").disabled = false;
+    }
+  });
+
+  $("arRuleForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const editingId = $("arEditingId").value.trim();
+    const payload = {
+      name: $("arNameInput").value.trim(),
+      action_type: $("arActionType").value,
+      match_mode: $("arMatchMode").value,
+      trigger: $("arTriggerInput").value.trim(),
+      reply_mode: $("arReplyMode").value,
+      response: $("arResponseInput").value.trim(),
+      cooldown_sec: Number.parseInt($("arCooldownInput").value || "0", 10),
+      chance_pct: Number.parseInt($("arChanceInput").value || "100", 10),
+      enabled: $("arEnabledInput").checked,
+      mention_author: $("arMentionAuthor").checked,
+      case_sensitive: $("arCaseSensitive").checked,
+      ignore_accents: $("arIgnoreAccents").checked,
+      channel_ids: Array.from(document.querySelectorAll(".ar-rule-ch-cb:checked")).map((c) => String(c.value)),
+      user_ids: $("arUserIdsInput")
+        .value.split(/[\s,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+      role_ids: Array.from(document.querySelectorAll(".ar-rule-role-cb:checked")).map((c) => String(c.value)),
+    };
+
+    $("arSubmitBtn").disabled = true;
+    try {
+      const res = editingId
+        ? await apiFetch(`/api/admin/auto-replies/${encodeURIComponent(editingId)}`, {
+            method: "PATCH",
+            body: payload,
+          })
+        : await apiFetch("/api/admin/auto-replies", {
+            method: "POST",
+            body: payload,
+          });
+      applyAutoReplySnapshot(res);
+      resetAutoReplyForm();
+      showToast(editingId ? `Đã cập nhật quy tắc ${editingId}!` : "Đã thêm quy tắc Auto-Reply mới!", "success");
+    } catch (err) {
+      showToast(`Lỗi lưu quy tắc: ${err.message}`, "error");
+    } finally {
+      $("arSubmitBtn").disabled = false;
+    }
+  });
+
+  $("adminSayForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const channel_id = $("sayChannelSelect").value;
+    const message = $("sayMessageInput").value.trim();
+    const reply_to = $("sayReplyToInput").value.trim();
+    const allow_mentions = $("sayAllowMentions").checked;
+    if (!channel_id && !reply_to) {
+      showToast("Vui lòng chọn kênh muốn gửi tin nhắn.", "error");
+      return;
+    }
+    if (!message) {
+      showToast("Nội dung tin nhắn không được để trống.", "error");
+      return;
+    }
+
+    $("saySubmitBtn").disabled = true;
+    try {
+      await apiFetch("/api/admin/say", {
+        method: "POST",
+        body: { channel_id, message, reply_to, allow_mentions },
+      });
+      $("sayMessageInput").value = "";
+      $("sayReplyToInput").value = "";
+      $("sayAllowMentions").checked = false;
+      showToast("Bot đã gửi tin nhắn thành công!", "success");
+    } catch (err) {
+      showToast(`Lỗi gửi tin nhắn: ${err.message}`, "error");
+    } finally {
+      $("saySubmitBtn").disabled = false;
     }
   });
 
