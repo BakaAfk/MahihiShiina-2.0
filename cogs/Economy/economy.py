@@ -20,6 +20,7 @@ from utils.economy_db import (
     compute_effective_cooldown,
     command_cooldown_seconds,
     currency_name,
+    effective_command_cd_reduce_pct,
     fmt_coins,
     get_economy_db,
 )
@@ -470,7 +471,7 @@ class StealIdAliasQuizView(disnake.ui.View):
                     requester=interaction.author,
                 )
             elif res.get("blocked_by_shield"):
-                kept_txt = " *(Khiên không bị vỡ nhờ Câu Chuyện!)*" if res.get("shield_kept") else ""
+                kept_txt = " *(Khiên không bị vỡ nhờ Câu Chuyện/Linh Thú!)*" if res.get("shield_kept") else ""
                 t_unlocked = res.get("target_unlocked_stories") or ([res["target_unlocked_story"]] if res.get("target_unlocked_story") else [])
                 t_story = _format_story_unlock_note(t_unlocked, prefix_user=self.target.mention)
                 embed = warning_embed(
@@ -1097,11 +1098,10 @@ class EconomyCommands(commands.Cog):
 
         w_min = int(eco_cfg.get("work_min", 80))
         w_max = int(eco_cfg.get("work_max", 180))
-        base_work_cd = int(eco_cfg.get("work_cooldown_sec", 1800))
-        raw_cd_cap = config.get_nested("STORY_CONFIG.work_cd_cap_pct", 45)
-        cd_cap = max(0, min(75, 45 if raw_cd_cap is None else int(raw_cd_cap)))
-        cd_red = min(cd_cap, (int(mods.get("work_cd_reduce_pct", 0)) if cult_on else 0) + int(sp_bonuses["work_cd_pct"]))
-        cd = compute_effective_cooldown(base_work_cd, cd_red)
+        work_mods = mods if cult_on else {}
+        story_work_cd = int(sp_bonuses["work_cd_pct"])
+        cd_red = effective_command_cd_reduce_pct("work", work_mods, story_cd_pct=story_work_cd)
+        cd = command_cooldown_seconds("work", work_mods, story_cd_pct=story_work_cd)
         raw_reward = random.randint(min(w_min, w_max), max(w_min, w_max))
         rebel_crit = sp_bonuses["rebel_proc_chance"] > 0 and random.random() < float(sp_bonuses["rebel_proc_chance"])
         eff_raw = raw_reward * (2 if rebel_crit else 1)
@@ -1550,7 +1550,7 @@ class EconomyCommands(commands.Cog):
         robber_unlocked = res.get("unlocked_stories") or ([res["unlocked_story"]] if res.get("unlocked_story") else [])
         target_unlocked = res.get("target_unlocked_stories") or ([res["target_unlocked_story"]] if res.get("target_unlocked_story") else [])
         if res.get("shield_triggered"):
-            kept_txt = " *(Khiên không bị vỡ nhờ Câu Chuyện!)*" if res.get("shield_kept") else ""
+            kept_txt = " *(Khiên không bị vỡ nhờ Câu Chuyện/Linh Thú!)*" if res.get("shield_kept") else ""
             t_story = _format_story_unlock_note(target_unlocked, prefix_user=member.mention)
             embed = make_embed(
                 title="Bị Chặn Bởi Khiên Chống Cướp!",

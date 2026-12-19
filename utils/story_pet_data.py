@@ -50,7 +50,7 @@ STORY_DEFS: dict[str, StoryDef] = {
             1: {
                 "title": "Kẻ Xé Nháp Kịch Bản",
                 "cond": "Lần đầu chọn [Xé kịch bản!] và vượt qua thành công một Kịch Bản Phụ khi /work.",
-                "effect_desc": "Nhân x1.05 thu nhập /work; 15% cơ hội nổ 'Thưởng Vượt Kịch Bản' nhân đôi lương gốc ca làm.",
+                "effect_desc": "Nhân x{work_mult} thu nhập /work; {rebel_proc_pct}% cơ hội nổ 'Thưởng Vượt Kịch Bản' nhân đôi lương gốc ca làm.",
                 "work_mult": 1.05,
                 "rebel_proc_chance": 0.15,
                 "rebel_digestion": 0,
@@ -58,7 +58,7 @@ STORY_DEFS: dict[str, StoryDef] = {
             2: {
                 "title": "Người Đi Ngược Dòng Phố Thị",
                 "cond": "Phá vỡ thành công Kịch Bản Phụ ở 4 nghề nghiệp khác nhau.",
-                "effect_desc": "Nhân x1.10 thu nhập /work; 22% cơ hội nổ 'Thưởng Vượt Kịch Bản' nhân đôi lương gốc.",
+                "effect_desc": "Nhân x{work_mult} thu nhập /work; {rebel_proc_pct}% cơ hội nổ 'Thưởng Vượt Kịch Bản' nhân đôi lương gốc.",
                 "work_mult": 1.10,
                 "rebel_proc_chance": 0.22,
                 "rebel_digestion": 0,
@@ -66,7 +66,7 @@ STORY_DEFS: dict[str, StoryDef] = {
             3: {
                 "title": "Bậc Thầy Đóng Vai Nhân Gian",
                 "cond": "Phá vỡ thành công Kịch Bản Phụ ở đủ cả 7 nghề nghiệp trên server.",
-                "effect_desc": "Nhân x1.16 thu nhập /work; 25% cơ hội nổ 'Thưởng Vượt Kịch Bản' và cộng thêm +3% Tiêu Hóa.",
+                "effect_desc": "Nhân x{work_mult} thu nhập /work; {rebel_proc_pct}% cơ hội nổ 'Thưởng Vượt Kịch Bản' và cộng thêm +{rebel_digestion}% Tiêu Hóa.",
                 "work_mult": 1.16,
                 "rebel_proc_chance": 0.25,
                 "rebel_digestion": 3,
@@ -74,7 +74,7 @@ STORY_DEFS: dict[str, StoryDef] = {
             4: {
                 "title": "Vị Vua Không Ngai Phố Thị",
                 "cond": "Đã phá kịch bản đủ 7 nghề VÀ từ chối phong bì hối lộ ({bribe_sc} SC) trong Kịch Bản Đặc Biệt.",
-                "effect_desc": "Nhân x1.25 thu nhập /work; 30% cơ hội nổ 'Thưởng Vượt Kịch Bản' (+3% Tiêu Hóa) & lời dẫn độc quyền.",
+                "effect_desc": "Nhân x{work_mult} thu nhập /work; {rebel_proc_pct}% cơ hội nổ 'Thưởng Vượt Kịch Bản' (+{rebel_digestion}% Tiêu Hóa) & lời dẫn độc quyền.",
                 "work_mult": 1.25,
                 "rebel_proc_chance": 0.30,
                 "rebel_digestion": 3,
@@ -90,7 +90,7 @@ STORY_DEFS: dict[str, StoryDef] = {
             1: {
                 "title": "Uống Cạn Trong Màn Sương",
                 "cond": "Đột phá /pathway advance thành công khi Tiêu Hóa < 75%, hoặc thành công ngay sau 1 lần Mất Kiểm Soát.",
-                "effect_desc": "Giảm 6% hồi /work; giảm 5% phạt Tiêu Hóa khi Mất Kiểm Soát; +2% Tiêu Hóa cộng thêm khi /work tiêu hóa.",
+                "effect_desc": "Giảm {work_cd_pct}% hồi /work; giảm {lose_ctrl_save}% phạt Tiêu Hóa khi Mất Kiểm Soát; +{digestion_gain_bonus}% Tiêu Hóa cộng thêm khi /work tiêu hóa.",
                 "work_cd_pct": 6,
                 "lose_ctrl_save": 5,
                 "digestion_gain_bonus": 2,
@@ -99,7 +99,7 @@ STORY_DEFS: dict[str, StoryDef] = {
             2: {
                 "title": "Cười Trước Tiếng Thì Thầm",
                 "cond": "Đột phá /pathway advance thành công khi tỉ lệ cơ bản <= 50%.",
-                "effect_desc": "Giảm 10% hồi /work; giảm 6% phạt Mất Kiểm Soát; +4% Tiêu Hóa cộng thêm khi /work tiêu hóa.",
+                "effect_desc": "Giảm {work_cd_pct}% hồi /work; giảm {lose_ctrl_save}% phạt Mất Kiểm Soát; +{advance_bonus_pct}% tỉ lệ /pathway advance & +{digestion_gain_bonus}% Tiêu Hóa cộng thêm khi /work tiêu hóa.",
                 "work_cd_pct": 10,
                 "lose_ctrl_save": 6,
                 "digestion_gain_bonus": 4,
@@ -108,7 +108,7 @@ STORY_DEFS: dict[str, StoryDef] = {
             3: {
                 "title": "Kẻ Chế Ngự Thần Tính",
                 "cond": "Đột phá thành công lên hàng Bán Thần / Thiên Sứ (Danh Sách 4 -> 0) khi tỉ lệ cơ bản <= 35%.",
-                "effect_desc": "Giảm 15% hồi /work; giảm 8% phạt Mất Kiểm Soát; +5% tỉ lệ /pathway advance & +7% Tiêu Hóa cộng thêm.",
+                "effect_desc": "Giảm {work_cd_pct}% hồi /work; giảm {lose_ctrl_save}% phạt Mất Kiểm Soát; +{advance_bonus_pct}% tỉ lệ /pathway advance & +{digestion_gain_bonus}% Tiêu Hóa cộng thêm.",
                 "work_cd_pct": 15,
                 "lose_ctrl_save": 8,
                 "digestion_gain_bonus": 7,
@@ -124,8 +124,8 @@ STORY_DEFS: dict[str, StoryDef] = {
         grades={
             1: {
                 "title": "Thoát Khỏi Bàn Tay Anh Thơ Nụ",
-                "cond": "Từ cảnh bị cầm cố CCCD hoặc cháy túi (<100 SC), tự chuộc nợ /id redeem hoặc tự cày lên >= 15,000 SC trong 24h (không nhận /pay).",
-                "effect_desc": "Tăng +10% hạn mức Ngân hàng an toàn; giảm 15% tiền phạt khi /rob thất bại.",
+                "cond": "Từ cảnh bị cầm cố CCCD hoặc cháy túi (<100 SC), tự chuộc nợ /id redeem hoặc tự cày lên >= 15,000 SC trong 24h (không tính tiền nhận từ /pay).",
+                "effect_desc": "Tăng +{bank_cap_pct}% hạn mức Ngân hàng an toàn; giảm {rob_fine_reduce_pct}% tiền phạt khi /rob thất bại.",
                 "bank_cap_pct": 10,
                 "rob_fine_reduce_pct": 15,
                 "shield_keep_chance": 0.0,
@@ -134,7 +134,7 @@ STORY_DEFS: dict[str, StoryDef] = {
             2: {
                 "title": "Châu Chấu Đá Xe",
                 "cond": "Thực hiện thành công /rob hoặc /id steal nhắm vào Đại Gia giàu gấp >= 10 lần bạn (không dùng /pay xả ví trong 24h).",
-                "effect_desc": "Tăng +18% hạn mức Ngân hàng; Khiên Bảo Vệ có 20% cơ hội không vỡ sau khi chặn trộm & phản phạt /rob +10%.",
+                "effect_desc": "Tăng +{bank_cap_pct}% hạn mức Ngân hàng; giảm {rob_fine_reduce_pct}% phạt /rob; Khiên Bảo Vệ có {shield_keep_pct}% cơ hội không vỡ sau khi chặn trộm & phản phạt /rob +{rob_reflect_bonus_pct}%.",
                 "bank_cap_pct": 18,
                 "rob_fine_reduce_pct": 20,
                 "shield_keep_chance": 0.20,
@@ -143,7 +143,7 @@ STORY_DEFS: dict[str, StoryDef] = {
             3: {
                 "title": "Bóng Ma Bất Khả Xâm Phạm",
                 "cond": "Đã lập kỳ tích 'Châu Chấu Đá Xe' VÀ khiến 3 lượt cướp/trộm nhắm vào bạn bị bật ngược nộp phạt.",
-                "effect_desc": "Tăng +25% hạn mức Ngân hàng; Khiên có 35% cơ hội không vỡ khi chặn trộm & phản phạt /rob +25%.",
+                "effect_desc": "Tăng +{bank_cap_pct}% hạn mức Ngân hàng; giảm {rob_fine_reduce_pct}% phạt /rob; Khiên có {shield_keep_pct}% cơ hội không vỡ khi chặn trộm & phản phạt /rob +{rob_reflect_bonus_pct}%.",
                 "bank_cap_pct": 25,
                 "rob_fine_reduce_pct": 25,
                 "shield_keep_chance": 0.35,
@@ -235,7 +235,7 @@ STORY_DEFS: dict[str, StoryDef] = {
             2: {
                 "title": "Đôi Tay Chạm Đỉnh 21",
                 "cond": "Thắng 2 ván /bj liên tiếp bằng bài Natural Blackjack (cược >= {min_bet} SC; ván Hòa không làm gãy chuỗi).",
-                "effect_desc": "Mỗi ngày 2 ván thua Blackjack đầu tiên được hoàn {bj_refund_pct}% cược (tối đa {bj_refund_cap} SC, tốn {prob_cost} Xác Suất).",
+                "effect_desc": "Mỗi ngày {daily_bj_saves} ván thua Blackjack đầu tiên được hoàn {bj_refund_pct}% cược (tối đa {bj_refund_cap} SC, tốn {prob_cost} Xác Suất).",
                 "daily_bj_saves": 2,
                 "bj_refund_pct": 50,
                 "bj_refund_cap": 2500,
@@ -245,7 +245,7 @@ STORY_DEFS: dict[str, StoryDef] = {
             3: {
                 "title": "Thực Lực Tối Thượng",
                 "cond": "Thắng 3 ván /bj liên tiếp bằng bài Natural Blackjack (cược >= {min_bet} SC; ván Hòa không làm gãy chuỗi).",
-                "effect_desc": "Mỗi ngày 3 ván thua Blackjack đầu tiên được hoàn {bj_refund_pct}% cược (tối đa {bj_refund_cap} SC, tốn {prob_cost} Xác Suất) & +0.1x Natural BJ.",
+                "effect_desc": "Mỗi ngày {daily_bj_saves} ván thua Blackjack đầu tiên được hoàn {bj_refund_pct}% cược (tối đa {bj_refund_cap} SC, tốn {prob_cost} Xác Suất) & +{nat_bj_bonus}x Natural BJ.",
                 "daily_bj_saves": 3,
                 "bj_refund_pct": 100,
                 "bj_refund_cap": 4000,
@@ -263,7 +263,7 @@ STORY_DEFS: dict[str, StoryDef] = {
             1: {
                 "title": "Vững Tâm Nhập Đạo",
                 "cond": "Đạt chuỗi điểm danh /daily >= {streak_g1} ngày liên tiếp HOẶC đạt Cảnh Giới Trúc Cơ trở lên (/khivan).",
-                "effect_desc": "Tăng +10% thưởng /daily, +12% Tu Vi nhận được và giảm 3% hồi /work.",
+                "effect_desc": "Tăng +{daily_reward_pct}% thưởng /daily, +{cult_exp_pct}% Tu Vi nhận được và giảm {work_cd_pct}% hồi /work.",
                 "daily_reward_pct": 10,
                 "cult_exp_pct": 12,
                 "work_cd_pct": 3,
@@ -271,7 +271,7 @@ STORY_DEFS: dict[str, StoryDef] = {
             2: {
                 "title": "Kim Đan Bất Động",
                 "cond": "Đạt chuỗi điểm danh /daily >= {streak_g2} ngày liên tiếp HOẶC đạt Cảnh Giới Kim Đan trở lên.",
-                "effect_desc": "Tăng +20% thưởng /daily, +22% Tu Vi nhận được và giảm 6% hồi /work.",
+                "effect_desc": "Tăng +{daily_reward_pct}% thưởng /daily, +{cult_exp_pct}% Tu Vi nhận được và giảm {work_cd_pct}% hồi /work.",
                 "daily_reward_pct": 20,
                 "cult_exp_pct": 22,
                 "work_cd_pct": 6,
@@ -279,7 +279,7 @@ STORY_DEFS: dict[str, StoryDef] = {
             3: {
                 "title": "Hóa Thần Thông Minh",
                 "cond": "Đạt chuỗi điểm danh /daily >= {streak_g3} ngày liên tiếp HOẶC đạt Cảnh Giới Hóa Thần trở lên.",
-                "effect_desc": "Tăng +32% thưởng /daily, +35% Tu Vi nhận được và giảm 10% hồi /work.",
+                "effect_desc": "Tăng +{daily_reward_pct}% thưởng /daily, +{cult_exp_pct}% Tu Vi nhận được và giảm {work_cd_pct}% hồi /work.",
                 "daily_reward_pct": 32,
                 "cult_exp_pct": 35,
                 "work_cd_pct": 10,
@@ -287,7 +287,7 @@ STORY_DEFS: dict[str, StoryDef] = {
             4: {
                 "title": "Đạo Tâm Trường Tồn",
                 "cond": "Đạt chuỗi điểm danh /daily >= {streak_g4} ngày liên tiếp VÀ đạt Cảnh Giới Đăng Tiên.",
-                "effect_desc": "Tăng +45% thưởng /daily, +50% Tu Vi nhận được và giảm 14% hồi /work.",
+                "effect_desc": "Tăng +{daily_reward_pct}% thưởng /daily, +{cult_exp_pct}% Tu Vi nhận được và giảm {work_cd_pct}% hồi /work.",
                 "daily_reward_pct": 45,
                 "cult_exp_pct": 50,
                 "work_cd_pct": 14,
@@ -303,25 +303,25 @@ STORY_DEFS: dict[str, StoryDef] = {
             1: {
                 "title": "Người Bạn Của Bầy Linh Thú",
                 "cond": "Sưu tầm đủ 10 loài Linh Thú khác nhau trong bộ sưu tập /pet.",
-                "effect_desc": "Tăng thêm +10% hiệu lực toàn bộ chỉ số của Linh Thú đang đồng hành.",
+                "effect_desc": "Tăng thêm +{pet_boost_pct}% hiệu lực toàn bộ chỉ số của Linh Thú đang đồng hành.",
                 "pet_boost_pct": 10,
             },
             2: {
                 "title": "Tiếng Gọi Giữa Rừng Sao",
                 "cond": "Trong 1 lần quay /pet roll 10 mở ra >= 3 Linh Thú Sử Thi (Tím) hoặc >= 1 Linh Thú Huyền Thoại (Cam).",
-                "effect_desc": "Tăng thêm +20% hiệu lực toàn bộ chỉ số của Linh Thú đang đồng hành.",
+                "effect_desc": "Tăng thêm +{pet_boost_pct}% hiệu lực toàn bộ chỉ số của Linh Thú đang đồng hành.",
                 "pet_boost_pct": 20,
             },
             3: {
                 "title": "Chúa Tể Khế Ước Linh Hồn",
                 "cond": "Trong 1 lần quay /pet roll 10 mở ra >= 1 Linh Thú Thần Thoại (Đỏ) hoặc >= 2 Linh Thú Huyền Thoại (Cam).",
-                "effect_desc": "Tăng thêm +35% hiệu lực toàn bộ chỉ số của Linh Thú đang đồng hành.",
+                "effect_desc": "Tăng thêm +{pet_boost_pct}% hiệu lực toàn bộ chỉ số của Linh Thú đang đồng hành.",
                 "pet_boost_pct": 35,
             },
             4: {
                 "title": "Muôn Thú Triều Bái",
                 "cond": "Trong 1 lần quay x10 nổ cùng lúc >= 1 Huyền Thoại + >= 1 Thần Thoại (hoặc >= 2 Thần Thoại), HOẶC sưu tầm đủ 20/20 loài Linh Thú.",
-                "effect_desc": "Tăng thêm +50% hiệu lực toàn bộ chỉ số của Linh Thú đang đồng hành.",
+                "effect_desc": "Tăng thêm +{pet_boost_pct}% hiệu lực toàn bộ chỉ số của Linh Thú đang đồng hành.",
                 "pet_boost_pct": 50,
             },
         },
@@ -381,13 +381,33 @@ def format_story_grade_effect(story_id: str, grade: int, story_cfg: dict[str, An
         prob_cost = int(_cfg_val(story_cfg, "supreme_skill_prob_cost", prob_cost))
 
     template = str(g.get("effect_desc", ""))
+    work_mult_val = 1.0 + (float(g.get("work_mult", 1.0)) - 1.0) * scale
+    rebel_proc_pct = int(round(min(0.60, float(g.get("rebel_proc_chance", 0.0)) * scale) * 100))
+    shield_keep_pct = int(round(min(0.75, float(g.get("shield_keep_chance", 0.0)) * scale) * 100))
+    nat_bj_val = round(float(g.get("nat_bj_bonus", 0.0)) * scale, 2)
     return template.format(
+        work_mult=f"{work_mult_val:.2f}",
+        rebel_proc_pct=rebel_proc_pct,
+        rebel_digestion=int(round(int(g.get("rebel_digestion", 0)) * scale)),
+        work_cd_pct=int(round(int(g.get("work_cd_pct", 0)) * scale)),
+        lose_ctrl_save=int(round(int(g.get("lose_ctrl_save", 0)) * scale)),
+        digestion_gain_bonus=int(round(int(g.get("digestion_gain_bonus", 0)) * scale)),
+        advance_bonus_pct=int(round(int(g.get("advance_bonus_pct", 0)) * scale)),
+        bank_cap_pct=int(round(int(g.get("bank_cap_pct", 0)) * scale)),
+        rob_fine_reduce_pct=min(60, int(round(int(g.get("rob_fine_reduce_pct", 0)) * scale))),
+        shield_keep_pct=shield_keep_pct,
+        rob_reflect_bonus_pct=int(round(int(g.get("rob_reflect_bonus_pct", 0)) * scale)),
         win_profit_pct=int(round(int(g.get("win_profit_pct", 0)) * scale)),
         win_cap=f"{int(round(int(g.get('win_cap', 0)) * scale)):,}",
         refund_pct=min(100, int(round(int(g.get("refund_pct", 0)) * scale))),
         refund_cap=f"{int(round(int(g.get('refund_cap', 0)) * scale)):,}",
+        daily_bj_saves=int(g.get("daily_bj_saves", 0)),
         bj_refund_pct=min(100, int(round(int(g.get("bj_refund_pct", 0)) * scale))),
         bj_refund_cap=f"{int(round(int(g.get('bj_refund_cap', 0)) * scale)):,}",
+        nat_bj_bonus=f"{nat_bj_val:g}",
+        daily_reward_pct=int(round(int(g.get("daily_reward_pct", 0)) * scale)),
+        cult_exp_pct=int(round(int(g.get("cult_exp_pct", 0)) * scale)),
+        pet_boost_pct=int(round(int(g.get("pet_boost_pct", 0)) * scale)),
         prob_cost=prob_cost,
     )
 

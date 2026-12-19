@@ -12,7 +12,12 @@ from disnake.ext import commands, tasks
 
 import config
 from utils.destiny_data import RARITY_META
-from utils.economy_db import REMINDER_COLUMNS, command_cooldown_seconds, get_economy_db
+from utils.economy_db import (
+    REMINDER_COLUMNS,
+    command_cooldown_seconds,
+    effective_command_cd_reduce_pct,
+    get_economy_db,
+)
 from utils.economy_dm import send_economy_dm
 from utils.ui import Theme, format_duration, info_embed, make_embed, send_error
 
@@ -134,11 +139,8 @@ class CooldownCommands(commands.Cog):
         else:
             daily_line = "**Sẵn sàng ngay**"
 
-        raw_cd_cap = config.get_nested("STORY_CONFIG.work_cd_cap_pct", 45)
-        work_cd_cap = max(0, min(75, 45 if raw_cd_cap is None else int(raw_cd_cap)))
-
-        def _fmt_cmd_cd(last_ts: int, cd: int, red: int, *, story_red: int = 0) -> str:
-            eff_red = min(work_cd_cap, red + story_red) if story_red > 0 else red
+        def _fmt_cmd_cd(last_ts: int, cd: int, red: int, *, story_red: int = 0, eff_red: int | None = None) -> str:
+            effective = red if eff_red is None else eff_red
             tags: list[str] = []
             if red > 0:
                 tags.append(f"Khí Vận -{red}%")
@@ -148,7 +150,7 @@ class CooldownCommands(commands.Cog):
             next_ts = last_ts + cd
             if last_ts > 0 and next_ts > now:
                 return f"Hồi lại <t:{next_ts}:R> *(còn **{format_duration(next_ts - now)}**{tag_str})*"
-            if eff_red > 0:
+            if effective > 0:
                 return f"**Sẵn sàng ngay** *(CD: {format_duration(cd)}{tag_str})*"
             return "**Sẵn sàng ngay**"
 
@@ -157,7 +159,8 @@ class CooldownCommands(commands.Cog):
             s_red = story_work_cd if command == "work" else 0
             cd = command_cooldown_seconds(command, mods, story_cd_pct=s_red)
             reduction = int(mods.get(f"{command}_cd_reduce_pct", 0))
-            line = _fmt_cmd_cd(wallet[column], cd, reduction, story_red=s_red)
+            eff_red = effective_command_cd_reduce_pct(command, mods, story_cd_pct=s_red)
+            line = _fmt_cmd_cd(wallet[column], cd, reduction, story_red=s_red, eff_red=eff_red)
             cooldown_lines.append(f"**/{command}:** {line}")
 
         alias_cd = max(60, int(config.get_nested("CCCD_CONFIG.alias_cooldown_sec", 7200)))

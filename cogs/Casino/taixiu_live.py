@@ -725,8 +725,9 @@ class TaiXiuLive(commands.Cog):
                 for unl in tx_unlocked:
                     if not unl:
                         continue
+                    verb = "thăng bậc" if unl.get("is_upgrade") else "khai sinh"
                     winner_notes.append(
-                        f"Kênh Tinh Lưu ({b['name']}): khai sinh **{unl['grade_tag']} {unl['story_name']}**"
+                        f"Kênh Tinh Lưu ({b['name']}): {verb} **{unl['grade_tag']} {unl['story_name']}**"
                     )
                 if tx_unlocked:
                     await emit_story_unlock_logs(

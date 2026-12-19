@@ -123,16 +123,21 @@ def _cfg_float(cfg: dict[str, Any] | None, key: str, default: float) -> float:
     return float(default) if raw is None else float(raw)
 
 
+def effective_command_cd_reduce_pct(command: str, mods: dict[str, Any], *, story_cd_pct: int = 0) -> int:
+    red = int(mods.get(f"{command}_cd_reduce_pct", 0))
+    if command == "work" and int(story_cd_pct) > 0:
+        story_cfg = config.get_setting("STORY_CONFIG", {}) or {}
+        cap = max(0, min(75, _cfg_int(story_cfg, "work_cd_cap_pct", 45)))
+        red = max(red, min(cap, red + int(story_cd_pct)))
+    return red
+
+
 def command_cooldown_seconds(command: str, mods: dict[str, Any], *, story_cd_pct: int = 0) -> int:
     if command == "id steal":
         return max(60, int(config.get_nested("CCCD_CONFIG.steal_cooldown_sec", 7200)))
     default = 1800 if command == "work" else 7200
     base = int(config.get_nested(f"ECONOMY_CONFIG.{command}_cooldown_sec", default))
-    red = int(mods.get(f"{command}_cd_reduce_pct", 0))
-    if command == "work" and int(story_cd_pct) > 0:
-        story_cfg = config.get_setting("STORY_CONFIG", {}) or {}
-        cap = max(0, min(75, _cfg_int(story_cfg, "work_cd_cap_pct", 45)))
-        red = min(cap, red + int(story_cd_pct))
+    red = effective_command_cd_reduce_pct(command, mods, story_cd_pct=story_cd_pct)
     return compute_effective_cooldown(base, red)
 
 
@@ -670,6 +675,7 @@ class EconomyDB:
                     bribe_claimed INTEGER NOT NULL DEFAULT 0,
                     lost_control_last INTEGER NOT NULL DEFAULT 0,
                     broke_since_ts INTEGER NOT NULL DEFAULT 0,
+                    broke_pay_in INTEGER NOT NULL DEFAULT 0,
                     last_pay_out_ts INTEGER NOT NULL DEFAULT 0,
                     last_pay_in_ts INTEGER NOT NULL DEFAULT 0,
                     rob_defenses_count INTEGER NOT NULL DEFAULT 0,
@@ -743,6 +749,8 @@ class EconomyDB:
                 conn.execute("ALTER TABLE user_story_profile ADD COLUMN last_pay_out_ts INTEGER NOT NULL DEFAULT 0")
             if "last_pay_in_ts" not in usp_cols:
                 conn.execute("ALTER TABLE user_story_profile ADD COLUMN last_pay_in_ts INTEGER NOT NULL DEFAULT 0")
+            if "broke_pay_in" not in usp_cols:
+                conn.execute("ALTER TABLE user_story_profile ADD COLUMN broke_pay_in INTEGER NOT NULL DEFAULT 0")
 
             # Safe table-rebuild migration from legacy PR #6 user_stories(tier NOT NULL) schema
             us_cols = {r["name"] for r in conn.execute("PRAGMA table_info(user_stories)").fetchall()}
@@ -1252,11 +1260,31 @@ class EconomyDB:
                 "UPDATE user_story_profile SET last_pay_out_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
                 (now, now, gid, fid),
             )
-            self._ensure_story_profile_row(conn, gid, tid, now)
-            conn.execute(
-                "UPDATE user_story_profile SET broke_since_ts = 0, last_pay_in_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
-                (now, now, gid, tid),
-            )
+            r_sprof = self._ensure_story_profile_row(conn, gid, tid, now)
+            r_broke_ts = int(r_sprof["broke_since_ts"] or 0)
+            if r_broke_ts > 0 and (now - r_broke_ts) <= 86400:
+                conn.execute(
+                    """
+                    UPDATE user_story_profile
+                    SET broke_pay_in = broke_pay_in + ?, last_pay_in_ts = ?, updated_at = ?
+                    WHERE guild_id = ? AND user_id = ?
+                    """,
+                    (received, now, now, gid, tid),
+                )
+            elif r_broke_ts > 0:
+                conn.execute(
+                    """
+                    UPDATE user_story_profile
+                    SET broke_since_ts = 0, broke_pay_in = 0, last_pay_in_ts = ?, updated_at = ?
+                    WHERE guild_id = ? AND user_id = ?
+                    """,
+                    (now, now, gid, tid),
+                )
+            else:
+                conn.execute(
+                    "UPDATE user_story_profile SET last_pay_in_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (now, now, gid, tid),
+                )
             return {
                 "amount": amt,
                 "tax": tax,
@@ -5018,7 +5046,7 @@ class EconomyDB:
                     conn, gid, oid, "underworld_breaker", GRADE_HISTORICAL, now
                 )
             conn.execute(
-                "UPDATE user_story_profile SET broke_since_ts = 0, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                "UPDATE user_story_profile SET broke_since_ts = 0, broke_pay_in = 0, updated_at = ? WHERE guild_id = ? AND user_id = ?",
                 (now, gid, oid),
             )
             return {
@@ -5580,7 +5608,7 @@ class EconomyDB:
         cur_ts = int(prof["broke_since_ts"])
         if cur_ts <= 0 or (now - cur_ts) > 86400 or force:
             conn.execute(
-                "UPDATE user_story_profile SET broke_since_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                "UPDATE user_story_profile SET broke_since_ts = ?, broke_pay_in = 0, updated_at = ? WHERE guild_id = ? AND user_id = ?",
                 (now, now, gid, uid),
             )
 
@@ -5595,7 +5623,7 @@ class EconomyDB:
         if not config.is_feature_enabled("stories", True) or int(net_worth) < 15000:
             return None
         row = conn.execute(
-            "SELECT broke_since_ts FROM user_story_profile WHERE guild_id = ? AND user_id = ?",
+            "SELECT broke_since_ts, broke_pay_in FROM user_story_profile WHERE guild_id = ? AND user_id = ?",
             (gid, uid),
         ).fetchone()
         if row is None:
@@ -5605,12 +5633,15 @@ class EconomyDB:
             return None
         if (now - broke_ts) > 86400:
             conn.execute(
-                "UPDATE user_story_profile SET broke_since_ts = 0, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                "UPDATE user_story_profile SET broke_since_ts = 0, broke_pay_in = 0, updated_at = ? WHERE guild_id = ? AND user_id = ?",
                 (now, gid, uid),
             )
             return None
+        pay_in = max(0, int(row["broke_pay_in"] or 0))
+        if (int(net_worth) - pay_in) < 15000:
+            return None
         conn.execute(
-            "UPDATE user_story_profile SET broke_since_ts = 0, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+            "UPDATE user_story_profile SET broke_since_ts = 0, broke_pay_in = 0, updated_at = ? WHERE guild_id = ? AND user_id = ?",
             (now, gid, uid),
         )
         return self._unlock_or_upgrade_story_locked(conn, gid, uid, "underworld_breaker", GRADE_HISTORICAL, now)
@@ -5640,7 +5671,7 @@ class EconomyDB:
         return None
 
     def _migrate_legacy_user_stories_locked(self, conn: sqlite3.Connection, us_cols: set[str]) -> None:
-        """Rebuild legacy PR #6 user_stories(tier NOT NULL) into clean v2 schema without losing user progress."""
+        """Rebuild legacy PR #6 user_stories(tier NOT NULL) into clean v2 schema inside an atomic SQLite transaction."""
         now = int(time.time())
         legacy_map = {
             "sages_eye": "sage_eye",
@@ -5652,88 +5683,102 @@ class EconomyDB:
         grade_expr = "COALESCE(grade, tier, 1)" if ("grade" in us_cols and "tier" in us_cols) else (
             "COALESCE(tier, 1)" if "tier" in us_cols else "COALESCE(grade, 1)"
         )
-        rows = conn.execute(
-            f"SELECT guild_id, user_id, story_id, {grade_expr} AS raw_grade, unlocked_at, updated_at FROM user_stories"
-        ).fetchall()
-
-        merged: dict[tuple[str, str, str], tuple[int, int, int]] = {}
-        users_seen: set[tuple[str, str]] = set()
-        for r in rows:
-            gid = str(r["guild_id"])
-            uid = str(r["user_id"])
-            raw_sid = str(r["story_id"]).strip().lower()
-            new_sid = legacy_map.get(raw_sid, raw_sid)
-            sdef = get_story_def(new_sid)
-            if sdef is None:
-                continue
-            raw_g = int(r["raw_grade"] or 1)
-            valid_grades = sorted(sdef.grades.keys())
-            clamped_g = min(valid_grades, key=lambda g: abs(g - raw_g))
-            unlocked_at = int(r["unlocked_at"] or now)
-            updated_at = int(r["updated_at"] or now)
-            key = (gid, uid, sdef.id)
-            prev = merged.get(key)
-            if prev is None or clamped_g > prev[0]:
-                merged[key] = (clamped_g, min(unlocked_at, prev[1]) if prev else unlocked_at, max(updated_at, prev[2]) if prev else updated_at)
-            users_seen.add((gid, uid))
-
-        conn.execute("DROP TABLE IF EXISTS user_stories_v2")
-        conn.execute(
-            """
-            CREATE TABLE user_stories_v2 (
-                guild_id TEXT NOT NULL,
-                user_id TEXT NOT NULL,
-                story_id TEXT NOT NULL,
-                grade INTEGER NOT NULL DEFAULT 1,
-                unlocked_at INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL,
-                PRIMARY KEY (guild_id, user_id, story_id)
-            )
-            """
-        )
-        for (gid, uid, sid), (grade, unlocked_at, updated_at) in merged.items():
-            conn.execute(
-                """
-                INSERT INTO user_stories_v2 (guild_id, user_id, story_id, grade, unlocked_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (gid, uid, sid, grade, unlocked_at, updated_at),
-            )
-        conn.execute("DROP TABLE user_stories")
-        conn.execute("ALTER TABLE user_stories_v2 RENAME TO user_stories")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_stories_guild_user ON user_stories (guild_id, user_id)")
-
-        # Auto-provision user_story_profile and auto-equip up to 2 highest-grade migrated stories
-        for gid, uid in users_seen:
-            prof = self._ensure_story_profile_row(conn, gid, uid, now)
-            if prof["slot_1"] or prof["slot_2"]:
-                continue
-            owned = conn.execute(
-                """
-                SELECT story_id, grade
-                FROM user_stories
-                WHERE guild_id = ? AND user_id = ?
-                ORDER BY grade DESC, unlocked_at ASC
-                """,
-                (gid, uid),
+        started_tx = False
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+            started_tx = True
+        try:
+            rows = conn.execute(
+                f"SELECT guild_id, user_id, story_id, {grade_expr} AS raw_grade, unlocked_at, updated_at FROM user_stories"
             ).fetchall()
-            s1 = str(owned[0]["story_id"]) if len(owned) >= 1 else None
-            s2 = str(owned[1]["story_id"]) if len(owned) >= 2 else None
-            sg = prof["slot_giant"]
-            is_const, _, _ = self._is_constellation_locked(conn, gid, uid)
-            if is_const and not sg:
-                for o in owned:
-                    if int(o["grade"]) == GRADE_GIANT and str(o["story_id"]) not in (s1, s2):
-                        sg = str(o["story_id"])
-                        break
+
+            merged: dict[tuple[str, str, str], tuple[int, int, int]] = {}
+            users_seen: set[tuple[str, str]] = set()
+            for r in rows:
+                gid = str(r["guild_id"])
+                uid = str(r["user_id"])
+                raw_sid = str(r["story_id"]).strip().lower()
+                new_sid = legacy_map.get(raw_sid, raw_sid)
+                sdef = get_story_def(new_sid)
+                if sdef is None:
+                    continue
+                raw_g = int(r["raw_grade"] or 1)
+                valid_grades = sorted(sdef.grades.keys())
+                clamped_g = min(valid_grades, key=lambda g: abs(g - raw_g))
+                unlocked_at = int(r["unlocked_at"] or now)
+                updated_at = int(r["updated_at"] or now)
+                key = (gid, uid, sdef.id)
+                prev = merged.get(key)
+                if prev is None or clamped_g > prev[0]:
+                    merged[key] = (clamped_g, min(unlocked_at, prev[1]) if prev else unlocked_at, max(updated_at, prev[2]) if prev else updated_at)
+                users_seen.add((gid, uid))
+
+            conn.execute("DROP TABLE IF EXISTS user_stories_v2")
             conn.execute(
                 """
-                UPDATE user_story_profile
-                SET slot_1 = ?, slot_2 = ?, slot_giant = ?, updated_at = ?
-                WHERE guild_id = ? AND user_id = ?
-                """,
-                (s1, s2, sg, now, gid, uid),
+                CREATE TABLE user_stories_v2 (
+                    guild_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    story_id TEXT NOT NULL,
+                    grade INTEGER NOT NULL DEFAULT 1,
+                    unlocked_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (guild_id, user_id, story_id)
+                )
+                """
             )
+            for (gid, uid, sid), (grade, unlocked_at, updated_at) in merged.items():
+                conn.execute(
+                    """
+                    INSERT INTO user_stories_v2 (guild_id, user_id, story_id, grade, unlocked_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (gid, uid, sid, grade, unlocked_at, updated_at),
+                )
+            conn.execute("DROP TABLE user_stories")
+            conn.execute("ALTER TABLE user_stories_v2 RENAME TO user_stories")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_stories_guild_user ON user_stories (guild_id, user_id)")
+
+            # Auto-provision user_story_profile and auto-equip up to 2 highest-grade migrated stories
+            for gid, uid in users_seen:
+                prof = self._ensure_story_profile_row(conn, gid, uid, now)
+                if prof["slot_1"] or prof["slot_2"]:
+                    continue
+                owned = conn.execute(
+                    """
+                    SELECT story_id, grade
+                    FROM user_stories
+                    WHERE guild_id = ? AND user_id = ?
+                    ORDER BY grade DESC, unlocked_at ASC
+                    """,
+                    (gid, uid),
+                ).fetchall()
+                s1 = str(owned[0]["story_id"]) if len(owned) >= 1 else None
+                s2 = str(owned[1]["story_id"]) if len(owned) >= 2 else None
+                sg = prof["slot_giant"]
+                is_const, _, _ = self._is_constellation_locked(conn, gid, uid)
+                if is_const and not sg:
+                    for o in owned:
+                        if int(o["grade"]) == GRADE_GIANT and str(o["story_id"]) not in (s1, s2):
+                            sg = str(o["story_id"])
+                            break
+                conn.execute(
+                    """
+                    UPDATE user_story_profile
+                    SET slot_1 = ?, slot_2 = ?, slot_giant = ?, updated_at = ?
+                    WHERE guild_id = ? AND user_id = ?
+                    """,
+                    (s1, s2, sg, now, gid, uid),
+                )
+            if started_tx:
+                conn.execute("COMMIT")
+        except Exception:
+            if started_tx and conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
 
     def _check_dao_heart_story_locked(
         self,
@@ -6202,7 +6247,8 @@ class EconomyDB:
 
         if won and int(payout) > int(wager):
             if game_type == "blackjack" and (det.get("player_natural_bj") or det.get("natural_bj")) and eq_map.get("supreme_skill") == GRADE_MYTH:
-                nat_extra = max(1, int(round(int(wager) * 0.10 * s_scale)))
+                sup_g3 = STORY_DEFS["supreme_skill"].grades[GRADE_MYTH]
+                nat_extra = max(1, int(round(int(wager) * float(sup_g3.get("nat_bj_bonus", 0.10)) * s_scale)))
                 story_bonus += nat_extra
                 notes.append(f"[Thực Lực Tối Thượng] thưởng thêm **+{fmt_coins(nat_extra)}** Natural BJ")
 

@@ -200,12 +200,12 @@ class AdvanceConfirmView(disnake.ui.View):
         s_info = prof["seq_info"]
         pdef = get_pathway_def(res["pathway_id"])
         if res["success"]:
-            unl = res.get("unlocked_story")
-            story_note = (
-                f"\n\n**[KÊNH TINH LƯU]** Khai sinh Câu Chuyện: **{unl['grade_tag']} {unl['story_name']} — {unl['grade_title']}**\n"
-                f"*{unl['lore_quote']}*"
-                if unl
-                else ""
+            adv_unlocked = res.get("unlocked_stories") or ([res["unlocked_story"]] if res.get("unlocked_story") else [])
+            story_note = "".join(
+                f"\n\n**[KÊNH TINH LƯU]** {'Thăng bậc' if u.get('is_upgrade') else 'Khai sinh'} Câu Chuyện: **{u['grade_tag']} {u['story_name']} — {u['grade_title']}**\n"
+                f"*{u['lore_quote']}*"
+                for u in adv_unlocked
+                if u
             )
             embed = success_embed(
                 "Đột phá Danh Sách thành công",

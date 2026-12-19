@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 from typing import Any
 
 import disnake
@@ -53,6 +54,8 @@ PET_CONFIG_KEYS: dict[str, str] = {
     "exp_work": "PET_CONFIG.exp_work",
     "effect_scale_pct": "PET_CONFIG.effect_scale_pct",
 }
+
+PET_CONFIG_EDIT_CHOICES: list[str] = [k for k in PET_CONFIG_KEYS if k != "rate_common"]
 
 
 def _cfg_val(cfg: dict[str, Any] | None, key: str, default: Any) -> Any:
@@ -605,8 +608,8 @@ class PetCommands(commands.Cog):
         inter: disnake.ApplicationCommandInteraction,
         setting: str = commands.Param(
             default=None,
-            choices=list(PET_CONFIG_KEYS.keys()),
-            description="Thông số muốn thay đổi (bỏ trống để xem hiện tại)",
+            choices=PET_CONFIG_EDIT_CHOICES,
+            description="Thông số muốn thay đổi (bỏ trống để xem; rate_common tự cân bằng)",
         ),
         value: str = commands.Param(default=None, description="Giá trị mới muốn đặt"),
     ):
@@ -622,6 +625,15 @@ class PetCommands(commands.Cog):
             )
             return
 
+        if setting == "rate_common":
+            await send_error(
+                inter,
+                "`rate_common` tự động cân bằng để tổng 5 bậc luôn đúng `100%`. "
+                "Hãy chỉnh 1 trong 4 bậc (`rate_rare`, `rate_epic`, `rate_legendary`, `rate_mythic`) "
+                "hoặc chỉnh đồng loạt trên Dashboard `/admin`.",
+            )
+            return
+
         full_path = PET_CONFIG_KEYS[setting]
         patch: dict[str, Any] = {full_path: value.strip()}
         rebalanced_common: float | None = None
@@ -630,6 +642,9 @@ class PetCommands(commands.Cog):
                 parsed_rate = float(value.strip())
             except ValueError:
                 await send_error(inter, f"Giá trị tỉ lệ `{value}` không hợp lệ.")
+                return
+            if not math.isfinite(parsed_rate):
+                await send_error(inter, f"Giá trị tỉ lệ `{value}` phải là số hữu hạn hợp lệ.")
                 return
             cur_cfg = config.get_setting("PET_CONFIG", {}) or {}
             others = {

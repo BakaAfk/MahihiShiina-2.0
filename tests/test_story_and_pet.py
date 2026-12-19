@@ -500,6 +500,134 @@ class TestStoryAndPetSystem(unittest.TestCase):
             asyncio.run(srv_cog.config_command.callback(srv_cog, inter_srv))
             self.assertFalse(inter_srv.response.send_message.called)
 
+    # ------------------------------------------------------------------
+    # Follow-up Review (P1 #1-#4 & P2 #5-#6):
+    # Atomic migration rollback, 8-story dynamic scale, cooldown cap,
+    # finite float validation + rate_common UX, and broke_pay_in anti-griefing
+    # ------------------------------------------------------------------
+    def test_followup_review_migration_tx_scale_cooldown_nan_and_pay_griefing(self):
+        from cogs.Economy.pet import PET_CONFIG_EDIT_CHOICES
+        from utils.economy_db import command_cooldown_seconds, effective_command_cd_reduce_pct
+        from utils.story_pet_data import STORY_DEFS, STORY_ORDER, format_story_grade_effect
+
+        # 1. P1 #1: Migration runs inside an actual SQLite transaction & rolls back cleanly on failure
+        tx_db_path = Path(self._tmpdir.name) / "tx_rollback_legacy.db"
+        conn = sqlite3.connect(tx_db_path)
+        conn.executescript(
+            """
+            CREATE TABLE user_stories (
+                guild_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                story_id TEXT NOT NULL,
+                tier INTEGER NOT NULL,
+                unlocked_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, user_id, story_id)
+            );
+            INSERT INTO user_stories VALUES ('1', '42', 'sages_eye', 2, 1000, 1000);
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        with patch.object(
+            EconomyDB,
+            "_ensure_story_profile_row",
+            side_effect=RuntimeError("simulated mid-migration crash"),
+        ):
+            with self.assertRaises(RuntimeError):
+                EconomyDB(tx_db_path)
+
+        # Verify legacy user_stories table & row survived untouched after ROLLBACK
+        verify_conn = sqlite3.connect(tx_db_path)
+        cols_after = {r[1] for r in verify_conn.execute("PRAGMA table_info(user_stories)").fetchall()}
+        rows_after = verify_conn.execute("SELECT story_id, tier FROM user_stories").fetchall()
+        verify_conn.close()
+        self.assertIn("tier", cols_after)
+        self.assertEqual(rows_after, [("sages_eye", 2)])
+
+        # Retrying without failure succeeds and migrates cleanly
+        migrated_db = EconomyDB(tx_db_path)
+        prof_mig = migrated_db.get_story_profile(1, 42)
+        self.assertIn("sage_eye", prof_mig["owned_map"])
+        self.assertEqual(prof_mig["owned_map"]["sage_eye"]["grade"], 2)
+
+        # 2. P1 #2: STORY_CONFIG.effect_scale_pct dynamically scales descriptions for ALL 8 stories
+        for sid in STORY_ORDER:
+            sdef = STORY_DEFS[sid]
+            max_g = sdef.max_grade
+            desc_100 = format_story_grade_effect(sid, max_g, {"effect_scale_pct": 100})
+            desc_150 = format_story_grade_effect(sid, max_g, {"effect_scale_pct": 150})
+            self.assertNotEqual(desc_100, desc_150, f"Story {sid} did not scale dynamically at 150%")
+
+        abyss_g2_100 = format_story_grade_effect("abyss_dancer", 2, {"effect_scale_pct": 100})
+        abyss_g2_150 = format_story_grade_effect("abyss_dancer", 2, {"effect_scale_pct": 150})
+        self.assertIn("+2% tỉ lệ /pathway advance", abyss_g2_100)
+        self.assertIn("+3% tỉ lệ /pathway advance", abyss_g2_150)
+
+        sup_g3_150 = format_story_grade_effect("supreme_skill", 3, {"effect_scale_pct": 150})
+        self.assertIn("+0.15x Natural BJ", sup_g3_150)
+
+        # 3. P1 #3: Consistent work_cd_cap_pct across /work and command_cooldown_seconds
+        config.set_nested("ECONOMY_CONFIG.work_cooldown_sec", 1800)
+        config.set_nested("STORY_CONFIG.work_cd_cap_pct", 0)
+        mods_20 = {"work_cd_reduce_pct": 20}
+        self.assertEqual(effective_command_cd_reduce_pct("work", mods_20, story_cd_pct=0), 20)
+        self.assertEqual(command_cooldown_seconds("work", mods_20, story_cd_pct=0), 1440)
+
+        config.set_nested("STORY_CONFIG.work_cd_cap_pct", 10)
+        mods_15 = {"work_cd_reduce_pct": 15}
+        # Equipping Story (-3%) must NEVER make cooldown worse than Khí Vận (-15%) alone
+        self.assertEqual(effective_command_cd_reduce_pct("work", mods_15, story_cd_pct=3), 15)
+        self.assertEqual(command_cooldown_seconds("work", mods_15, story_cd_pct=3), 1530)
+
+        config.set_nested("STORY_CONFIG.work_cd_cap_pct", 45)
+        self.assertEqual(effective_command_cd_reduce_pct("work", {"work_cd_reduce_pct": 35}, story_cd_pct=15), 45)
+
+        # 4. P1 #4: Reject NaN/Inf floats and disallow single-key rate_common edit in /pet config
+        for bad_val in ("nan", "NaN", "inf", "-inf", float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                config.validate_setting_value("PET_CONFIG.rate_mythic", bad_val)
+            with self.assertRaises(ValueError):
+                config.set_nested("STORY_CONFIG.lie_eater_min_mult", bad_val)
+
+        self.assertNotIn("rate_common", PET_CONFIG_EDIT_CHOICES)
+        bot = types.SimpleNamespace(user=None, get_cog=lambda _: None)
+        with patch("cogs.Economy.pet.get_economy_db", return_value=self.db):
+            pet_cog = PetCommands(bot)
+            inter_nan = _fake_inter(self.gid, self.uid, is_admin=True)
+            asyncio.run(pet_cog.pet_config.callback(pet_cog, inter_nan, setting="rate_mythic", value="nan"))
+            self.assertTrue(inter_nan.response.send_message.called)
+            self.assertAlmostEqual(config.get_nested("PET_CONFIG.rate_mythic"), 0.1)
+
+            inter_common = _fake_inter(self.gid, self.uid, is_admin=True)
+            asyncio.run(pet_cog.pet_config.callback(pet_cog, inter_common, setting="rate_common", value="50"))
+            self.assertTrue(inter_common.response.send_message.called)
+            self.assertAlmostEqual(config.get_nested("PET_CONFIG.rate_common"), 58.9)
+
+        # 5. P2 #6: broke_pay_in prevents both /pay 1 SC griefing and /pay pumping exploit
+        victim = 4001
+        griefer = 4002
+        alt = 4003
+        self.db.credit(self.gid, griefer, 50_000)
+        # Mark victim broke (< 100 SC -> broke_since_ts set)
+        self.db.credit(self.gid, victim, 50)
+        self.db.play_instant_pve(self.gid, victim, "coinflip", bet=50, payout=0, won=False)
+        # Griefer sends 1 SC via /pay -> must NOT wipe victim's broke_since_ts
+        self.db.transfer(self.gid, griefer, victim, 1, tax_pct=0)
+        # Victim legitimately earns 15,000 SC -> net_worth 15,001 - broke_pay_in 1 = 15,000 >= 15,000 -> UNLOCKS!
+        win_res = self.db.claim_work(self.gid, victim, reward=15_000, cooldown_sec=60, job_title="grinding")
+        self.assertIsNotNone(win_res["unlocked_story"])
+        self.assertEqual(win_res["unlocked_story"]["story_id"], "underworld_breaker")
+
+        # Alt gets broke, then gets pumped 20,000 SC via /pay and works for 100 SC -> net - pay_in = 100 < 15,000 -> BLOCKED!
+        self.db.credit(self.gid, alt, 50)
+        self.db.play_instant_pve(self.gid, alt, "coinflip", bet=50, payout=0, won=False)
+        self.db.transfer(self.gid, griefer, alt, 20_000, tax_pct=0)
+        alt_res = self.db.claim_work(self.gid, alt, reward=100, cooldown_sec=60, job_title="tiny")
+        self.assertIsNone(alt_res["unlocked_story"])
+        self.assertNotIn("underworld_breaker", self.db.get_story_profile(self.gid, alt)["owned_map"])
+
 
 if __name__ == "__main__":
     unittest.main()

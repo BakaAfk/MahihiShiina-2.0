@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
+import math
 import os
 from pathlib import Path
 import threading
@@ -586,9 +587,12 @@ def validate_setting_value(dotted_key: str, value: Any) -> Any:
         if isinstance(value, bool):
             raise ValueError(f"'{dotted_key}' phải là số thực.")
         try:
-            fv = round(float(value), 4)
+            raw_fv = float(value)
         except (TypeError, ValueError) as exc:
             raise ValueError(f"'{dotted_key}' phải là số hợp lệ.") from exc
+        if not math.isfinite(raw_fv):
+            raise ValueError(f"'{dotted_key}' phải là số hữu hạn hợp lệ (không được là NaN hoặc vô cực).")
+        fv = round(raw_fv, 4)
         if "min" in rule and fv < rule["min"]:
             raise ValueError(f"'{dotted_key}' phải >= {rule['min']}.")
         if "max" in rule and fv > rule["max"]:
@@ -633,7 +637,7 @@ def save_settings() -> None:
         CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
         tmp_file = CONFIG_FILE.with_suffix(".json.tmp")
         with tmp_file.open("w", encoding="utf-8") as file:
-            json.dump(RUNTIME_SETTINGS, file, indent=4, ensure_ascii=False)
+            json.dump(RUNTIME_SETTINGS, file, indent=4, ensure_ascii=False, allow_nan=False)
         os.replace(tmp_file, CONFIG_FILE)
 
 
@@ -788,7 +792,7 @@ def _validate_cross_field_invariants(settings: dict[str, Any]) -> None:
         + float(pet.get("rate_legendary", 1.0))
         + float(pet.get("rate_mythic", 0.1))
     )
-    if abs(total_rate - 100.0) > 0.05:
+    if not math.isfinite(total_rate) or abs(total_rate - 100.0) > 0.05:
         raise ValueError(f"Tổng 5 tỉ lệ rơi trong PET_CONFIG phải bằng đúng 100.0% (hiện tại: {total_rate:.2f}%).")
     if int(pet.get("pity_epic", 15)) > int(pet.get("pity_legendary", 80)):
         raise ValueError("PET_CONFIG.pity_epic không được lớn hơn pity_legendary.")

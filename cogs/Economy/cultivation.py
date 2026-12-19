@@ -563,7 +563,7 @@ class BreakthroughChooseView(disnake.ui.View):
             )
             cult_unlocked = res.get("unlocked_stories") or ([res["unlocked_story"]] if res.get("unlocked_story") else [])
             story_txt = "".join(
-                f"\n\n**[KÊNH TINH LƯU]** Khai sinh Câu Chuyện: **{u['grade_tag']} {u['story_name']} — {u['grade_title']}**\n*{u['lore_quote']}*"
+                f"\n\n**[KÊNH TINH LƯU]** {'Thăng bậc' if u.get('is_upgrade') else 'Khai sinh'} Câu Chuyện: **{u['grade_tag']} {u['story_name']} — {u['grade_title']}**\n*{u['lore_quote']}*"
                 for u in cult_unlocked
                 if u
             )
