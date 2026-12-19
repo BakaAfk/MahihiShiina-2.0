@@ -73,7 +73,7 @@ flowchart TB
 - **Tính nguyên tử ACID & Concurrency (`utils/pve_db.py`)**:
   - Tạo 8 bảng `pve_*` ngay trong `data/economy.db`, chia sẻ trực tiếp `EconomyDB._lock` và transaction `BEGIN IMMEDIATE` để trừ/cộng Shiina Coin, ghi `transactions`, cộng Tu Vi (`user_cultivation.exp` có nhân `exp_pct` của Khí Vận mà không re-lock), phát Pháp Bảo và trừ Sinh Lực Hung Thú (`MAX(hp - dmg, 0)`) trong cùng 1 transaction.
 - **Ngân sách Slash Command & Chống Abuse**:
-  - Chỉ đăng ký 3 lệnh top-level (`/pve`, `/phapbao`, `/hungthu` → tổng toàn bot 80/100 giới hạn Discord).
+  - Chỉ đăng ký 3 lệnh top-level (`/pve`, `/phapbao`, `/hungthu`) cùng `/story` và `/pet` (tổng toàn bot `81/100` giới hạn Discord).
   - Khóa `asyncio.Lock` theo `(guild_id, user_id)`, lưu phiên đánh Boss (`BattleState.to_dict()`) vào DB để khôi phục qua restart, throttle edit Embed Hung Thú 10s/lần và cổng chống macro **Tâm Ma Khảo Nghiệm**.
 
 ---
@@ -134,7 +134,7 @@ flowchart TB
 | Dữ liệu | Vị trí | Định dạng | Git |
 |---|---|---|---|
 | Telemetry server & backfill | `data/dashboard_stats.db` | SQLite | Ignored |
-| Economy, Shop, Casino & PvE RPG (`pve_*`) | `data/economy.db` | SQLite (ACID, WAL) | Ignored |
+| Economy, Shop, Casino, Stories/Pets & PvE RPG (`pve_*`) | `data/economy.db` | SQLite (ACID, WAL) | Ignored |
 | Cấu hình dữ liệu tĩnh PvE Trấn Yêu Tháp | `game_data/pve/*.json` | JSON (14 files) | Tracked |
 | Admin Audit Logs & Sessions | `data/logs.db` | SQLite (Admin Only) | Ignored |
 | Modmail tickets & snippets | `data/modmail.db` | SQLite | Ignored |

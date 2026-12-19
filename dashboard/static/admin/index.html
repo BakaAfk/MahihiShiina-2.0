@@ -104,9 +104,10 @@
             <option value="CULTIVATION_CONFIG">Reset: Tu Luyện &amp; Khí Vận</option>
             <option value="PVE_CONFIG">Reset: Trấn Yêu Tháp (PvE)</option>
             <option value="PATHWAY_CONFIG">Reset: Pathway</option>
+            <option value="STORY_CONFIG">Reset: ORV Stories (/story)</option>
+            <option value="PET_CONFIG">Reset: Companion Pets (/pet)</option>
             <option value="CCCD_CONFIG">Reset: ID Pawn / Steal</option>
             <option value="CASINO_CONFIG">Reset: Casino</option>
-            <option value="STORY_CONFIG">Reset: Câu Chuyện (ORV /story)</option>
             <option value="LOGGING_CONFIG">Reset: Logging</option>
             <option value="FEATURE_FLAGS">Reset: Feature Flags</option>
             <option value="all">Reset: Toàn bộ cấu hình</option>
@@ -546,6 +547,138 @@
           </div>
         </section>
 
+        <!-- ORV Story & Companion Pet Settings -->
+        <section class="panel-card">
+          <div class="panel-head">
+            <h3>Câu Chuyện ORV (/story) &amp; Linh Thú (/pet)</h3>
+            <p class="muted">Cấu hình Điểm Xác Suất Kênh Tinh Lưu, Kịch Bản Phụ /work, giá quay Gacha, tỉ lệ 5 bậc (tổng = 100%) và bảo hiểm Linh Thú.</p>
+          </div>
+
+          <div class="sub-divider">Hệ thống Câu Chuyện &amp; Chòm Sao (/story)</div>
+          <div class="form-grid-3">
+            <label class="field">
+              <span>Giới hạn Điểm Xác Suất Casino / ngày</span>
+              <input type="number" min="10" max="1000" class="input-text cfg-field" data-path="STORY_CONFIG.daily_probability_limit" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Cược Casino tối thiểu tính kỳ tích (SC)</span>
+              <input type="number" min="10" max="1000000" class="input-text cfg-field" data-path="STORY_CONFIG.min_casino_bet" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Tỉ lệ xuất hiện Kịch Bản Phụ /work (0-1)</span>
+              <input type="number" step="0.01" min="0" max="1" class="input-text cfg-field" data-path="STORY_CONFIG.sub_scenario_chance" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Tiền phong bì Kịch Bản Đặc Biệt (SC)</span>
+              <input type="number" min="0" max="1000000" class="input-text cfg-field" data-path="STORY_CONFIG.bribe_reward_sc" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Số Câu Chuyện Huyền Thoại+ lên Chòm Sao</span>
+              <input type="number" min="1" max="8" class="input-text cfg-field" data-path="STORY_CONFIG.constellation_req_count" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Trần giảm hồi chiêu /work (%)</span>
+              <input type="number" min="0" max="75" class="input-text cfg-field" data-path="STORY_CONFIG.work_cd_cap_pct" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Cửa sổ trượt Lie Eater (số ván)</span>
+              <input type="number" min="20" max="500" class="input-text cfg-field" data-path="STORY_CONFIG.lie_eater_window_games" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Hệ số thắng tối thiểu Lie Eater (x)</span>
+              <input type="number" step="0.05" min="1.1" max="5" class="input-text cfg-field" data-path="STORY_CONFIG.lie_eater_min_mult" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Tỉ lệ hiệu lực Câu Chuyện (%)</span>
+              <input type="number" min="50" max="200" class="input-text cfg-field" data-path="STORY_CONFIG.effect_scale_pct" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Điểm Xác Suất — Hiền Giả / Lie Eater / Tối Thượng</span>
+              <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;">
+                <input type="number" min="1" max="100" class="input-text cfg-field" data-path="STORY_CONFIG.sage_eye_prob_cost" data-kind="int" title="Hiền Giả" />
+                <input type="number" min="1" max="100" class="input-text cfg-field" data-path="STORY_CONFIG.lie_eater_prob_cost" data-kind="int" title="Lie Eater" />
+                <input type="number" min="1" max="100" class="input-text cfg-field" data-path="STORY_CONFIG.supreme_skill_prob_cost" data-kind="int" title="Tối Thượng" />
+              </div>
+            </label>
+            <label class="field">
+              <span>Đạo Tâm Bất Diệt — Mốc chuỗi /daily (Bậc 1–4)</span>
+              <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:6px;">
+                <input type="number" min="1" max="365" class="input-text cfg-field" data-path="STORY_CONFIG.dao_heart_streak_g1" data-kind="int" title="Bậc 1" />
+                <input type="number" min="1" max="365" class="input-text cfg-field" data-path="STORY_CONFIG.dao_heart_streak_g2" data-kind="int" title="Bậc 2" />
+                <input type="number" min="1" max="365" class="input-text cfg-field" data-path="STORY_CONFIG.dao_heart_streak_g3" data-kind="int" title="Bậc 3" />
+                <input type="number" min="1" max="365" class="input-text cfg-field" data-path="STORY_CONFIG.dao_heart_streak_g4" data-kind="int" title="Bậc 4" />
+              </div>
+            </label>
+          </div>
+
+          <div class="sub-divider">Khế Ước Linh Thú — Chi phí &amp; Tỉ lệ rơi (Tổng 5 bậc = 100%)</div>
+          <div class="form-grid-3">
+            <label class="field">
+              <span>Phí quay x1 Khế Ước (SC)</span>
+              <input type="number" min="50" max="1000000" class="input-text cfg-field" data-path="PET_CONFIG.roll_1_cost" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Phí quay x10 Khế Ước (SC)</span>
+              <input type="number" min="500" max="10000000" class="input-text cfg-field" data-path="PET_CONFIG.roll_10_cost" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Tỉ lệ Phổ Thông (%)</span>
+              <input type="number" step="0.1" min="0" max="100" class="input-text cfg-field" data-path="PET_CONFIG.rate_common" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Tỉ lệ Hiếm (%)</span>
+              <input type="number" step="0.1" min="0" max="100" class="input-text cfg-field" data-path="PET_CONFIG.rate_rare" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Tỉ lệ Sử Thi — Tím (%)</span>
+              <input type="number" step="0.1" min="0" max="100" class="input-text cfg-field" data-path="PET_CONFIG.rate_epic" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Tỉ lệ Huyền Thoại — Cam (%)</span>
+              <input type="number" step="0.1" min="0" max="100" class="input-text cfg-field" data-path="PET_CONFIG.rate_legendary" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Tỉ lệ Thần Thoại — Đỏ (%)</span>
+              <input type="number" step="0.05" min="0" max="100" class="input-text cfg-field" data-path="PET_CONFIG.rate_mythic" data-kind="float" />
+            </label>
+          </div>
+
+          <div class="sub-divider">Bảo hiểm Gacha &amp; Chi phí nâng cấp Linh Thú</div>
+          <div class="form-grid-3">
+            <label class="field">
+              <span>Bảo hiểm Tím (số lượt quay)</span>
+              <input type="number" min="2" max="200" class="input-text cfg-field" data-path="PET_CONFIG.pity_epic" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Bảo hiểm Cam — Huyền Thoại (số lượt)</span>
+              <input type="number" min="5" max="1000" class="input-text cfg-field" data-path="PET_CONFIG.pity_legendary" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Bảo hiểm Đỏ — Thần Thoại (số lượt)</span>
+              <input type="number" min="10" max="5000" class="input-text cfg-field" data-path="PET_CONFIG.pity_mythic" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Tinh Hoa nâng cấp cơ bản (/pet upgrade)</span>
+              <input type="number" min="1" max="10000" class="input-text cfg-field" data-path="PET_CONFIG.upgrade_essence_base" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Coin nâng cấp cơ bản (/pet upgrade)</span>
+              <input type="number" min="0" max="1000000" class="input-text cfg-field" data-path="PET_CONFIG.upgrade_coin_base" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>EXP thụ động cho Pet (/daily &amp; /work)</span>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                <input type="number" min="0" max="200" class="input-text cfg-field" data-path="PET_CONFIG.exp_daily" data-kind="int" title="EXP /daily" />
+                <input type="number" min="0" max="200" class="input-text cfg-field" data-path="PET_CONFIG.exp_work" data-kind="int" title="EXP /work" />
+              </div>
+            </label>
+            <label class="field">
+              <span>Tỉ lệ hiệu lực Linh Thú (%)</span>
+              <input type="number" min="50" max="200" class="input-text cfg-field" data-path="PET_CONFIG.effect_scale_pct" data-kind="int" />
+            </label>
+          </div>
+        </section>
+
         <!-- ID Pawn & Steal Settings -->
         <section class="panel-card">
           <div class="panel-head">
@@ -666,299 +799,6 @@
           <div class="toggle-grid-2" id="logCategoriesList"></div>
           <div class="sub-divider">Kênh bỏ qua ghi Log</div>
           <div class="multi-check-grid" id="logIgnoredChannelsPicker"></div>
-        </section>
-
-        <!-- ORV Story System Settings -->
-        <section class="panel-card">
-          <div class="panel-head">
-            <h3>Hệ thống Câu Chuyện ẩn (ORV /story)</h3>
-            <p class="muted">Cấu hình ngưỡng mở khóa 5 Câu Chuyện (Lịch Sử, Huyền Thoại, Bán Thần Thoại, Thần Thoại), buff PvE / Work và trần thưởng ngày.</p>
-          </div>
-
-          <div class="sub-divider">Cược tối thiểu tính thành tựu</div>
-          <div class="form-grid-3">
-            <label class="field">
-              <span>Cược tối thiểu Mines</span>
-              <input type="number" min="1" max="100000" class="input-text cfg-field" data-path="STORY_CONFIG.min_bet_mines" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Cược tối thiểu Blackjack</span>
-              <input type="number" min="1" max="100000" class="input-text cfg-field" data-path="STORY_CONFIG.min_bet_bj" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Cược tối thiểu Lie Eater</span>
-              <input type="number" min="1" max="100000" class="input-text cfg-field" data-path="STORY_CONFIG.min_bet_lie_eater" data-kind="int" />
-            </label>
-          </div>
-
-          <div class="sub-divider">Trần tổng bonus Casino Story / ngày (coin)</div>
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px;">
-            <label class="field">
-              <span>Lịch Sử (T1)</span>
-              <input type="number" min="0" max="10000000" class="input-text cfg-field" data-path="STORY_CONFIG.daily_casino_cap_t1" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Huyền Thoại (T2)</span>
-              <input type="number" min="0" max="10000000" class="input-text cfg-field" data-path="STORY_CONFIG.daily_casino_cap_t2" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Bán Thần Thoại (T3)</span>
-              <input type="number" min="0" max="10000000" class="input-text cfg-field" data-path="STORY_CONFIG.daily_casino_cap_t3" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Thần Thoại (T4)</span>
-              <input type="number" min="0" max="10000000" class="input-text cfg-field" data-path="STORY_CONFIG.daily_casino_cap_t4" data-kind="int" />
-            </label>
-          </div>
-
-          <div class="sub-divider">Con Ngươi Của Hiền Giả (Mines — Buff thắng PvE)</div>
-          <p class="muted" style="font-size: 0.8rem; margin-bottom: 6px;">Ngưỡng độ khó bom Mines k_eff = min(bom, 16 - bom)</p>
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px;">
-            <label class="field">
-              <span>Lịch Sử (T1)</span>
-              <input type="number" min="1" max="8" class="input-text cfg-field" data-path="STORY_CONFIG.mines_k_t1" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Huyền Thoại (T2)</span>
-              <input type="number" min="1" max="8" class="input-text cfg-field" data-path="STORY_CONFIG.mines_k_t2" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Bán Thần Thoại (T3)</span>
-              <input type="number" min="1" max="8" class="input-text cfg-field" data-path="STORY_CONFIG.mines_k_t3" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Thần Thoại (T4)</span>
-              <input type="number" min="1" max="8" class="input-text cfg-field" data-path="STORY_CONFIG.mines_k_t4" data-kind="int" />
-            </label>
-          </div>
-          <p class="muted" style="font-size: 0.8rem; margin: 10px 0 6px;">Bonus lời ròng thắng PvE (%)</p>
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px;">
-            <label class="field">
-              <span>Lịch Sử (T1)</span>
-              <input type="number" min="0" max="200" class="input-text cfg-field" data-path="STORY_CONFIG.pve_win_pct_t1" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Huyền Thoại (T2)</span>
-              <input type="number" min="0" max="200" class="input-text cfg-field" data-path="STORY_CONFIG.pve_win_pct_t2" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Bán Thần Thoại (T3)</span>
-              <input type="number" min="0" max="200" class="input-text cfg-field" data-path="STORY_CONFIG.pve_win_pct_t3" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Thần Thoại (T4)</span>
-              <input type="number" min="0" max="200" class="input-text cfg-field" data-path="STORY_CONFIG.pve_win_pct_t4" data-kind="int" />
-            </label>
-          </div>
-          <p class="muted" style="font-size: 0.8rem; margin: 10px 0 6px;">Trần bonus mỗi ván thắng PvE (coin)</p>
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px;">
-            <label class="field">
-              <span>Lịch Sử (T1)</span>
-              <input type="number" min="0" max="1000000" class="input-text cfg-field" data-path="STORY_CONFIG.pve_win_cap_t1" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Huyền Thoại (T2)</span>
-              <input type="number" min="0" max="1000000" class="input-text cfg-field" data-path="STORY_CONFIG.pve_win_cap_t2" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Bán Thần Thoại (T3)</span>
-              <input type="number" min="0" max="1000000" class="input-text cfg-field" data-path="STORY_CONFIG.pve_win_cap_t3" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Thần Thoại (T4)</span>
-              <input type="number" min="0" max="1000000" class="input-text cfg-field" data-path="STORY_CONFIG.pve_win_cap_t4" data-kind="int" />
-            </label>
-          </div>
-
-          <div class="sub-divider">Cách Mạng Công Nghiệp (/work ngày — Buff thưởng /work)</div>
-          <p class="muted" style="font-size: 0.8rem; margin-bottom: 6px;">Số lần /work trong 1 ngày (GMT+7)</p>
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px;">
-            <label class="field">
-              <span>Lịch Sử (T1)</span>
-              <input type="number" min="1" max="200" class="input-text cfg-field" data-path="STORY_CONFIG.work_daily_t1" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Huyền Thoại (T2)</span>
-              <input type="number" min="1" max="200" class="input-text cfg-field" data-path="STORY_CONFIG.work_daily_t2" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Bán Thần Thoại (T3)</span>
-              <input type="number" min="1" max="200" class="input-text cfg-field" data-path="STORY_CONFIG.work_daily_t3" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Thần Thoại (T4)</span>
-              <input type="number" min="1" max="200" class="input-text cfg-field" data-path="STORY_CONFIG.work_daily_t4" data-kind="int" />
-            </label>
-          </div>
-          <p class="muted" style="font-size: 0.8rem; margin: 10px 0 6px;">Bonus thưởng /work độc lập (%)</p>
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px;">
-            <label class="field">
-              <span>Lịch Sử (T1)</span>
-              <input type="number" min="0" max="200" class="input-text cfg-field" data-path="STORY_CONFIG.work_bonus_pct_t1" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Huyền Thoại (T2)</span>
-              <input type="number" min="0" max="200" class="input-text cfg-field" data-path="STORY_CONFIG.work_bonus_pct_t2" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Bán Thần Thoại (T3)</span>
-              <input type="number" min="0" max="200" class="input-text cfg-field" data-path="STORY_CONFIG.work_bonus_pct_t3" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Thần Thoại (T4)</span>
-              <input type="number" min="0" max="200" class="input-text cfg-field" data-path="STORY_CONFIG.work_bonus_pct_t4" data-kind="int" />
-            </label>
-          </div>
-
-          <div class="sub-divider">Thực Lực Tối Thượng (Natural Blackjack — Cashback thua PvE)</div>
-          <p class="muted" style="font-size: 0.8rem; margin-bottom: 6px;">Chuỗi Natural Blackjack liên tiếp</p>
-          <div class="form-grid-2">
-            <label class="field">
-              <span>Huyền Thoại (T2)</span>
-              <input type="number" min="1" max="10" class="input-text cfg-field" data-path="STORY_CONFIG.bj_nbj_streak_t2" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Thần Thoại (T4)</span>
-              <input type="number" min="1" max="10" class="input-text cfg-field" data-path="STORY_CONFIG.bj_nbj_streak_t4" data-kind="int" />
-            </label>
-          </div>
-          <p class="muted" style="font-size: 0.8rem; margin: 10px 0 6px;">Hoàn tiền thua PvE vĩnh viễn (%)</p>
-          <div class="form-grid-2">
-            <label class="field">
-              <span>Huyền Thoại (T2)</span>
-              <input type="number" min="0" max="100" class="input-text cfg-field" data-path="STORY_CONFIG.bj_cashback_pct_t2" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Thần Thoại (T4)</span>
-              <input type="number" min="0" max="100" class="input-text cfg-field" data-path="STORY_CONFIG.bj_cashback_pct_t4" data-kind="int" />
-            </label>
-          </div>
-          <p class="muted" style="font-size: 0.8rem; margin: 10px 0 6px;">Trần hoàn tiền mỗi ván thua PvE (coin)</p>
-          <div class="form-grid-2">
-            <label class="field">
-              <span>Huyền Thoại (T2)</span>
-              <input type="number" min="0" max="1000000" class="input-text cfg-field" data-path="STORY_CONFIG.bj_cashback_cap_t2" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Thần Thoại (T4)</span>
-              <input type="number" min="0" max="1000000" class="input-text cfg-field" data-path="STORY_CONFIG.bj_cashback_cap_t4" data-kind="int" />
-            </label>
-          </div>
-
-          <div class="sub-divider">Cú Đấm Thần Bí (/work high roll — Giảm cooldown /work)</div>
-          <div class="form-grid-2">
-            <label class="field">
-              <span>Ngưỡng raw /work high roll (coin)</span>
-              <input type="number" min="1" max="100000" class="input-text cfg-field" data-path="STORY_CONFIG.work_high_roll_threshold" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Sàn cooldown /work tối thiểu (giây)</span>
-              <input type="number" min="60" max="3600" class="input-text cfg-field" data-path="STORY_CONFIG.work_cd_min_sec" data-kind="int" />
-            </label>
-          </div>
-          <p class="muted" style="font-size: 0.8rem; margin: 10px 0 6px;">Chuỗi /work high roll liên tiếp</p>
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px;">
-            <label class="field">
-              <span>Lịch Sử (T1)</span>
-              <input type="number" min="1" max="20" class="input-text cfg-field" data-path="STORY_CONFIG.work_high_roll_streak_t1" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Huyền Thoại (T2)</span>
-              <input type="number" min="1" max="20" class="input-text cfg-field" data-path="STORY_CONFIG.work_high_roll_streak_t2" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Bán Thần Thoại (T3)</span>
-              <input type="number" min="1" max="20" class="input-text cfg-field" data-path="STORY_CONFIG.work_high_roll_streak_t3" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Thần Thoại (T4)</span>
-              <input type="number" min="1" max="20" class="input-text cfg-field" data-path="STORY_CONFIG.work_high_roll_streak_t4" data-kind="int" />
-            </label>
-          </div>
-          <p class="muted" style="font-size: 0.8rem; margin: 10px 0 6px;">Giảm cooldown /work cố định (phút, trước % Khí Vận)</p>
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px;">
-            <label class="field">
-              <span>Lịch Sử (T1)</span>
-              <input type="number" min="0" max="60" class="input-text cfg-field" data-path="STORY_CONFIG.work_cd_flat_min_t1" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Huyền Thoại (T2)</span>
-              <input type="number" min="0" max="60" class="input-text cfg-field" data-path="STORY_CONFIG.work_cd_flat_min_t2" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Bán Thần Thoại (T3)</span>
-              <input type="number" min="0" max="60" class="input-text cfg-field" data-path="STORY_CONFIG.work_cd_flat_min_t3" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Thần Thoại (T4)</span>
-              <input type="number" min="0" max="60" class="input-text cfg-field" data-path="STORY_CONFIG.work_cd_flat_min_t4" data-kind="int" />
-            </label>
-          </div>
-
-          <div class="sub-divider">Lie Eater (Cửa sổ trượt PvE — Xóa thua PvE)</div>
-          <div class="form-grid-2">
-            <label class="field">
-              <span>Kích thước cửa sổ trượt (ván)</span>
-              <input type="number" min="20" max="500" class="input-text cfg-field" data-path="STORY_CONFIG.lie_eater_window_size" data-kind="int" />
-            </label>
-          </div>
-          <p class="muted" style="font-size: 0.8rem; margin: 10px 0 6px;">Tỉ lệ thắng yêu cầu trong cửa sổ (%)</p>
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px;">
-            <label class="field">
-              <span>Lịch Sử (T1)</span>
-              <input type="number" min="40" max="95" class="input-text cfg-field" data-path="STORY_CONFIG.lie_eater_wr_t1" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Huyền Thoại (T2)</span>
-              <input type="number" min="40" max="95" class="input-text cfg-field" data-path="STORY_CONFIG.lie_eater_wr_t2" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Bán Thần Thoại (T3)</span>
-              <input type="number" min="40" max="95" class="input-text cfg-field" data-path="STORY_CONFIG.lie_eater_wr_t3" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Thần Thoại (T4)</span>
-              <input type="number" min="40" max="95" class="input-text cfg-field" data-path="STORY_CONFIG.lie_eater_wr_t4" data-kind="int" />
-            </label>
-          </div>
-          <p class="muted" style="font-size: 0.8rem; margin: 10px 0 6px;">Xác suất xóa thua PvE (%)</p>
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px;">
-            <label class="field">
-              <span>Lịch Sử (T1)</span>
-              <input type="number" min="0" max="100" class="input-text cfg-field" data-path="STORY_CONFIG.lie_eater_save_pct_t1" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Huyền Thoại (T2)</span>
-              <input type="number" min="0" max="100" class="input-text cfg-field" data-path="STORY_CONFIG.lie_eater_save_pct_t2" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Bán Thần Thoại (T3)</span>
-              <input type="number" min="0" max="100" class="input-text cfg-field" data-path="STORY_CONFIG.lie_eater_save_pct_t3" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Thần Thoại (T4)</span>
-              <input type="number" min="0" max="100" class="input-text cfg-field" data-path="STORY_CONFIG.lie_eater_save_pct_t4" data-kind="int" />
-            </label>
-          </div>
-          <p class="muted" style="font-size: 0.8rem; margin: 10px 0 6px;">Trần cứu thua mỗi ván PvE (coin)</p>
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px;">
-            <label class="field">
-              <span>Lịch Sử (T1)</span>
-              <input type="number" min="0" max="1000000" class="input-text cfg-field" data-path="STORY_CONFIG.lie_eater_save_cap_t1" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Huyền Thoại (T2)</span>
-              <input type="number" min="0" max="1000000" class="input-text cfg-field" data-path="STORY_CONFIG.lie_eater_save_cap_t2" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Bán Thần Thoại (T3)</span>
-              <input type="number" min="0" max="1000000" class="input-text cfg-field" data-path="STORY_CONFIG.lie_eater_save_cap_t3" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Thần Thoại (T4)</span>
-              <input type="number" min="0" max="1000000" class="input-text cfg-field" data-path="STORY_CONFIG.lie_eater_save_cap_t4" data-kind="int" />
-            </label>
-          </div>
         </section>
       </div>
 

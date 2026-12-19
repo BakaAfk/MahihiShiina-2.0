@@ -61,6 +61,42 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "cultivation": True,
         "pve_tower": True,
         "stories": True,
+        "pets": True,
+    },
+    "STORY_CONFIG": {
+        "daily_probability_limit": 100,
+        "min_casino_bet": 500,
+        "sub_scenario_chance": 0.12,
+        "bribe_reward_sc": 5000,
+        "constellation_req_count": 5,
+        "work_cd_cap_pct": 45,
+        "lie_eater_window_games": 100,
+        "lie_eater_min_mult": 1.9,
+        "sage_eye_prob_cost": 10,
+        "lie_eater_prob_cost": 20,
+        "supreme_skill_prob_cost": 20,
+        "effect_scale_pct": 100,
+        "dao_heart_streak_g1": 7,
+        "dao_heart_streak_g2": 14,
+        "dao_heart_streak_g3": 30,
+        "dao_heart_streak_g4": 60,
+    },
+    "PET_CONFIG": {
+        "roll_1_cost": 1500,
+        "roll_10_cost": 13500,
+        "rate_common": 58.9,
+        "rate_rare": 30.0,
+        "rate_epic": 10.0,
+        "rate_legendary": 1.0,
+        "rate_mythic": 0.1,
+        "pity_epic": 15,
+        "pity_legendary": 80,
+        "pity_mythic": 400,
+        "upgrade_essence_base": 10,
+        "upgrade_coin_base": 800,
+        "exp_daily": 12,
+        "exp_work": 8,
+        "effect_scale_pct": 100,
     },
     "CULTIVATION_CONFIG": {
         "exp_multiplier": 1.0,
@@ -118,64 +154,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "max_due_seconds": 604800,
         "cccd_shield_block_chance": 0.70,
         "alias_cooldown_sec": 7200,
-    },
-    "STORY_CONFIG": {
-        "min_bet_mines": 100,
-        "min_bet_bj": 100,
-        "min_bet_lie_eater": 100,
-        "mines_k_t1": 2,
-        "mines_k_t2": 4,
-        "mines_k_t3": 6,
-        "mines_k_t4": 8,
-        "work_daily_t1": 18,
-        "work_daily_t2": 25,
-        "work_daily_t3": 32,
-        "work_daily_t4": 40,
-        "bj_nbj_streak_t2": 2,
-        "bj_nbj_streak_t4": 3,
-        "work_high_roll_threshold": 159,
-        "work_high_roll_streak_t1": 3,
-        "work_high_roll_streak_t2": 4,
-        "work_high_roll_streak_t3": 5,
-        "work_high_roll_streak_t4": 6,
-        "lie_eater_window_size": 100,
-        "lie_eater_wr_t1": 52,
-        "lie_eater_wr_t2": 56,
-        "lie_eater_wr_t3": 61,
-        "lie_eater_wr_t4": 67,
-        "pve_win_pct_t1": 5,
-        "pve_win_pct_t2": 12,
-        "pve_win_pct_t3": 22,
-        "pve_win_pct_t4": 35,
-        "pve_win_cap_t1": 1000,
-        "pve_win_cap_t2": 2500,
-        "pve_win_cap_t3": 5000,
-        "pve_win_cap_t4": 10000,
-        "work_bonus_pct_t1": 10,
-        "work_bonus_pct_t2": 20,
-        "work_bonus_pct_t3": 35,
-        "work_bonus_pct_t4": 55,
-        "bj_cashback_pct_t2": 8,
-        "bj_cashback_pct_t4": 18,
-        "bj_cashback_cap_t2": 2000,
-        "bj_cashback_cap_t4": 4500,
-        "work_cd_flat_min_t1": 2,
-        "work_cd_flat_min_t2": 4,
-        "work_cd_flat_min_t3": 6,
-        "work_cd_flat_min_t4": 8,
-        "work_cd_min_sec": 600,
-        "lie_eater_save_pct_t1": 6,
-        "lie_eater_save_pct_t2": 12,
-        "lie_eater_save_pct_t3": 18,
-        "lie_eater_save_pct_t4": 25,
-        "lie_eater_save_cap_t1": 2000,
-        "lie_eater_save_cap_t2": 3500,
-        "lie_eater_save_cap_t3": 5500,
-        "lie_eater_save_cap_t4": 10000,
-        "daily_casino_cap_t1": 15000,
-        "daily_casino_cap_t2": 30000,
-        "daily_casino_cap_t3": 60000,
-        "daily_casino_cap_t4": 100000,
     },
     "ECONOMY_CONFIG": {
         "currency_name": "Shiina Coin",
@@ -339,6 +317,39 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "FEATURE_FLAGS.cultivation": {"type": "bool"},
     "FEATURE_FLAGS.pve_tower": {"type": "bool"},
     "FEATURE_FLAGS.stories": {"type": "bool"},
+    "FEATURE_FLAGS.pets": {"type": "bool"},
+    # ORV Stories & Companion Pets
+    "STORY_CONFIG.daily_probability_limit": {"type": "int", "min": 10, "max": 1000},
+    "STORY_CONFIG.min_casino_bet": {"type": "int", "min": 10, "max": 1000000},
+    "STORY_CONFIG.sub_scenario_chance": {"type": "float", "min": 0.0, "max": 1.0},
+    "STORY_CONFIG.bribe_reward_sc": {"type": "int", "min": 0, "max": 1000000},
+    "STORY_CONFIG.constellation_req_count": {"type": "int", "min": 1, "max": 8},
+    "STORY_CONFIG.work_cd_cap_pct": {"type": "int", "min": 0, "max": 75},
+    "STORY_CONFIG.lie_eater_window_games": {"type": "int", "min": 20, "max": 500},
+    "STORY_CONFIG.lie_eater_min_mult": {"type": "float", "min": 1.1, "max": 5.0},
+    "STORY_CONFIG.sage_eye_prob_cost": {"type": "int", "min": 1, "max": 100},
+    "STORY_CONFIG.lie_eater_prob_cost": {"type": "int", "min": 1, "max": 100},
+    "STORY_CONFIG.supreme_skill_prob_cost": {"type": "int", "min": 1, "max": 100},
+    "STORY_CONFIG.effect_scale_pct": {"type": "int", "min": 50, "max": 200},
+    "STORY_CONFIG.dao_heart_streak_g1": {"type": "int", "min": 1, "max": 365},
+    "STORY_CONFIG.dao_heart_streak_g2": {"type": "int", "min": 1, "max": 365},
+    "STORY_CONFIG.dao_heart_streak_g3": {"type": "int", "min": 1, "max": 365},
+    "STORY_CONFIG.dao_heart_streak_g4": {"type": "int", "min": 1, "max": 365},
+    "PET_CONFIG.roll_1_cost": {"type": "int", "min": 50, "max": 1000000},
+    "PET_CONFIG.roll_10_cost": {"type": "int", "min": 500, "max": 10000000},
+    "PET_CONFIG.rate_common": {"type": "float", "min": 0.0, "max": 100.0},
+    "PET_CONFIG.rate_rare": {"type": "float", "min": 0.0, "max": 100.0},
+    "PET_CONFIG.rate_epic": {"type": "float", "min": 0.0, "max": 100.0},
+    "PET_CONFIG.rate_legendary": {"type": "float", "min": 0.0, "max": 100.0},
+    "PET_CONFIG.rate_mythic": {"type": "float", "min": 0.0, "max": 100.0},
+    "PET_CONFIG.pity_epic": {"type": "int", "min": 2, "max": 200},
+    "PET_CONFIG.pity_legendary": {"type": "int", "min": 5, "max": 1000},
+    "PET_CONFIG.pity_mythic": {"type": "int", "min": 10, "max": 5000},
+    "PET_CONFIG.upgrade_essence_base": {"type": "int", "min": 1, "max": 10000},
+    "PET_CONFIG.upgrade_coin_base": {"type": "int", "min": 0, "max": 1000000},
+    "PET_CONFIG.exp_daily": {"type": "int", "min": 0, "max": 200},
+    "PET_CONFIG.exp_work": {"type": "int", "min": 0, "max": 200},
+    "PET_CONFIG.effect_scale_pct": {"type": "int", "min": 50, "max": 200},
     # Cultivation & Khi Van
     "CULTIVATION_CONFIG.exp_multiplier": {"type": "float", "min": 0.2, "max": 5.0},
     "CULTIVATION_CONFIG.chat_event_chance": {"type": "float", "min": 0.0, "max": 25.0},
@@ -391,63 +402,6 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "CCCD_CONFIG.max_due_seconds": {"type": "int", "min": 300, "max": 2592000},
     "CCCD_CONFIG.cccd_shield_block_chance": {"type": "float", "min": 0.05, "max": 1.0},
     "CCCD_CONFIG.alias_cooldown_sec": {"type": "int", "min": 60, "max": 86400},
-    # ORV Story System
-    "STORY_CONFIG.min_bet_mines": {"type": "int", "min": 1, "max": 100000},
-    "STORY_CONFIG.min_bet_bj": {"type": "int", "min": 1, "max": 100000},
-    "STORY_CONFIG.min_bet_lie_eater": {"type": "int", "min": 1, "max": 100000},
-    "STORY_CONFIG.mines_k_t1": {"type": "int", "min": 1, "max": 8},
-    "STORY_CONFIG.mines_k_t2": {"type": "int", "min": 1, "max": 8},
-    "STORY_CONFIG.mines_k_t3": {"type": "int", "min": 1, "max": 8},
-    "STORY_CONFIG.mines_k_t4": {"type": "int", "min": 1, "max": 8},
-    "STORY_CONFIG.work_daily_t1": {"type": "int", "min": 1, "max": 200},
-    "STORY_CONFIG.work_daily_t2": {"type": "int", "min": 1, "max": 200},
-    "STORY_CONFIG.work_daily_t3": {"type": "int", "min": 1, "max": 200},
-    "STORY_CONFIG.work_daily_t4": {"type": "int", "min": 1, "max": 200},
-    "STORY_CONFIG.bj_nbj_streak_t2": {"type": "int", "min": 1, "max": 10},
-    "STORY_CONFIG.bj_nbj_streak_t4": {"type": "int", "min": 1, "max": 10},
-    "STORY_CONFIG.work_high_roll_threshold": {"type": "int", "min": 1, "max": 100000},
-    "STORY_CONFIG.work_high_roll_streak_t1": {"type": "int", "min": 1, "max": 20},
-    "STORY_CONFIG.work_high_roll_streak_t2": {"type": "int", "min": 1, "max": 20},
-    "STORY_CONFIG.work_high_roll_streak_t3": {"type": "int", "min": 1, "max": 20},
-    "STORY_CONFIG.work_high_roll_streak_t4": {"type": "int", "min": 1, "max": 20},
-    "STORY_CONFIG.lie_eater_window_size": {"type": "int", "min": 20, "max": 500},
-    "STORY_CONFIG.lie_eater_wr_t1": {"type": "int", "min": 40, "max": 95},
-    "STORY_CONFIG.lie_eater_wr_t2": {"type": "int", "min": 40, "max": 95},
-    "STORY_CONFIG.lie_eater_wr_t3": {"type": "int", "min": 40, "max": 95},
-    "STORY_CONFIG.lie_eater_wr_t4": {"type": "int", "min": 40, "max": 95},
-    "STORY_CONFIG.pve_win_pct_t1": {"type": "int", "min": 0, "max": 200},
-    "STORY_CONFIG.pve_win_pct_t2": {"type": "int", "min": 0, "max": 200},
-    "STORY_CONFIG.pve_win_pct_t3": {"type": "int", "min": 0, "max": 200},
-    "STORY_CONFIG.pve_win_pct_t4": {"type": "int", "min": 0, "max": 200},
-    "STORY_CONFIG.pve_win_cap_t1": {"type": "int", "min": 0, "max": 1000000},
-    "STORY_CONFIG.pve_win_cap_t2": {"type": "int", "min": 0, "max": 1000000},
-    "STORY_CONFIG.pve_win_cap_t3": {"type": "int", "min": 0, "max": 1000000},
-    "STORY_CONFIG.pve_win_cap_t4": {"type": "int", "min": 0, "max": 1000000},
-    "STORY_CONFIG.work_bonus_pct_t1": {"type": "int", "min": 0, "max": 200},
-    "STORY_CONFIG.work_bonus_pct_t2": {"type": "int", "min": 0, "max": 200},
-    "STORY_CONFIG.work_bonus_pct_t3": {"type": "int", "min": 0, "max": 200},
-    "STORY_CONFIG.work_bonus_pct_t4": {"type": "int", "min": 0, "max": 200},
-    "STORY_CONFIG.bj_cashback_pct_t2": {"type": "int", "min": 0, "max": 100},
-    "STORY_CONFIG.bj_cashback_pct_t4": {"type": "int", "min": 0, "max": 100},
-    "STORY_CONFIG.bj_cashback_cap_t2": {"type": "int", "min": 0, "max": 1000000},
-    "STORY_CONFIG.bj_cashback_cap_t4": {"type": "int", "min": 0, "max": 1000000},
-    "STORY_CONFIG.work_cd_flat_min_t1": {"type": "int", "min": 0, "max": 60},
-    "STORY_CONFIG.work_cd_flat_min_t2": {"type": "int", "min": 0, "max": 60},
-    "STORY_CONFIG.work_cd_flat_min_t3": {"type": "int", "min": 0, "max": 60},
-    "STORY_CONFIG.work_cd_flat_min_t4": {"type": "int", "min": 0, "max": 60},
-    "STORY_CONFIG.work_cd_min_sec": {"type": "int", "min": 60, "max": 3600},
-    "STORY_CONFIG.lie_eater_save_pct_t1": {"type": "int", "min": 0, "max": 100},
-    "STORY_CONFIG.lie_eater_save_pct_t2": {"type": "int", "min": 0, "max": 100},
-    "STORY_CONFIG.lie_eater_save_pct_t3": {"type": "int", "min": 0, "max": 100},
-    "STORY_CONFIG.lie_eater_save_pct_t4": {"type": "int", "min": 0, "max": 100},
-    "STORY_CONFIG.lie_eater_save_cap_t1": {"type": "int", "min": 0, "max": 1000000},
-    "STORY_CONFIG.lie_eater_save_cap_t2": {"type": "int", "min": 0, "max": 1000000},
-    "STORY_CONFIG.lie_eater_save_cap_t3": {"type": "int", "min": 0, "max": 1000000},
-    "STORY_CONFIG.lie_eater_save_cap_t4": {"type": "int", "min": 0, "max": 1000000},
-    "STORY_CONFIG.daily_casino_cap_t1": {"type": "int", "min": 0, "max": 10000000},
-    "STORY_CONFIG.daily_casino_cap_t2": {"type": "int", "min": 0, "max": 10000000},
-    "STORY_CONFIG.daily_casino_cap_t3": {"type": "int", "min": 0, "max": 10000000},
-    "STORY_CONFIG.daily_casino_cap_t4": {"type": "int", "min": 0, "max": 10000000},
     # Economy
     "ECONOMY_CONFIG.currency_name": {"type": "str", "min_len": 1, "max_len": 32},
     "ECONOMY_CONFIG.currency_symbol": {"type": "str", "min_len": 1, "max_len": 8},
@@ -820,33 +774,26 @@ def _validate_cross_field_invariants(settings: dict[str, Any]) -> None:
     if cccd.get("min_due_seconds", 60) > cccd.get("max_due_seconds", 300):
         raise ValueError("CCCD_CONFIG.min_due_seconds không được lớn hơn max_due_seconds.")
     story = settings.get("STORY_CONFIG", {})
-    if story:
-        story_defaults = DEFAULT_SETTINGS["STORY_CONFIG"]
-        for prefix in (
-            "mines_k",
-            "work_daily",
-            "work_high_roll_streak",
-            "lie_eater_wr",
-            "pve_win_pct",
-            "pve_win_cap",
-            "work_bonus_pct",
-            "work_cd_flat_min",
-            "lie_eater_save_pct",
-            "lie_eater_save_cap",
-            "daily_casino_cap",
-        ):
-            vals = [int(story.get(f"{prefix}_t{tier}", story_defaults[f"{prefix}_t{tier}"])) for tier in (1, 2, 3, 4)]
-            if not (vals[0] <= vals[1] <= vals[2] <= vals[3]):
-                raise ValueError(
-                    f"STORY_CONFIG.{prefix}_t1..t4 phải tăng dần hoặc bằng nhau (t1 <= t2 <= t3 <= t4)."
-                )
-        for prefix in ("bj_nbj_streak", "bj_cashback_pct", "bj_cashback_cap"):
-            v2 = int(story.get(f"{prefix}_t2", story_defaults[f"{prefix}_t2"]))
-            v4 = int(story.get(f"{prefix}_t4", story_defaults[f"{prefix}_t4"]))
-            if v2 > v4:
-                raise ValueError(
-                    f"STORY_CONFIG.{prefix}_t2 không được lớn hơn {prefix}_t4."
-                )
+    s1 = int(story.get("dao_heart_streak_g1", 7))
+    s2 = int(story.get("dao_heart_streak_g2", 14))
+    s3 = int(story.get("dao_heart_streak_g3", 30))
+    s4 = int(story.get("dao_heart_streak_g4", 60))
+    if not (s1 <= s2 <= s3 <= s4):
+        raise ValueError("Mốc chuỗi ngày Đạo Tâm Bất Diệt trong STORY_CONFIG phải tăng dần (g1 <= g2 <= g3 <= g4).")
+    pet = settings.get("PET_CONFIG", {})
+    total_rate = (
+        float(pet.get("rate_common", 58.9))
+        + float(pet.get("rate_rare", 30.0))
+        + float(pet.get("rate_epic", 10.0))
+        + float(pet.get("rate_legendary", 1.0))
+        + float(pet.get("rate_mythic", 0.1))
+    )
+    if abs(total_rate - 100.0) > 0.05:
+        raise ValueError(f"Tổng 5 tỉ lệ rơi trong PET_CONFIG phải bằng đúng 100.0% (hiện tại: {total_rate:.2f}%).")
+    if int(pet.get("pity_epic", 15)) > int(pet.get("pity_legendary", 80)):
+        raise ValueError("PET_CONFIG.pity_epic không được lớn hơn pity_legendary.")
+    if int(pet.get("pity_legendary", 80)) > int(pet.get("pity_mythic", 400)):
+        raise ValueError("PET_CONFIG.pity_legendary không được lớn hơn pity_mythic.")
 
 
 def update_config_patch(patch: dict[str, Any]) -> list[dict[str, Any]]:
