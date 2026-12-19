@@ -410,12 +410,32 @@
               <input type="number" min="30" max="3600" class="input-text cfg-field" data-path="PVE_CONFIG.stamina_regen_sec" data-kind="int" />
             </label>
             <label class="field">
-              <span>Phí Linh Lực /sanyeu</span>
+              <span>Phí Linh Lực /pve sanyeu</span>
               <input type="number" min="1" max="100" class="input-text cfg-field" data-path="PVE_CONFIG.hunt_cost" data-kind="int" />
             </label>
             <label class="field">
-              <span>Phí Linh Lực /khieuchien</span>
+              <span>Phí Linh Lực /pve khieuchien</span>
               <input type="number" min="1" max="200" class="input-text cfg-field" data-path="PVE_CONFIG.boss_cost" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Hoàn Linh Lực khi thua/rút lui (%)</span>
+              <input type="number" min="0" max="100" class="input-text cfg-field" data-path="PVE_CONFIG.loss_stamina_refund_pct" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Linh Lực hồi từ Hồi Linh Đan</span>
+              <input type="number" min="10" max="500" class="input-text cfg-field" data-path="PVE_CONFIG.hoi_linh_dan_stamina_gain" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Giới hạn Hồi Linh Đan Shop / ngày</span>
+              <input type="number" min="0" max="20" class="input-text cfg-field" data-path="PVE_CONFIG.hoi_linh_dan_shop_daily_limit" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Hệ số chi phí SC Lò Rèn (0.2-5)</span>
+              <input type="number" step="0.1" min="0.2" max="5" class="input-text cfg-field" data-path="PVE_CONFIG.forge_cost_multiplier" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Hệ số thưởng Hung Thú (0.1-5)</span>
+              <input type="number" step="0.1" min="0.1" max="5" class="input-text cfg-field" data-path="PVE_CONFIG.raid_reward_multiplier" data-kind="float" />
             </label>
           </div>
 

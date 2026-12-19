@@ -43,6 +43,7 @@ def build_pve_guide_embed(
     regen_min = max(1, round(_cfg_int(pve_cfg, "stamina_regen_sec", 360) / 60))
     hunt_cost = _cfg_int(pve_cfg, "hunt_cost", 5)
     boss_cost = _cfg_int(pve_cfg, "boss_cost", 20)
+    refund_pct = _cfg_int(pve_cfg, "loss_stamina_refund_pct", 50)
     spawn_h = _cfg_int(pve_cfg, "raid_spawn_hour", 12)
 
     tab_keys = [k for k, _, _ in GUIDE_TABS]
@@ -67,19 +68,19 @@ def build_pve_guide_embed(
         embed.add_field(
             name="Lộ trình 5 bước trong 2 phút cho người mới",
             value=(
-                "1. Gõ `/nhanvat` (`/nv`) → Chọn **1 trong 6 Lưu Phái** miễn phí và nhận ngay **Chủ Khí khởi đầu**.\n"
-                "2. Gõ `/sanyeu so_lan:5` (`/sy`) → Đánh quái tự động để kiếm Tu Vi, SC, Huyền Thiết và nhặt Pháp Bảo. "
+                "1. Gõ `/pve nhanvat` → Chọn **1 trong 6 Lưu Phái** miễn phí và nhận ngay **Chủ Khí khởi đầu**.\n"
+                "2. Gõ `/pve sanyeu so_lan:5` → Đánh quái tự động để kiếm Tu Vi, SC, Huyền Thiết và nhặt Pháp Bảo. "
                 "Mỗi tầng thường thắng **3 trận** sẽ tự mở tầng tiếp theo.\n"
                 "3. Gõ `/phapbao kho` và `/phapbao mac <id>` → Lắp đủ 7 ô Pháp Bảo mạnh nhất đang có.\n"
-                "4. Khi mở tới **Tầng 5** (hoặc 10, 15, ..., 50), gõ `/khieuchien` (`/kc`) → Đánh **Yêu Vương theo lượt** bằng nút bấm để phá cổng tầng và nhận Pháp Bảo chắc chắn.\n"
-                f"5. Mỗi ngày làm `/pve nhiemvu` (3 nhiệm vụ Tông Môn) và tham gia `/hungthu` (`/ht`) lúc **{spawn_h:02d}:00 giờ VN**."
+                "4. Khi mở tới **Tầng 5** (hoặc 10, 15, ..., 50), gõ `/pve khieuchien` → Đánh **Yêu Vương theo lượt** bằng nút bấm để phá cổng tầng và nhận Pháp Bảo chắc chắn.\n"
+                f"5. Mỗi ngày làm `/pve nhiemvu` (3 nhiệm vụ Tông Môn) và tham gia `/hungthu xem` lúc **{spawn_h:02d}:00 giờ VN**."
             ),
             inline=False,
         )
         embed.add_field(
             name="Linh Lực & Cấp độ liên thông Tu Luyện",
             value=(
-                f"• **Linh Lực:** tối đa **{st_max}**, tự hồi **1 điểm mỗi {regen_min} phút**. Săn Yêu tốn `{hunt_cost}`, Khiêu Chiến tốn `{boss_cost}` *(thua hoặc rút lui được hoàn lại 50%)*.\n"
+                f"• **Linh Lực:** tối đa **{st_max}**, tự hồi **1 điểm mỗi {regen_min} phút**. Săn Yêu tốn `{hunt_cost}`, Khiêu Chiến tốn `{boss_cost}` *(thua hoặc rút lui được hoàn lại {refund_pct}%)*.\n"
                 "• **Cấp (1–50):** tính thẳng từ tổng **Tu Vi** (nhận từ cả PvE lẫn Chat/Voice). Các dòng Khí Vận tăng `% Tu Vi` đều có tác dụng trong tháp!\n"
                 "• **Trần Cấp theo Cảnh Giới:** Phàm Nhân `7` → Luyện Khí `11` → Trúc Cơ `17` → Kết Tinh `23` → Kim Đan `30` → Nguyên Anh `38` → Hóa Thần `47` → Đăng Tiên `50`. "
                 "Khi chạm trần, Tu Vi vẫn tích lũy bình thường — hãy gõ `/dotpha` để mở giới hạn cấp!"
@@ -228,14 +229,14 @@ def build_pve_guide_embed(
             title="Cẩm Nang Trấn Yêu Tháp — 6. Chiến Đấu & Mẹo Vượt Yêu Vương",
             description=(
                 "Trận đánh vận hành bằng **Thanh Hành Động 1000 điểm** (mỗi nhịp cộng `Tốc`, ai chạm 1000 sẽ ra đòn). "
-                "`/sanyeu` đánh tự động nhanh; `/khieuchien` cho bạn điều khiển từng lượt bằng Button."
+                "`/pve sanyeu` đánh tự động nhanh; `/pve khieuchien` cho bạn điều khiển từng lượt bằng Button."
             ),
             color=Theme.GAME,
             footer=footer_txt,
             requester=requester,
         )
         embed.add_field(
-            name="4 Mẹo sống còn khi Khiêu Chiến Yêu Vương (`/khieuchien`)",
+            name="4 Mẹo sống còn khi Khiêu Chiến Yêu Vương (`/pve khieuchien`)",
             value=(
                 "1. **Đọc cảnh báo [Tụ Lực]:** cứ mỗi hành động thứ `4, 8, 12...`, Boss tung đòn **200% sát thương** (có cảnh báo trước 1 lượt). "
                 "Lúc đó hãy bật **Phụ Khí phòng thủ** (Hộ Thuẫn, Hồ Lô, Bát Quái Kính), Thần Thông tạo khiên, hoặc bấm **Thủ Thế** (−50% sát thương nhận + hồi 5% SL)!\n"
@@ -252,7 +253,7 @@ def build_pve_guide_embed(
     embed = make_embed(
         title="Cẩm Nang Trấn Yêu Tháp — 7. Hung Thú Giáng Thế, Tài Nguyên & Câu Lệnh",
         description=(
-            f"**Hung Thú Giáng Thế (`/hungthu`, `/ht`)** là World Boss chung của cả server:\n"
+            f"**Hung Thú Giáng Thế (`/hungthu xem|tancong|muave|thongke`)** là World Boss chung của cả server:\n"
             f"• Xuất hiện lúc **{spawn_h:02d}:00 giờ VN** hằng ngày, tồn tại 22 giờ (Thứ 2/5 *Bắc Minh Côn*, Thứ 3/6 *Cổ Thạch Cự Thần*, Thứ 4/7 *Hắc Diệm Ma Long*, **Chủ Nhật ngẫu nhiên & thưởng ×1.5**).\n"
             "• Mỗi người có **3 vé miễn phí/ngày** (mua thêm tối đa 2 vé bằng SC). Điều kiện nhận thưởng tổng kết: **Cảnh Giới ≥ Luyện Khí, Cấp ≥ 10** và tài khoản Discord ≥ 14 ngày.\n"
             "• Hạ gục nhận **Bảo Rương (Đồng → Ngân → Kim → Thiên Đạo)** + **Điểm Cống Hiến**; người chém đòn kết liễu nhận thêm Ngân Rương + danh hiệu **「Trảm Yêu Giả」**!"
@@ -275,14 +276,13 @@ def build_pve_guide_embed(
     embed.add_field(
         name="Tra Cứu Nhanh Toàn Bộ Câu Lệnh",
         value=(
-            "• `/nhanvat` (`/nv`) — Hồ sơ Tu Sĩ, chọn Lưu Phái, dùng Hồi Linh Đan\n"
-            "• `/sanyeu` (`/sy`) `[tang] [so_lan]` — Săn Yêu tự động 1–5 lượt\n"
-            "• `/khieuchien` (`/kc`) `[tang]` — Đánh Yêu Vương theo lượt\n"
-            "• `/hungthu` (`/ht`) — Xem & tấn công Hung Thú server\n"
+            "• `/pve nhanvat` — Hồ sơ Tu Sĩ, chọn Lưu Phái, dùng Hồi Linh Đan\n"
+            "• `/pve sanyeu [tang] [so_lan]` — Săn Yêu tự động 1–5 lượt\n"
+            "• `/pve khieuchien [tang]` — Đánh Yêu Vương theo lượt\n"
+            "• `/hungthu xem|tancong|muave|thongke` — Hung Thú Giáng Thế server\n"
             "• `/phapbao kho|xem|mac|thao|khoa` — Quản lý kho & trang bị\n"
             "• `/phapbao cuonghoa|tayluyen|kethua|luyenhoa|hoanhinh|morong` — Lò Rèn\n"
-            "• `/pve thap|top|nhiemvu|conghien|luyenche|caidat|huongdan` — Tiện ích Tông Môn\n"
-            "• `/camnang` — Mở nhanh bảng Cẩm Nang Tân Thủ này"
+            "• `/pve thap|top|nhiemvu|conghien|luyenche|caidat|huongdan` — Tiện ích Tông Môn"
         ),
         inline=False,
     )
@@ -344,7 +344,7 @@ class PveGuideView(disnake.ui.View):
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.author_id:
             await interaction.response.send_message(
-                embed=warning_embed("Không phải bảng của bạn", "Hãy gõ `/camnang` hoặc `/pve huongdan` để mở cẩm nang riêng.", use_now=False),
+                embed=warning_embed("Không phải bảng của bạn", "Hãy gõ `/pve huongdan` để mở cẩm nang riêng.", use_now=False),
                 ephemeral=True,
             )
             return False

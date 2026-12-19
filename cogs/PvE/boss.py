@@ -1,4 +1,4 @@
-"""Lệnh `/khieuchien` (`/kc`): Đánh Yêu Vương theo lượt qua Discord Buttons & khôi phục session sau restart."""
+"""Dịch vụ Khiêu Chiến Yêu Vương theo lượt (`/pve khieuchien`), AFK watchdog & khôi phục session sau restart."""
 
 from __future__ import annotations
 
@@ -321,7 +321,7 @@ class BossBattleView(disnake.ui.View):
 
 
 class PveBoss(commands.Cog):
-    """Khiêu Chiến Tiểu Yêu Vương & Yêu Vương theo lượt (`/khieuchien`, `/kc`)."""
+    """Khiêu Chiến Tiểu Yêu Vương & Yêu Vương theo lượt (gọi qua `/pve khieuchien`)."""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -473,22 +473,6 @@ class PveBoss(commands.Cog):
         else:
             view.stop()
             await self._log_mythic_if_any(inter.guild.id, inter.author, inter.channel, sess)
-
-    @commands.slash_command(name="khieuchien", description="Khiêu Chiến Tiểu Yêu Vương / Yêu Vương theo lượt (tầng 5, 10, ..., 50)")
-    async def khieuchien(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        tang: int = commands.Param(default=None, ge=5, le=50, description="Tầng Yêu Vương (5, 10, 15, ..., 50)"),
-    ):
-        await self._run_khieuchien(inter, tang)
-
-    @commands.slash_command(name="kc", description="Alias của /khieuchien — Khiêu Chiến Yêu Vương theo lượt")
-    async def kc(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        tang: int = commands.Param(default=None, ge=5, le=50, description="Tầng Yêu Vương (5, 10, 15, ..., 50)"),
-    ):
-        await self._run_khieuchien(inter, tang)
 
 
 def setup(bot: commands.Bot):

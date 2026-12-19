@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 import json
 from pathlib import Path
@@ -9,7 +11,7 @@ import random
 import tempfile
 import time
 import unittest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import disnake
 
@@ -495,6 +497,220 @@ class TestPveReviewRegressions(unittest.TestCase):
             for k, v in data.items():
                 if isinstance(v, dict) and "emoji" in v:
                     self.assertEqual(v["emoji"], "", f"{fname}:{k} vẫn còn emoji trang trí")
+
+    # --- Review vòng 2: 5 regression test bổ sung (P1 #1, #2, #3 & 4.2) ---
+
+    def test_p1_config_parent_and_child_callbacks_no_double_response(self):
+        """Gọi tuần tự callback cha `/config` trước callback con `/config pve`, `/config pve_channel`, `/config show` — chỉ phản hồi đúng 1 lần."""
+        from cogs.Utils.server_config import ServerConfig
+
+        def _make_once_interaction():
+            inter = _make_strict_disnake_interaction(self.gid, self.uid)
+            inter.author.guild_permissions = MagicMock(administrator=True)
+            responded = {"count": 0}
+
+            async def _only_once(*args, **kwargs):
+                if responded["count"] > 0:
+                    raise disnake.InteractionResponded(inter)
+                responded["count"] += 1
+                inter._sent_payloads.append(kwargs)
+                return MagicMock(id=9999)
+
+            inter.response.send_message = AsyncMock(side_effect=_only_once)
+            inter._responded = responded
+            return inter
+
+        async def _run():
+            srv = ServerConfig(MagicMock())
+            srv._log_config_change = AsyncMock()
+            with patch.object(config, "save_settings", lambda: None):
+                # 1. /config -> /config pve setting:raid_spawn_hour value:0
+                inter_pve = _make_once_interaction()
+                await srv.config_command.callback(srv, inter_pve)
+                await srv.config_pve.callback(srv, inter_pve, setting="raid_spawn_hour", value="0")
+                self.assertEqual(inter_pve._responded["count"], 1)
+                self.assertEqual(config.get_nested("PVE_CONFIG.raid_spawn_hour"), 0)
+
+                # 2. /config -> /config pve_channel add / list / remove / clear
+                fake_ch = MagicMock(id=777888, mention="<#777888>", type=disnake.ChannelType.text)
+                inter_ch = _make_once_interaction()
+                await srv.config_command.callback(srv, inter_ch)
+                await srv.config_pve_channel.callback(srv, inter_ch, action="add", channel=fake_ch)
+                self.assertEqual(inter_ch._responded["count"], 1)
+                self.assertIn(777888, config.get_nested("PVE_CONFIG.allowed_channel_ids"))
+
+                inter_clr = _make_once_interaction()
+                await srv.config_command.callback(srv, inter_clr)
+                await srv.config_pve_channel.callback(srv, inter_clr, action="clear", channel=None)
+                self.assertEqual(inter_clr._responded["count"], 1)
+                self.assertEqual(config.get_nested("PVE_CONFIG.allowed_channel_ids"), [])
+
+                # 3. /config -> /config show vẫn hoạt động bình thường
+                inter_show = _make_once_interaction()
+                await srv.config_command.callback(srv, inter_show)
+                await srv.config_show.callback(srv, inter_show)
+                self.assertEqual(inter_show._responded["count"], 1)
+
+        asyncio.run(_run())
+
+    def test_p1_raid_late_restart_spanning_midnight_no_duplicate_active(self):
+        """Mô phỏng bot offline buổi trưa, spawn kỳ #1 lúc 23:00 ngày 18/12 -> 12:00 ngày 19/12 tuyệt đối không spawn kỳ #2 chồng lấn."""
+        vn_tz = timezone(timedelta(hours=7))
+        t_day1_23h = int(datetime(2026, 12, 18, 23, 0, 0, tzinfo=vn_tz).timestamp())
+        t_day2_12h = int(datetime(2026, 12, 19, 12, 0, 0, tzinfo=vn_tz).timestamp())
+
+        r1 = self.pve_db.spawn_daily_raid_if_needed(self.gid, channel_id=555, force=False, now_ts=t_day1_23h)
+        self.assertIsNotNone(r1)
+        self.assertEqual(r1["raid_date"], "2026-12-18")
+
+        # 12:00 ngày 19/12: kỳ #1 vẫn còn 9 giờ (ends_at = 21:00 ngày 19/12) -> auto spawn phải trả về None
+        r2 = self.pve_db.spawn_daily_raid_if_needed(self.gid, channel_id=555, force=False, now_ts=t_day2_12h)
+        self.assertIsNone(r2)
+
+        with self.eco_db._lock, self.eco_db._connect(write=False) as conn:
+            active_rows = conn.execute(
+                "SELECT id, raid_date, status FROM pve_raids WHERE guild_id = ? AND status = 'active'",
+                (str(self.gid),),
+            ).fetchall()
+        self.assertEqual(len(active_rows), 1, "Không bao giờ được tồn tại 2 Hung Thú active song song")
+
+    def test_p1_raid_concurrent_spawn_requests_create_single_raid(self):
+        """Hai (hoặc nhiều) yêu cầu spawn đồng thời từ nhiều thread chỉ tạo duy nhất 1 Hung Thú."""
+        vn_tz = timezone(timedelta(hours=7))
+        t_noon = int(datetime(2026, 12, 20, 12, 5, 0, tzinfo=vn_tz).timestamp())
+
+        def _worker_auto(_):
+            return self.pve_db.spawn_daily_raid_if_needed(self.gid, channel_id=555, force=False, now_ts=t_noon)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(_worker_auto, range(8)))
+        created = [r for r in results if r is not None]
+        self.assertEqual(len(created), 1)
+
+        # Kiểm tra cả 2 yêu cầu force=True đồng thời sau khi kỳ cũ đã kết thúc
+        with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
+            conn.execute("UPDATE pve_raids SET status = 'killed', hp = 0, settled = 1 WHERE id = ?", (created[0]["id"],))
+
+        def _worker_force(_):
+            try:
+                return self.pve_db.spawn_daily_raid_if_needed(self.gid, channel_id=555, force=True, now_ts=t_noon + 10)
+            except PveError:
+                return None
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            f_results = list(pool.map(_worker_force, range(6)))
+        f_created = [r for r in f_results if r is not None]
+        self.assertEqual(len(f_created), 1)
+
+    def test_p1_admin_commands_emit_audit_logs(self):
+        """Toàn bộ lệnh quản trị /pve admin (resetchar, setchannel, spawnraid) đều ghi audit log qua emit_log."""
+        from cogs.PvE.misc import PveMisc
+
+        async def _run():
+            self.pve_db.choose_initial_school(self.gid, self.uid, "kiem_tu")
+            bot = MagicMock()
+            bot.get_cog.return_value = None
+            misc_cog = PveMisc(bot)
+            misc_cog.pve_db = self.pve_db
+
+            with patch("cogs.PvE.misc.emit_log", new_callable=AsyncMock) as mock_log, patch.object(
+                config, "save_settings", lambda: None
+            ):
+                # 1. /pve admin resetchar
+                inter_rst = _make_strict_disnake_interaction(self.gid, self.uid)
+                inter_rst.author.guild_permissions = MagicMock(administrator=True)
+                target = _make_fake_member(2002, "BiReset")
+                await misc_cog.admin_resetchar.callback(misc_cog, inter_rst, member=target)
+                self.assertTrue(
+                    any(
+                        c.kwargs.get("action") == "pve_admin_resetchar" and c.kwargs.get("level") == "warn"
+                        for c in mock_log.await_args_list
+                    ),
+                    "Thiếu audit log level=warn cho /pve admin resetchar",
+                )
+
+                # 2. /pve admin setchannel
+                inter_ch = _make_strict_disnake_interaction(self.gid, self.uid)
+                inter_ch.author.guild_permissions = MagicMock(administrator=True)
+                fake_ch = MagicMock(id=444555)
+                await misc_cog.admin_setchannel.callback(misc_cog, inter_ch, channel=fake_ch)
+                self.assertTrue(
+                    any(c.kwargs.get("action") == "pve_admin_setchannel" for c in mock_log.await_args_list),
+                    "Thiếu audit log cho /pve admin setchannel",
+                )
+
+                # 3. /pve admin spawnraid
+                inter_sp = _make_strict_disnake_interaction(self.gid, self.uid)
+                inter_sp.author.guild_permissions = MagicMock(administrator=True)
+                inter_sp.guild.get_channel.return_value = MagicMock(id=444555)
+                await misc_cog.admin_spawnraid.callback(misc_cog, inter_sp)
+                self.assertTrue(
+                    any(c.kwargs.get("action") == "pve_admin_spawnraid" for c in mock_log.await_args_list),
+                    "Thiếu audit log cho /pve admin spawnraid",
+                )
+
+        asyncio.run(_run())
+
+    def test_p1_old_raid_buttons_cannot_affect_new_raid(self):
+        """Nút bấm trên tin nhắn Hung Thú kỳ #1 (cả persistent message_id lẫn personal view) tuyệt đối không tác động sang kỳ #2."""
+        from cogs.PvE.raid import PveRaid, RaidPersonalView
+
+        async def _run():
+            self.pve_db.choose_initial_school(self.gid, self.uid, "kiem_tu")
+            r1 = self.pve_db.spawn_daily_raid_if_needed(self.gid, channel_id=555, force=True)
+            self.pve_db.bind_raid_message(r1["id"], 555, 11111)
+            # Kết thúc kỳ #1 rồi mở kỳ #2
+            with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
+                conn.execute("UPDATE pve_raids SET status = 'killed', hp = 0, settled = 1 WHERE id = ?", (r1["id"],))
+            r2 = self.pve_db.spawn_daily_raid_if_needed(self.gid, channel_id=555, force=True)
+            self.pve_db.bind_raid_message(r2["id"], 555, 22222)
+            r2_hp_before = r2["hp"]
+
+            raid_cog = PveRaid(MagicMock())
+            raid_cog.pve_db = self.pve_db
+
+            # 1. Bấm nút Tấn công trên tin nhắn công khai CŨ (message_id = 11111)
+            inter_old_pub = _make_strict_disnake_interaction(self.gid, self.uid)
+            inter_old_pub.message = MagicMock(id=11111)
+            await raid_cog.handle_attack(inter_old_pub, None)
+
+            # 2. Bấm nút Mua vé trên tin nhắn công khai CŨ (message_id = 11111)
+            inter_old_buy = _make_strict_disnake_interaction(self.gid, self.uid)
+            inter_old_buy.message = MagicMock(id=11111)
+            await raid_cog.handle_buy_ticket(inter_old_buy, None)
+
+            # 3. Bấm nút trên RaidPersonalView CŨ (gắn raid_id = r1["id"])
+            old_personal = RaidPersonalView(raid_cog, r1["id"])
+            inter_old_pers = _make_strict_disnake_interaction(self.gid, self.uid)
+            await raid_cog.handle_attack(inter_old_pers, old_personal.raid_id)
+            old_personal.stop()
+
+            # Kỳ #2 hoàn toàn nguyên vẹn: chưa mất 1 giọt máu nào và chưa có bản ghi hit nào
+            ov2 = self.pve_db.get_current_raid_overview(self.gid, self.uid)
+            self.assertEqual(ov2["raid"]["id"], r2["id"])
+            self.assertEqual(ov2["raid"]["hp"], r2_hp_before)
+            self.assertEqual(ov2["user_status"]["hits"], 0)
+            self.assertEqual(ov2["user_status"]["tickets_bought"], 0)
+
+        asyncio.run(_run())
+
+    def test_section42_runtime_pve_config_knobs_take_effect(self):
+        """Các chỉ số kinh tế mới trong PVE_CONFIG (loss_stamina_refund_pct, forge_cost_multiplier, hoi_linh_dan_stamina_gain) có hiệu lực tức thì."""
+        from pve.forge import preview_enhance
+
+        self._set_cfg_in_mem("PVE_CONFIG.hoi_linh_dan_stamina_gain", 75)
+        self._set_cfg_in_mem("PVE_CONFIG.forge_cost_multiplier", 2.0)
+
+        char_state = self.pve_db.choose_initial_school(self.gid, self.uid, "kiem_tu")
+        self.pve_db.admin_give_resource(self.gid, self.uid, "hoi_linh_dan", 1)
+        st_before = self.pve_db.get_character_state(self.gid, self.uid)["stamina"]
+        st_after = self.pve_db.use_pve_resource_hoi_linh_dan(self.gid, self.uid)
+        self.assertEqual(st_after - st_before, 75)
+
+        weapon = dict(char_state["equipped"][0], ilv=5)
+        base_sc = preview_enhance(weapon, cost_mult=1.0).sc_cost
+        doubled_sc = preview_enhance(weapon, cost_mult=2.0).sc_cost
+        self.assertEqual(doubled_sc, base_sc * 2)
 
 
 if __name__ == "__main__":

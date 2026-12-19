@@ -1,4 +1,4 @@
-"""Lệnh `/sanyeu` (`/sy`): Săn Yêu tự động 1–5 lượt, mở tầng Trấn Yêu Tháp và kích hoạt Kỳ Ngộ."""
+"""Dịch vụ Săn Yêu tự động (`/pve sanyeu`), mở tầng Trấn Yêu Tháp và kích hoạt Kỳ Ngộ."""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def _build_hunt_result_embed(
     if res["unlocked_next_floor"]:
         unlock_note = f"\n\n**[Phá Tầng]** Bạn đã mở khóa **Tầng {res['new_tower_floor']}** của Trấn Yêu Tháp!"
     elif res["boss_gate_pending"]:
-        unlock_note = f"\n\n**[Cổng Yêu Vương]** Dùng `/khieuchien tang:{res['floor']}` hạ boss tầng {res['floor']} để mở tầng tiếp theo!"
+        unlock_note = f"\n\n**[Cổng Yêu Vương]** Dùng `/pve khieuchien tang:{res['floor']}` hạ boss tầng {res['floor']} để mở tầng tiếp theo!"
 
     header = (
         f"Thắng **{wins}/{runs}** • Sinh Lực còn **{res['last_hp_pct']:.0f}%** • "
@@ -86,7 +86,7 @@ class HuntAgainView(disnake.ui.View):
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.author.id:
             await interaction.response.send_message(
-                embed=warning_embed("Không phải của bạn", "Hãy tự gõ `/sanyeu` để Săn Yêu.", use_now=False),
+                embed=warning_embed("Không phải của bạn", "Hãy tự gõ `/pve sanyeu` để Săn Yêu.", use_now=False),
                 ephemeral=True,
             )
             return False
@@ -98,7 +98,7 @@ class HuntAgainView(disnake.ui.View):
 
 
 class PveHunt(commands.Cog):
-    """Săn Yêu tự động trong Trấn Yêu Tháp (`/sanyeu`, `/sy`)."""
+    """Săn Yêu tự động trong Trấn Yêu Tháp (gọi qua `/pve sanyeu`)."""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -164,24 +164,6 @@ class PveHunt(commands.Cog):
                 )
                 if spawned:
                     break
-
-    @commands.slash_command(name="sanyeu", description="Săn Yêu tự động trong Trấn Yêu Tháp (1–5 lượt/lần)")
-    async def sanyeu(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        tang: int = commands.Param(default=None, ge=1, le=50, description="Tầng muốn săn (mặc định: tầng cao nhất đã mở)"),
-        so_lan: int = commands.Param(default=1, ge=1, le=5, description="Số lượt săn liên tiếp (1–5)"),
-    ):
-        await self._execute_hunt_interaction(inter, tang, so_lan)
-
-    @commands.slash_command(name="sy", description="Alias của /sanyeu — Săn Yêu tự động trong Trấn Yêu Tháp")
-    async def sy(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        tang: int = commands.Param(default=None, ge=1, le=50, description="Tầng muốn săn (mặc định: tầng cao nhất đã mở)"),
-        so_lan: int = commands.Param(default=1, ge=1, le=5, description="Số lượt săn liên tiếp (1–5)"),
-    ):
-        await self._execute_hunt_interaction(inter, tang, so_lan)
 
 
 def setup(bot: commands.Bot):

@@ -1074,8 +1074,10 @@ class ShopCommands(commands.Cog):
                         return
                 raw_st_max = config.get_nested("PVE_CONFIG.stamina_max", 120)
                 st_max = 120 if raw_st_max is None else int(raw_st_max)
-                gain = int(get_game_data().economy.get("hoi_linh_dan_stamina_gain", 50))
-                daily_lim = int(get_game_data().economy.get("hoi_linh_dan_shop_daily_limit", 1))
+                raw_gain = config.get_nested("PVE_CONFIG.hoi_linh_dan_stamina_gain", 50)
+                gain = 50 if raw_gain is None else int(raw_gain)
+                raw_lim = config.get_nested("PVE_CONFIG.hoi_linh_dan_shop_daily_limit", 1)
+                daily_lim = 1 if raw_lim is None else int(raw_lim)
                 await inter.response.send_message(
                     embed=success_embed(
                         "Đã Dùng Hồi Linh Đan!",
@@ -1088,7 +1090,7 @@ class ShopCommands(commands.Cog):
             if item == "pve_chuyen_tu_dan":
                 char_state = await asyncio.to_thread(pve_db.get_character_state, gid, uid)
                 if not char_state["school_id"]:
-                    await send_error(inter, "Bạn chưa nhập môn Trấn Yêu Tháp — hãy gõ `/nhanvat` để chọn Lưu Phái miễn phí trước!")
+                    await send_error(inter, "Bạn chưa nhập môn Trấn Yêu Tháp — hãy gõ `/pve nhanvat` để chọn Lưu Phái miễn phí trước!")
                     return
 
                 gd = get_game_data()
@@ -1190,7 +1192,7 @@ class ShopCommands(commands.Cog):
                 elif code == "pathway_switch":
                     label += " • `/pathway switch`"
                 elif code == "pve_dai_hoan_dan":
-                    label += " • Dùng trong `/khieuchien`"
+                    label += " • Dùng trong `/pve khieuchien`"
                 elif code == "pve_thien_cong_phu":
                     label += " • Dùng trong `/phapbao cuonghoa`"
                 stock.append(label)

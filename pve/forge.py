@@ -51,9 +51,9 @@ class EnhanceOutcome:
     ho_phu_consumed: bool = False
 
 
-def enhance_step_cost(target_level: int, ilv: int) -> tuple[int, int]:
+def enhance_step_cost(target_level: int, ilv: int, *, cost_mult: float = 1.0) -> tuple[int, int]:
     """Chi phí Cường Hóa lên cấp `target_level` (1..15) ở `ilv`:
-    - SC = `round(2 * n^2 * (1 + iLv/5))`
+    - SC = `round(2 * n^2 * (1 + iLv/5) * cost_mult)`
     - Huyền Thiết = `ceil(n/2)` nếu n <= 10, ngược lại `n - 5`
     """
     gd = get_game_data()
@@ -61,7 +61,7 @@ def enhance_step_cost(target_level: int, ilv: int) -> tuple[int, int]:
     if n < 1 or n > int(gd.enhance["max_level"]):
         raise ForgeError(f"Cấp Cường Hóa đích không hợp lệ: +{n}")
     f = gd.enhance["sc_formula"]
-    sc = round(float(f["base_mult"]) * (n * n) * (1.0 + max(1, int(ilv)) / float(f["ilv_divisor"])))
+    sc = max(1, round(float(f["base_mult"]) * (n * n) * (1.0 + max(1, int(ilv)) / float(f["ilv_divisor"])) * max(0.1, float(cost_mult))))
     stones = math.ceil(n / 2) if n <= 10 else (n - 5)
     return int(sc), int(stones)
 
@@ -71,6 +71,7 @@ def preview_enhance(
     *,
     use_thien_cong_phu: bool = False,
     use_ho_phu: bool = False,
+    cost_mult: float = 1.0,
 ) -> EnhancePreview:
     """Tính toán trước tỉ lệ thành công, Thiên Công Tích Lũy và chi phí Cường Hóa."""
     gd = get_game_data()
@@ -89,7 +90,7 @@ def preview_enhance(
     talisman_bonus = float(gd.enhance["thien_cong_phu_flat_bonus"]) if use_thien_cong_phu else 0.0
     eff_rate = min(100.0, round(base_rate + pity_bonus + talisman_bonus, 2))
 
-    sc_cost, stone_cost = enhance_step_cost(target, int(item["ilv"]))
+    sc_cost, stone_cost = enhance_step_cost(target, int(item["ilv"]), cost_mult=cost_mult)
     downgrade_from = int(gd.enhance["downgrade_from_target"])
     eff_ho_phu = bool(use_ho_phu) and (target >= downgrade_from)
     can_downgrade = (target >= downgrade_from) and not eff_ho_phu
@@ -114,10 +115,11 @@ def attempt_enhance(
     *,
     use_thien_cong_phu: bool = False,
     use_ho_phu: bool = False,
+    cost_mult: float = 1.0,
 ) -> EnhanceOutcome:
     """Thực hiện 1 lần đập Cường Hóa (cập nhật bảo hiểm Thiên Công Tích Lũy và lịch sử tiêu hao)."""
     gd = get_game_data()
-    prev = preview_enhance(item, use_thien_cong_phu=use_thien_cong_phu, use_ho_phu=use_ho_phu)
+    prev = preview_enhance(item, use_thien_cong_phu=use_thien_cong_phu, use_ho_phu=use_ho_phu, cost_mult=cost_mult)
     updated = clone_item(item)
 
     updated["sc_spent"] = int(updated.get("sc_spent", 0)) + prev.sc_cost
@@ -212,7 +214,7 @@ def dismantle_yield(item: dict[str, Any], *, refund_stones: bool = True) -> tupl
     return dust, stones
 
 
-def transfer_cost(src_item: dict[str, Any], dst_item: dict[str, Any]) -> tuple[int, int, int]:
+def transfer_cost(src_item: dict[str, Any], dst_item: dict[str, Any], *, cost_mult: float = 1.0) -> tuple[int, int, int]:
     """Tính `(sc_cost, dust_cost, transferred_level)` cho Kế Thừa cường hóa (SPEC §5)."""
     gd = get_game_data()
     if src_item.get("id") == dst_item.get("id"):
@@ -239,19 +241,24 @@ def transfer_cost(src_item: dict[str, Any], dst_item: dict[str, Any]) -> tuple[i
         )
 
     dst_ilv = int(dst_item["ilv"])
-    nominal_sum = sum(enhance_step_cost(k, dst_ilv)[0] for k in range(1, src_enh + 1))
+    nominal_sum = sum(enhance_step_cost(k, dst_ilv, cost_mult=cost_mult)[0] for k in range(1, src_enh + 1))
     tcfg = gd.enhance["transfer"]
-    sc_cost = round(float(tcfg["nominal_sc_ratio"]) * nominal_sum)
+    sc_cost = max(1, round(float(tcfg["nominal_sc_ratio"]) * nominal_sum))
     dust_cost = int(tcfg["dust_per_level"]) * src_enh
     return int(sc_cost), int(dust_cost), src_enh
 
 
-def execute_transfer(src_item: dict[str, Any], dst_item: dict[str, Any]) -> tuple[dict[str, Any], int, int, int]:
+def execute_transfer(
+    src_item: dict[str, Any],
+    dst_item: dict[str, Any],
+    *,
+    cost_mult: float = 1.0,
+) -> tuple[dict[str, Any], int, int, int]:
     """Thực thi Kế Thừa: trả về `(updated_dst, sc_cost, dust_cost, dismantle_dust_from_src)`.
 
     Theo SPEC §5: món nguồn bị Luyện Hóa, vẫn nhận Linh Trần theo phẩm nhưng KHÔNG hoàn Huyền Thiết.
     """
-    sc_cost, dust_cost, new_enh = transfer_cost(src_item, dst_item)
+    sc_cost, dust_cost, new_enh = transfer_cost(src_item, dst_item, cost_mult=cost_mult)
     updated_dst = clone_item(dst_item)
     updated_dst["enhance"] = new_enh
     updated_dst["pity_level"] = 0
@@ -260,7 +267,7 @@ def execute_transfer(src_item: dict[str, Any], dst_item: dict[str, Any]) -> tupl
     return updated_dst, sc_cost, dust_cost, src_dust
 
 
-def reroll_cost(item: dict[str, Any], mode: str) -> tuple[int, int]:
+def reroll_cost(item: dict[str, Any], mode: str, *, cost_mult: float = 1.0) -> tuple[int, int]:
     """Tính `(sc_cost, dust_cost)` cho `mai_giua` hoặc `tay_luyen` (SPEC §5)."""
     gd = get_game_data()
     rcfg = gd.enhance["reroll"]
@@ -273,7 +280,7 @@ def reroll_cost(item: dict[str, Any], mode: str) -> tuple[int, int]:
 
     mcfg = rcfg[mode]
     base_dust = int(mcfg["dust_by_rarity"][rarity])
-    base_sc = sc_hunt_base(int(item["ilv"])) * float(mcfg["sc_hunt_mult"])
+    base_sc = sc_hunt_base(int(item["ilv"])) * float(mcfg["sc_hunt_mult"]) * max(0.1, float(cost_mult))
 
     if mode == "tay_luyen":
         rcount = max(0, int(item.get("reroll_count", 0)))
@@ -289,9 +296,11 @@ def execute_reroll(
     affix_index: int,
     mode: str,
     rng: random.Random,
+    *,
+    cost_mult: float = 1.0,
 ) -> tuple[dict[str, Any], int, int, dict[str, Any], dict[str, Any]]:
     """Mài Giũa (đổi giá trị) hoặc Tẩy Luyện (đổi loại + giá trị) dòng `affix_index` (0-based)."""
-    sc_cost, dust_cost = reroll_cost(item, mode)
+    sc_cost, dust_cost = reroll_cost(item, mode, cost_mult=cost_mult)
     affixes = list(item.get("affixes") or [])
     if affix_index < 0 or affix_index >= len(affixes):
         raise ForgeError(f"Vị trí dòng chỉ số không hợp lệ (1..{len(affixes)}).")
@@ -322,8 +331,8 @@ def execute_reroll(
     return updated, sc_cost, dust_cost, old_entry, new_entry
 
 
-def hoanhinh_cost(item: dict[str, Any]) -> tuple[int, int]:
-    """Chi phí Hoán Hình: `5 * sc_hunt(iLv)` SC + `30 * max(1, rarity_index)` Linh Trần (SPEC §5 & D3)."""
+def hoanhinh_cost(item: dict[str, Any], *, cost_mult: float = 1.0) -> tuple[int, int]:
+    """Chi phí Hoán Hình: `5 * sc_hunt(iLv) * cost_mult` SC + `30 * max(1, rarity_index)` Linh Trần (SPEC §5 & D3)."""
     gd = get_game_data()
     hcfg = gd.enhance["hoanhinh"]
     slot = str(item["slot"])
@@ -333,7 +342,7 @@ def hoanhinh_cost(item: dict[str, Any]) -> tuple[int, int]:
         raise ForgeError("Pháp Bảo Cam/Đỏ có tên riêng không thể Hoán Hình.")
 
     r_idx = RARITY_INDEX[str(item["rarity"])]
-    sc_cost = round(sc_hunt_base(int(item["ilv"])) * float(hcfg["sc_hunt_mult"]))
+    sc_cost = max(1, round(sc_hunt_base(int(item["ilv"])) * float(hcfg["sc_hunt_mult"]) * max(0.1, float(cost_mult))))
     dust_cost = int(hcfg["dust_per_rarity_index"]) * max(1, r_idx)
     return int(sc_cost), int(dust_cost)
 
@@ -342,10 +351,12 @@ def execute_hoanhinh(
     item: dict[str, Any],
     new_base_type: str,
     rng: random.Random,
+    *,
+    cost_mult: float = 1.0,
 ) -> tuple[dict[str, Any], int, int]:
     """Đổi loại Chủ Khí / Phụ Khí trong cùng ô, giữ phẩm/iLv/quality/enhance, roll lại affix không hợp lệ."""
     gd = get_game_data()
-    sc_cost, dust_cost = hoanhinh_cost(item)
+    sc_cost, dust_cost = hoanhinh_cost(item, cost_mult=cost_mult)
     slot = str(item["slot"])
 
     if slot == "weapon":
@@ -404,7 +415,7 @@ def craft_mythic_item(
     return item, cost
 
 
-def inventory_expansion_cost(current_expansions: int) -> tuple[int, int]:
+def inventory_expansion_cost(current_expansions: int, *, cost_mult: float = 1.0) -> tuple[int, int]:
     """Trả về `(sc_cost, added_slots)` cho lần mở rộng kho kế tiếp."""
     gd = get_game_data()
     inv_cfg = gd.economy["inventory"]
@@ -412,4 +423,4 @@ def inventory_expansion_cost(current_expansions: int) -> tuple[int, int]:
     idx = max(0, int(current_expansions))
     if idx >= len(prices):
         raise ForgeError(f"Kho Pháp Bảo đã mở rộng tối đa ({len(prices)} lần).")
-    return int(prices[idx]), int(inv_cfg["expansion_step"])
+    return max(1, round(int(prices[idx]) * max(0.1, float(cost_mult)))), int(inv_cfg["expansion_step"])

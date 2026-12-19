@@ -92,7 +92,7 @@ class DailyQuestClaimView(disnake.ui.View):
             embed=success_embed(
                 "Đã Nhận Thưởng Nhiệm Vụ Tông Môn!",
                 f"Thu hoạch: **+{fmt_coins(rw['sc_gained'])}** • **+{rw['tuvi_gained']:,} Tu Vi** • "
-                f"**+{rw['huyen_thiet']} Huyền Thiết** • **+{rw['hoi_linh_dan']} Hồi Linh Đan** *(dùng trong `/nhanvat`)*.",
+                f"**+{rw['huyen_thiet']} Huyền Thiết** • **+{rw['hoi_linh_dan']} Hồi Linh Đan** *(dùng trong `/pve nhanvat`)*.",
                 requester=self.author,
             )
         )
@@ -216,33 +216,61 @@ class CongHienShopView(disnake.ui.View):
 
 
 class PveMisc(commands.Cog):
-    """Nhóm lệnh `/pve` tổng hợp: Bản đồ Tháp, BXH, Nhiệm Vụ, Cống Hiến, Luyện Chế Đỏ, Cài đặt & Admin."""
+    """Nhóm lệnh `/pve` tổng hợp: Nhân Vật, Săn Yêu, Khiêu Chiến, Bản đồ Tháp, BXH, Nhiệm Vụ, Cống Hiến, Luyện Chế Đỏ, Hướng Dẫn, Cài Đặt & Admin."""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.pve_db = get_pve_db()
 
-    @commands.slash_command(name="camnang", description="Cẩm Nang Tân Thủ & tra cứu toàn tập hệ thống PvE Trấn Yêu Tháp")
-    async def camnang(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        muc: str = commands.Param(
-            default="tong_quan",
-            choices=GUIDE_TAB_CHOICES,
-            description="Mở thẳng một chuyên mục hướng dẫn (mặc định: Tổng Quan & Tân Thủ)",
-        ),
-    ):
-        if not await ensure_pve_access(inter, check_jail=False):
-            return
-        view = PveGuideView(inter.author.id, muc)
-        await inter.response.send_message(
-            embed=build_pve_guide_embed(muc, requester=inter.author),
-            view=view,
-        )
+    def _get_or_create_cog(self, name: str):
+        cog = self.bot.get_cog(name)
+        if cog is not None:
+            return cog
+        if name == "PveCharacter":
+            from cogs.PvE.character import PveCharacter
 
-    @commands.slash_command(name="pve", description="Trấn Yêu Tháp — Hướng dẫn, Bản đồ, BXH, Nhiệm Vụ, Cống Hiến & Quản trị")
+            return PveCharacter(self.bot)
+        if name == "PveHunt":
+            from cogs.PvE.hunt import PveHunt
+
+            return PveHunt(self.bot)
+        if name == "PveBoss":
+            from cogs.PvE.boss import PveBoss
+
+            return PveBoss(self.bot)
+        return None
+
+    @commands.slash_command(name="pve", description="Trấn Yêu Tháp — Nhân Vật, Săn Yêu, Khiêu Chiến, Bản đồ, BXH, Nhiệm Vụ & Quản trị")
     async def pve(self, inter: disnake.ApplicationCommandInteraction):
         pass
+
+    @pve.sub_command(name="nhanvat", description="Xem Hồ Sơ Tu Sĩ, chọn Lưu Phái nhập môn, 7 ô Pháp Bảo và Linh Lực")
+    async def pve_nhanvat(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        member: disnake.Member = commands.Param(default=None, description="Thành viên muốn xem hồ sơ"),
+    ):
+        cog = self._get_or_create_cog("PveCharacter")
+        await cog._run_nhanvat(inter, member)
+
+    @pve.sub_command(name="sanyeu", description="Săn Yêu tự động trong Trấn Yêu Tháp (1–5 lượt/lần)")
+    async def pve_sanyeu(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        tang: int = commands.Param(default=None, ge=1, le=50, description="Tầng muốn săn (mặc định: tầng cao nhất đã mở)"),
+        so_lan: int = commands.Param(default=1, ge=1, le=5, description="Số lượt săn liên tiếp (1–5)"),
+    ):
+        cog = self._get_or_create_cog("PveHunt")
+        await cog._execute_hunt_interaction(inter, tang, so_lan)
+
+    @pve.sub_command(name="khieuchien", description="Khiêu Chiến Tiểu Yêu Vương / Yêu Vương theo lượt (tầng 5, 10, ..., 50)")
+    async def pve_khieuchien(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        tang: int = commands.Param(default=None, ge=5, le=50, description="Tầng Yêu Vương (5, 10, 15, ..., 50)"),
+    ):
+        cog = self._get_or_create_cog("PveBoss")
+        await cog._run_khieuchien(inter, tang)
 
     @pve.sub_command(name="huongdan", description="Mở Cẩm Nang Tân Thủ & bảng hướng dẫn toàn bộ tính năng Trấn Yêu Tháp")
     async def huongdan(
@@ -291,7 +319,7 @@ class PveMisc(commands.Cog):
                 title="Bản Đồ Trấn Yêu Tháp (50 Tầng)",
                 description="\n".join(lines),
                 color=Theme.PRIMARY,
-                footer="Thắng 3 lần /sanyeu mở tầng thường • Hạ Yêu Vương bằng /khieuchien mở tầng boss",
+                footer="Thắng 3 lần /pve sanyeu mở tầng thường • Hạ Yêu Vương bằng /pve khieuchien mở tầng boss",
                 requester=inter.author,
             )
         )
@@ -487,6 +515,17 @@ class PveMisc(commands.Cog):
             ),
             ephemeral=True,
         )
+        await emit_log(
+            self.bot,
+            guild_id=inter.guild.id,
+            category="config",
+            action="pve_admin_setchannel",
+            actor=inter.author,
+            channel=inter.channel,
+            title="Admin cập nhật kênh Hung Thú PvE",
+            summary=f"{inter.author.display_name} đổi kênh Hung Thú (`PVE_CONFIG.raid_channel_id`) từ `{old_val}` -> `{new_val}`.",
+            details={"key": "PVE_CONFIG.raid_channel_id", "before": old_val, "after": new_val},
+        )
 
     @admin_group.sub_command(name="spawnraid", description="Triệu hồi ngay lập tức một kỳ Hung Thú Giáng Thế (Admin)")
     async def admin_spawnraid(self, inter: disnake.ApplicationCommandInteraction):
@@ -521,6 +560,23 @@ class PveMisc(commands.Cog):
                 requester=inter.author,
             ),
             ephemeral=True,
+        )
+        await emit_log(
+            self.bot,
+            guild_id=inter.guild.id,
+            category="economy",
+            action="pve_admin_spawnraid",
+            actor=inter.author,
+            channel=target_ch,
+            title="Admin triệu hồi Hung Thú thủ công",
+            summary=f"{inter.author.display_name} đã triệu hồi Hung Thú kỳ #{spawned['id']} (`{spawned['boss_id']}`, Cấp {spawned['level']}, {spawned['max_hp']:,} SL) tại <#{target_ch.id}>.",
+            details={
+                "raid_id": spawned["id"],
+                "boss_id": spawned["boss_id"],
+                "level": spawned["level"],
+                "max_hp": spawned["max_hp"],
+                "channel_id": target_ch.id,
+            },
         )
 
     @admin_group.sub_command(name="give", description="Cấp tài nguyên Trấn Yêu Tháp cho thành viên (Admin)")
@@ -584,6 +640,19 @@ class PveMisc(commands.Cog):
                 requester=inter.author,
             ),
             ephemeral=True,
+        )
+        await emit_log(
+            self.bot,
+            guild_id=inter.guild.id,
+            category="economy",
+            action="pve_admin_resetchar",
+            level="warn",
+            actor=inter.author,
+            target=member,
+            channel=inter.channel,
+            title="Admin đặt lại dữ liệu nhân vật PvE",
+            summary=f"{inter.author.display_name} đã xóa và đặt lại toàn bộ dữ liệu Trấn Yêu Tháp của {member.display_name} (`{member.id}`).",
+            details={"target_id": str(member.id), "tables_cleared": ["pve_items", "pve_boss_sessions", "pve_daily", "pve_characters"]},
         )
 
     @admin_group.sub_command(name="info", description="Xem hồ sơ chi tiết dữ liệu PvE của thành viên (Admin)")

@@ -8,6 +8,7 @@ from typing import Any
 import disnake
 from disnake.ext import commands
 
+import config
 from pve.data import get_game_data
 from pve.forge import ForgeError, hoanhinh_cost, inventory_expansion_cost, preview_enhance, reroll_cost, transfer_cost
 from pve.items import compute_item_main_stats, format_item_label
@@ -95,10 +96,13 @@ class EnhanceConfirmView(disnake.ui.View):
         if int(item.get("enhance", 0)) + 1 < 13:
             self.use_ho_phu = False
         try:
+            raw_mult = config.get_nested("PVE_CONFIG.forge_cost_multiplier", 1.0)
+            cost_mult = 1.0 if raw_mult is None else float(raw_mult)
             prev = preview_enhance(
                 item,
                 use_thien_cong_phu=self.use_thien_cong_phu,
                 use_ho_phu=self.use_ho_phu,
+                cost_mult=cost_mult,
             )
         except ForgeError as exc:
             disable_all_buttons(self)
@@ -346,7 +350,7 @@ class PvePhapBao(commands.Cog):
             await inter.response.send_message(
                 embed=info_embed(
                     f"Kho Pháp Bảo — {inter.author.display_name}",
-                    "Không có Pháp Bảo nào khớp bộ lọc hiện tại. Hãy đi `/sanyeu` hoặc `/khieuchien` để thu thập!",
+                    "Không có Pháp Bảo nào khớp bộ lọc hiện tại. Hãy đi `/pve sanyeu` hoặc `/pve khieuchien` để thu thập!",
                     requester=inter.author,
                 )
             )
@@ -493,7 +497,9 @@ class PvePhapBao(commands.Cog):
         try:
             item = await asyncio.to_thread(self.pve_db.get_item, inter.guild.id, inter.author.id, id)
             char_state = await asyncio.to_thread(self.pve_db.get_character_state, inter.guild.id, inter.author.id)
-            preview_enhance(item, use_thien_cong_phu=thien_cong_phu, use_ho_phu=ho_phu)
+            raw_mult = config.get_nested("PVE_CONFIG.forge_cost_multiplier", 1.0)
+            cost_mult = 1.0 if raw_mult is None else float(raw_mult)
+            preview_enhance(item, use_thien_cong_phu=thien_cong_phu, use_ho_phu=ho_phu, cost_mult=cost_mult)
         except (EconomyError, ForgeError) as exc:
             await send_error(inter, str(exc))
             return
@@ -534,7 +540,9 @@ class PvePhapBao(commands.Cog):
         o_cfg = gd.affixes[o_aff["id"]]
         n_cfg = gd.affixes[n_aff["id"]]
 
-        next_sc, next_dust = reroll_cost(res["item"], kieu)
+        raw_mult = config.get_nested("PVE_CONFIG.forge_cost_multiplier", 1.0)
+        cost_mult = 1.0 if raw_mult is None else float(raw_mult)
+        next_sc, next_dust = reroll_cost(res["item"], kieu, cost_mult=cost_mult)
         embed = success_embed(
             f"{'Mài Giũa' if kieu == 'mai_giua' else 'Tẩy Luyện'} Thành Công — Dòng #{dong}",
             f"Pháp Bảo: {format_item_label(res['item'], include_short_id=True)}\n"

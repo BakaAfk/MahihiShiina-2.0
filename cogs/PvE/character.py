@@ -1,4 +1,4 @@
-"""Lệnh `/nhanvat` (`/nv`): Hồ Sơ Tu Sĩ, chọn Lưu Phái nhập môn và dùng Hồi Linh Đan."""
+"""Dịch vụ Hồ Sơ Tu Sĩ Trấn Yêu Tháp (`/pve nhanvat`), chọn Lưu Phái nhập môn và dùng Hồi Linh Đan."""
 
 from __future__ import annotations
 
@@ -80,7 +80,7 @@ class InitialSchoolSelectView(disnake.ui.View):
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.author.id:
             await interaction.response.send_message(
-                embed=warning_embed("Không phải của bạn", "Hãy tự gõ `/nhanvat` để chọn Lưu Phái của riêng mình.", use_now=False),
+                embed=warning_embed("Không phải của bạn", "Hãy tự gõ `/pve nhanvat` để chọn Lưu Phái của riêng mình.", use_now=False),
                 ephemeral=True,
             )
             return False
@@ -140,7 +140,7 @@ class CharacterProfileView(disnake.ui.View):
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.viewer_id:
             await interaction.response.send_message(
-                embed=warning_embed("Không phải bảng của bạn", "Hãy dùng `/nhanvat` để mở hồ sơ riêng.", use_now=False),
+                embed=warning_embed("Không phải bảng của bạn", "Hãy dùng `/pve nhanvat` để mở hồ sơ riêng.", use_now=False),
                 ephemeral=True,
             )
             return False
@@ -190,7 +190,7 @@ class CharacterProfileView(disnake.ui.View):
 
 
 class PveCharacter(commands.Cog):
-    """Hồ sơ Tu Sĩ Trấn Yêu Tháp (`/nhanvat`, `/nv`)."""
+    """Hồ sơ Tu Sĩ Trấn Yêu Tháp (gọi qua `/pve nhanvat`)."""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -216,22 +216,6 @@ class PveCharacter(commands.Cog):
         view = CharacterProfileView(inter.guild.id, target, inter.author.id, char_state)
         embed = build_character_profile_embed(target, char_state, detailed=False, requester=inter.author)
         await inter.response.send_message(embed=embed, view=view)
-
-    @commands.slash_command(name="nhanvat", description="Xem Hồ Sơ Tu Sĩ, chỉ số, 7 ô Pháp Bảo và Linh Lực Trấn Yêu Tháp")
-    async def nhanvat(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        member: disnake.Member = commands.Param(default=None, description="Thành viên muốn xem hồ sơ"),
-    ):
-        await self._run_nhanvat(inter, member)
-
-    @commands.slash_command(name="nv", description="Alias của /nhanvat — Xem Hồ Sơ Tu Sĩ Trấn Yêu Tháp")
-    async def nv(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        member: disnake.Member = commands.Param(default=None, description="Thành viên muốn xem hồ sơ"),
-    ):
-        await self._run_nhanvat(inter, member)
 
 
 def setup(bot: commands.Bot):

@@ -99,6 +99,11 @@ PVE_SETTING_CHOICES = [
     "stamina_regen_sec",
     "hunt_cost",
     "boss_cost",
+    "loss_stamina_refund_pct",
+    "hoi_linh_dan_stamina_gain",
+    "hoi_linh_dan_shop_daily_limit",
+    "forge_cost_multiplier",
+    "raid_reward_multiplier",
     "raid_spawn_hour",
     "raid_duration_hours",
     "raid_tickets",
@@ -256,7 +261,8 @@ class ServerConfig(commands.Cog):
     @commands.slash_command(name="config", description="Cấu hình toàn bộ hệ thống bot cho server (Admin)")
     @commands.has_permissions(administrator=True)
     async def config_command(self, inter: disnake.ApplicationCommandInteraction):
-        await inter.response.send_message(embed=self._current_config_embed(inter.guild, inter.author), ephemeral=True)
+        # Callback cha không gửi phản hồi để tránh lỗi InteractionResponded trước khi chạy lệnh con
+        pass
 
     @config_command.sub_command(name="show", description="Xem tổng quan cấu hình hiện tại")
     @commands.has_permissions(administrator=True)
@@ -540,6 +546,80 @@ class ServerConfig(commands.Cog):
             ephemeral=True,
         )
 
+    @config_command.sub_command(
+        name="pve_channel",
+        description="Quản lý danh sách kênh riêng được phép dùng lệnh PvE (PVE_CONFIG.allowed_channel_ids)",
+    )
+    @commands.has_permissions(administrator=True)
+    async def config_pve_channel(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        action: str = commands.Param(
+            choices={"Xem danh sách": "list", "Thêm kênh": "add", "Gỡ kênh": "remove", "Xóa toàn bộ": "clear"},
+            description="Thao tác với danh sách kênh PvE",
+        ),
+        channel: disnake.abc.GuildChannel = commands.Param(
+            default=None,
+            description="Kênh áp dụng (cần chọn khi Thêm kênh hoặc Gỡ kênh)",
+        ),
+    ):
+        target_key = "PVE_CONFIG.allowed_channel_ids"
+
+        def _summary() -> str:
+            cur = config.get_nested(target_key, []) or []
+            return "**Kênh riêng được phép dùng lệnh PvE:** " + self._fmt_channel_list(
+                cur,
+                empty_text="*(Đang để trống — áp dụng theo kênh Economy)*",
+                limit=15,
+            )
+
+        if action == "list":
+            await inter.response.send_message(
+                embed=info_embed("Cấu hình kênh dùng lệnh PvE", _summary(), requester=inter.author),
+                ephemeral=True,
+            )
+            return
+
+        if action == "clear":
+            changes = await asyncio.to_thread(config.update_config_patch, {target_key: []})
+            for chg in changes:
+                await self._log_config_change(inter, chg["key"], chg["old"], chg["new"])
+            await inter.response.send_message(
+                embed=success_embed(
+                    "Đã xóa giới hạn kênh PvE",
+                    f"Danh sách kênh riêng PvE đã được xóa (dùng chung quy tắc kênh Economy).\n\n{_summary()}",
+                    requester=inter.author,
+                ),
+                ephemeral=True,
+            )
+            return
+
+        if channel is None:
+            await send_error(inter, "Vui lòng chọn `channel` khi thực hiện thao tác thêm hoặc gỡ kênh.")
+            return
+        if getattr(channel, "type", None) == disnake.ChannelType.category:
+            await send_error(inter, "Vui lòng chọn kênh cụ thể thay vì danh mục (Category).")
+            return
+
+        cid = int(channel.id)
+        cur_list = [int(x) for x in (config.get_nested(target_key, []) or []) if x]
+        if action == "add":
+            if cid not in cur_list:
+                cur_list.append(cid)
+            msg = f"Đã thêm {channel.mention} vào danh sách kênh riêng được phép dùng lệnh PvE."
+        else:
+            cur_list = [x for x in cur_list if x != cid]
+            msg = f"Đã gỡ {channel.mention} khỏi danh sách kênh riêng PvE."
+
+        changes = await asyncio.to_thread(config.update_config_patch, {target_key: cur_list})
+        for chg in changes:
+            await self._log_config_change(inter, chg["key"], chg["old"], chg["new"])
+
+        await inter.response.send_message(
+            embed=success_embed("Đã cập nhật kênh PvE", f"{msg}\n\n{_summary()}", requester=inter.author),
+            ephemeral=True,
+        )
+
     @config_command.sub_command(name="logging", description="Bật/tắt một danh mục Log (message, member, moderation, voice, ...)")
     @commands.has_permissions(administrator=True)
     async def config_logging(
@@ -692,6 +772,7 @@ class ServerConfig(commands.Cog):
     @config_economy_channel.error
     @config_casino.error
     @config_pve.error
+    @config_pve_channel.error
     @config_logging.error
     @config_log_ignore.error
     @config_admin_role.error

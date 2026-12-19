@@ -32,7 +32,7 @@ class TestPveCogsAndCommandBudget(unittest.TestCase):
                 self.assertTrue(hasattr(mod, "setup"), f"{file_path.name} phải có hàm setup(bot)")
 
     def test_global_slash_command_budget_under_100(self):
-        """SPEC D11: Tổng số lệnh top-level `@commands.slash_command` toàn bot <= 100, riêng PvE đúng 10 lệnh."""
+        """SPEC D11 & Review 4.1: Toàn bộ PvE gộp gọn thành đúng 3 lệnh gốc (/pve, /phapbao, /hungthu), tổng bot <= 100."""
         total_top_level = 0
         pve_top_level: list[str] = []
 
@@ -60,7 +60,7 @@ class TestPveCogsAndCommandBudget(unittest.TestCase):
 
         self.assertEqual(
             sorted(pve_top_level),
-            sorted(["nhanvat", "nv", "phapbao", "sanyeu", "sy", "khieuchien", "kc", "hungthu", "ht", "pve", "camnang"]),
+            sorted(["pve", "phapbao", "hungthu"]),
         )
         self.assertLessEqual(total_top_level, 100, f"Vượt giới hạn 100 slash command của Discord: {total_top_level}")
 
