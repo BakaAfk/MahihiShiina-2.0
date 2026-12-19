@@ -66,6 +66,7 @@ from utils.story_pet_data import (
     compute_pet_effects,
     compute_pet_multiplier,
     compute_pet_upgrade_cost,
+    format_story_grade_effect,
     get_pet_def,
     get_story_def,
     roll_single_pet_tier,
@@ -108,6 +109,20 @@ def compute_effective_cooldown(base_sec: int, reduce_pct: int = 0, *, min_sec: i
     return max(floor, int(round(base * (1.0 - red / 100.0))))
 
 
+def _cfg_int(cfg: dict[str, Any] | None, key: str, default: int) -> int:
+    if not cfg:
+        return int(default)
+    raw = cfg.get(key)
+    return int(default) if raw is None else int(raw)
+
+
+def _cfg_float(cfg: dict[str, Any] | None, key: str, default: float) -> float:
+    if not cfg:
+        return float(default)
+    raw = cfg.get(key)
+    return float(default) if raw is None else float(raw)
+
+
 def command_cooldown_seconds(command: str, mods: dict[str, Any], *, story_cd_pct: int = 0) -> int:
     if command == "id steal":
         return max(60, int(config.get_nested("CCCD_CONFIG.steal_cooldown_sec", 7200)))
@@ -115,7 +130,9 @@ def command_cooldown_seconds(command: str, mods: dict[str, Any], *, story_cd_pct
     base = int(config.get_nested(f"ECONOMY_CONFIG.{command}_cooldown_sec", default))
     red = int(mods.get(f"{command}_cd_reduce_pct", 0))
     if command == "work" and int(story_cd_pct) > 0:
-        red = min(45, red + int(story_cd_pct))
+        story_cfg = config.get_setting("STORY_CONFIG", {}) or {}
+        cap = max(0, min(75, _cfg_int(story_cfg, "work_cd_cap_pct", 45)))
+        red = min(cap, red + int(story_cd_pct))
     return compute_effective_cooldown(base, red)
 
 
@@ -647,10 +664,14 @@ class EconomyDB:
                     bj_daily_saves INTEGER NOT NULL DEFAULT 0,
                     casino_qual_wins INTEGER NOT NULL DEFAULT 0,
                     casino_qual_total INTEGER NOT NULL DEFAULT 0,
+                    casino_qual_window_json TEXT NOT NULL DEFAULT '[]',
                     rebel_jobs_json TEXT NOT NULL DEFAULT '[]',
                     refused_bribe INTEGER NOT NULL DEFAULT 0,
+                    bribe_claimed INTEGER NOT NULL DEFAULT 0,
                     lost_control_last INTEGER NOT NULL DEFAULT 0,
                     broke_since_ts INTEGER NOT NULL DEFAULT 0,
+                    last_pay_out_ts INTEGER NOT NULL DEFAULT 0,
+                    last_pay_in_ts INTEGER NOT NULL DEFAULT 0,
                     rob_defenses_count INTEGER NOT NULL DEFAULT 0,
                     updated_at INTEGER NOT NULL,
                     PRIMARY KEY (guild_id, user_id)
@@ -712,19 +733,31 @@ class EconomyDB:
                 conn.execute("ALTER TABLE shop_items ADD COLUMN effect_code TEXT")
             if "effect_meta" not in cols:
                 conn.execute("ALTER TABLE shop_items ADD COLUMN effect_meta TEXT")
-            # Safe migration from legacy PR #6 user_stories(tier) schema if present
+            # Safe column migrations for user_story_profile
+            usp_cols = {r["name"] for r in conn.execute("PRAGMA table_info(user_story_profile)").fetchall()}
+            if "casino_qual_window_json" not in usp_cols:
+                conn.execute("ALTER TABLE user_story_profile ADD COLUMN casino_qual_window_json TEXT NOT NULL DEFAULT '[]'")
+            if "bribe_claimed" not in usp_cols:
+                conn.execute("ALTER TABLE user_story_profile ADD COLUMN bribe_claimed INTEGER NOT NULL DEFAULT 0")
+            if "last_pay_out_ts" not in usp_cols:
+                conn.execute("ALTER TABLE user_story_profile ADD COLUMN last_pay_out_ts INTEGER NOT NULL DEFAULT 0")
+            if "last_pay_in_ts" not in usp_cols:
+                conn.execute("ALTER TABLE user_story_profile ADD COLUMN last_pay_in_ts INTEGER NOT NULL DEFAULT 0")
+
+            # Safe table-rebuild migration from legacy PR #6 user_stories(tier NOT NULL) schema
             us_cols = {r["name"] for r in conn.execute("PRAGMA table_info(user_stories)").fetchall()}
-            if "grade" not in us_cols:
-                conn.execute("ALTER TABLE user_stories ADD COLUMN grade INTEGER NOT NULL DEFAULT 1")
-                if "tier" in us_cols:
-                    conn.execute("UPDATE user_stories SET grade = MAX(1, MIN(4, tier))")
-                    conn.execute("DELETE FROM user_stories WHERE story_id IN ('industrial_revolution', 'mystic_punch')")
-                    conn.execute("UPDATE OR IGNORE user_stories SET story_id = 'sage_eye' WHERE story_id = 'sages_eye'")
-                    conn.execute(
-                        "UPDATE OR IGNORE user_stories SET story_id = 'supreme_skill', grade = MIN(3, MAX(2, grade)) WHERE story_id = 'absolute_strength'"
-                    )
-                    conn.execute("UPDATE user_stories SET grade = MIN(3, grade) WHERE story_id = 'lie_eater'")
-                    conn.execute("DELETE FROM user_stories WHERE story_id IN ('sages_eye', 'absolute_strength')")
+            if "tier" in us_cols or "grade" not in us_cols:
+                self._migrate_legacy_user_stories_locked(conn, us_cols)
+            else:
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_stories_guild_user ON user_stories (guild_id, user_id)"
+                )
+            # Clean up any legacy 'calamity_ender' records if present from earlier dev snapshots
+            conn.execute("UPDATE OR IGNORE user_stories SET story_id = 'dao_heart' WHERE story_id = 'calamity_ender'")
+            conn.execute("DELETE FROM user_stories WHERE story_id = 'calamity_ender'")
+            conn.execute("UPDATE user_story_profile SET slot_1 = 'dao_heart' WHERE slot_1 = 'calamity_ender'")
+            conn.execute("UPDATE user_story_profile SET slot_2 = 'dao_heart' WHERE slot_2 = 'calamity_ender'")
+            conn.execute("UPDATE user_story_profile SET slot_giant = 'dao_heart' WHERE slot_giant = 'calamity_ender'")
             # One-time rename/price sync for previously seeded mute_special_30m item
             conn.execute(
                 """
@@ -1213,11 +1246,17 @@ class EconomyDB:
                 now=now,
             )
             garnish = self._apply_cccd_garnish_locked(conn, gid, tid, received, new_r_bal, now)
-            if received >= 500:
-                conn.execute(
-                    "UPDATE user_story_profile SET broke_since_ts = 0, updated_at = ? WHERE guild_id = ? AND user_id = ? AND broke_since_ts > 0",
-                    (now, gid, tid),
-                )
+            # Track ALL incoming/outgoing /pay transfers (even < 500 SC) for anti-exploit Story guards
+            self._ensure_story_profile_row(conn, gid, fid, now)
+            conn.execute(
+                "UPDATE user_story_profile SET last_pay_out_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (now, now, gid, fid),
+            )
+            self._ensure_story_profile_row(conn, gid, tid, now)
+            conn.execute(
+                "UPDATE user_story_profile SET broke_since_ts = 0, last_pay_in_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (now, now, gid, tid),
+            )
             return {
                 "amount": amt,
                 "tax": tax,
@@ -1625,8 +1664,9 @@ class EconomyDB:
             raw_reward = int(base) + (new_streak - 1) * int(streak_bonus)
             reward = min(int(streak_cap), raw_reward) if int(streak_cap) > 0 else raw_reward
             sp_bonuses = self._get_story_pet_bonuses_locked(conn, gid, uid, now)
-            if sp_bonuses["pet_daily_pct"] > 0:
-                reward = int(round(reward * (1.0 + sp_bonuses["pet_daily_pct"] / 100.0)))
+            daily_bonus_pct = int(sp_bonuses["pet_daily_pct"]) + int(sp_bonuses["story_daily_pct"])
+            if daily_bonus_pct > 0:
+                reward = int(round(reward * (1.0 + daily_bonus_pct / 100.0)))
             reward = max(1, reward)
             new_bal = int(row["balance"]) + reward
 
@@ -1651,10 +1691,17 @@ class EconomyDB:
                 now=now,
             )
             garnish = self._apply_cccd_garnish_locked(conn, gid, uid, reward, new_bal, now)
-            pet_lv = self._add_equipped_pet_exp_locked(conn, gid, uid, 12, now)
-            unlocked = self._check_comeback_story_locked(
+            pet_cfg = config.get_setting("PET_CONFIG", {}) or {}
+            pet_lv = self._add_equipped_pet_exp_locked(conn, gid, uid, _cfg_int(pet_cfg, "exp_daily", 12), now)
+            unlocked_list: list[dict[str, Any]] = []
+            comeback = self._check_comeback_story_locked(
                 conn, gid, uid, garnish["balance_after"] + int(row["bank"]), now
             )
+            if comeback:
+                unlocked_list.append(comeback)
+            dao_unl = self._check_dao_heart_story_locked(conn, gid, uid, now, daily_streak=new_streak)
+            if dao_unl:
+                unlocked_list.append(dao_unl)
             return {
                 "reward": reward,
                 "streak": new_streak,
@@ -1664,7 +1711,8 @@ class EconomyDB:
                 "garnished": garnish["garnished"],
                 "debt_remaining": garnish["debt_remaining"],
                 "pet_level_up": pet_lv,
-                "unlocked_story": unlocked,
+                "unlocked_story": unlocked_list[0] if unlocked_list else None,
+                "unlocked_stories": unlocked_list,
             }
 
     def reset_work_cooldown(self, guild_id: int | str, user_id: int | str) -> None:
@@ -1722,6 +1770,7 @@ class EconomyDB:
             unlocked = self._check_comeback_story_locked(
                 conn, gid, uid, garnish["balance_after"] + int(row["bank"]), now
             )
+            unlocked_list = [unlocked] if unlocked else []
             return {
                 "reward": amt,
                 "balance": garnish["balance_after"],
@@ -1729,6 +1778,7 @@ class EconomyDB:
                 "garnished": garnish["garnished"],
                 "debt_remaining": garnish["debt_remaining"],
                 "unlocked_story": unlocked,
+                "unlocked_stories": unlocked_list,
             }
 
     def execute_rob(
@@ -1840,6 +1890,7 @@ class EconomyDB:
                         "target_balance": new_t_bal,
                         "next_rob_ts": now + cd,
                         "target_unlocked_story": target_unlocked,
+                        "target_unlocked_stories": [target_unlocked] if target_unlocked else [],
                     }
                 shield_broken = True
 
@@ -1883,14 +1934,20 @@ class EconomyDB:
                     now=now,
                 )
                 self._mark_broke_if_needed_locked(conn, gid, tid, new_t_bal + int(target["bank"]), now)
-                unlocked = None
-                if t_nw >= 10 * max(100, r_nw) or shield_broken:
-                    unlocked = self._unlock_or_upgrade_story_locked(
+                unlocked_list: list[dict[str, Any]] = []
+                r_sprof = self._ensure_story_profile_row(conn, gid, rid, now)
+                recently_dumped_pay = int(r_sprof["last_pay_out_ts"]) > 0 and (now - int(r_sprof["last_pay_out_ts"])) < 86400
+                if t_nw >= 10 * max(100, r_nw) and not recently_dumped_pay:
+                    u_david = self._unlock_or_upgrade_story_locked(
                         conn, gid, rid, "underworld_breaker", GRADE_LEGENDARY, now
                     )
+                    if u_david:
+                        unlocked_list.append(u_david)
                 comeback = self._check_comeback_story_locked(
                     conn, gid, rid, new_r_bal + int(robber["bank"]), now
                 )
+                if comeback:
+                    unlocked_list.append(comeback)
                 return {
                     "success": True,
                     "shield_triggered": False,
@@ -1899,7 +1956,8 @@ class EconomyDB:
                     "robber_balance": new_r_bal,
                     "target_balance": new_t_bal,
                     "next_rob_ts": now + cd,
-                    "unlocked_story": unlocked or comeback,
+                    "unlocked_story": unlocked_list[0] if unlocked_list else None,
+                    "unlocked_stories": unlocked_list,
                 }
             else:
                 fine_mult = (1.0 + t_bonuses["rob_reflect_bonus_pct"] / 100.0) * (
@@ -1954,6 +2012,7 @@ class EconomyDB:
                     "target_balance": new_t_bal,
                     "next_rob_ts": now + cd,
                     "target_unlocked_story": target_unlocked,
+                    "target_unlocked_stories": [target_unlocked] if target_unlocked else [],
                 }
 
     # --- Casino PvE Helpers ---
@@ -2079,7 +2138,20 @@ class EconomyDB:
                 (int(match_id), gid),
             ).fetchone()
             if m_row is None or m_row["status"] != "active":
-                return self.get_wallet(gid, uid)
+                existing_w = conn.execute(
+                    "SELECT * FROM wallets WHERE guild_id = ? AND user_id = ?",
+                    (gid, uid),
+                ).fetchone()
+                wallet_dict = self._row_to_wallet(existing_w, gid, uid)
+                wallet_dict["insurance_refund"] = 0
+                wallet_dict["insurance_label"] = None
+                wallet_dict["bach_chien_bonus"] = False
+                wallet_dict["story_bonus"] = 0
+                wallet_dict["story_refund"] = 0
+                wallet_dict["story_note"] = None
+                wallet_dict["unlocked_story"] = None
+                wallet_dict["unlocked_stories"] = []
+                return wallet_dict
 
             row = self._ensure_wallet_row(conn, gid, uid, now)
             new_bal = int(row["balance"]) + pay
@@ -2152,6 +2224,9 @@ class EconomyDB:
             comeback = self._check_comeback_story_locked(
                 conn, gid, uid, int(updated["balance"]) + int(updated["bank"]), now
             )
+            unlocked_list = list(story_fx.get("unlocked_stories") or [])
+            if comeback:
+                unlocked_list.append(comeback)
             wallet_dict = self._row_to_wallet(updated, gid, uid)
             wallet_dict["insurance_refund"] = ins_refund
             wallet_dict["insurance_label"] = ins_label
@@ -2159,7 +2234,8 @@ class EconomyDB:
             wallet_dict["story_bonus"] = story_fx["story_bonus"]
             wallet_dict["story_refund"] = story_fx["story_refund"]
             wallet_dict["story_note"] = story_fx["story_note"]
-            wallet_dict["unlocked_story"] = story_fx["unlocked_story"] or comeback
+            wallet_dict["unlocked_story"] = unlocked_list[0] if unlocked_list else None
+            wallet_dict["unlocked_stories"] = unlocked_list
             return wallet_dict
 
     def play_instant_pve(
@@ -2260,6 +2336,9 @@ class EconomyDB:
             new_bal += story_fx["story_bonus"] + story_fx["story_refund"]
             self._mark_broke_if_needed_locked(conn, gid, uid, new_bal + int(row["bank"]), now)
             comeback = self._check_comeback_story_locked(conn, gid, uid, new_bal + int(row["bank"]), now)
+            unlocked_list = list(story_fx.get("unlocked_stories") or [])
+            if comeback:
+                unlocked_list.append(comeback)
             return {
                 "match_id": match_id,
                 "bet": amt,
@@ -2272,7 +2351,8 @@ class EconomyDB:
                 "story_bonus": story_fx["story_bonus"],
                 "story_refund": story_fx["story_refund"],
                 "story_note": story_fx["story_note"],
-                "unlocked_story": story_fx["unlocked_story"] or comeback,
+                "unlocked_story": unlocked_list[0] if unlocked_list else None,
+                "unlocked_stories": unlocked_list,
             }
 
     # --- Casino PvP Escrow ---
@@ -3390,7 +3470,13 @@ class EconomyDB:
                     now=now,
                 )
             ins_refund, ins_label = (0, None)
-            story_fx = {"story_bonus": 0, "story_refund": 0, "story_note": None, "unlocked_story": None}
+            story_fx = {
+                "story_bonus": 0,
+                "story_refund": 0,
+                "story_note": None,
+                "unlocked_story": None,
+                "unlocked_stories": [],
+            }
             if is_pve:
                 if not won and pay < amt:
                     ins_refund, ins_label = self._apply_pve_insurance_locked(conn, gid, uid, amt, pay, source, now)
@@ -3417,6 +3503,7 @@ class EconomyDB:
                 "story_refund": story_fx["story_refund"],
                 "story_note": story_fx["story_note"],
                 "unlocked_story": story_fx["unlocked_story"],
+                "unlocked_stories": list(story_fx.get("unlocked_stories") or []),
             }
 
     # --- Queries, Leaderboards & Summaries ---
@@ -4046,6 +4133,10 @@ class EconomyDB:
                     )
                     bonus_item = True
 
+            dao_unl = self._check_dao_heart_story_locked(
+                conn, gid, uid, now, realm_idx=int(next_r["idx"])
+            )
+
         self._invalidate_mod_cache(gid, uid)
         return {
             "realm": next_r,
@@ -4054,6 +4145,8 @@ class EconomyDB:
             "destiny": d_def,
             "gained_slot": gained_slot,
             "bonus_cai_menh_phu": bonus_item,
+            "unlocked_story": dao_unl,
+            "unlocked_stories": [dao_unl] if dao_unl else [],
         }
 
     def replace_breakthrough_destiny(
@@ -4807,6 +4900,7 @@ class EconomyDB:
                         "shield_broken": False,
                         "next_steal_ts": now + cd,
                         "target_unlocked_story": target_unlocked,
+                        "target_unlocked_stories": [target_unlocked] if target_unlocked else [],
                     }
                 shield_broken = True
 
@@ -4831,21 +4925,28 @@ class EconomyDB:
                 source="id_steal",
                 now=now,
             )
-            unlocked = None
-            if net_worth >= 10 * max(100, thief_nw) or shield_broken:
-                unlocked = self._unlock_or_upgrade_story_locked(
+            unlocked_list: list[dict[str, Any]] = []
+            t_sprof = self._ensure_story_profile_row(conn, gid, tid, now)
+            recently_dumped_pay = int(t_sprof["last_pay_out_ts"]) > 0 and (now - int(t_sprof["last_pay_out_ts"])) < 86400
+            if net_worth >= 10 * max(100, thief_nw) and not recently_dumped_pay:
+                u_david = self._unlock_or_upgrade_story_locked(
                     conn, gid, tid, "underworld_breaker", GRADE_LEGENDARY, now
                 )
+                if u_david:
+                    unlocked_list.append(u_david)
             comeback = self._check_comeback_story_locked(
                 conn, gid, tid, pawn_res["borrower_balance"] + int(thief_w["bank"]), now
             )
+            if comeback:
+                unlocked_list.append(comeback)
             return {
                 "success": True,
                 "wrong_alias": False,
                 "blocked_by_shield": False,
                 "shield_broken": shield_broken,
                 "next_steal_ts": now + cd,
-                "unlocked_story": unlocked or comeback,
+                "unlocked_story": unlocked_list[0] if unlocked_list else None,
+                "unlocked_stories": unlocked_list,
                 **pawn_res,
             }
 
@@ -4929,6 +5030,7 @@ class EconomyDB:
                 "lender_id": lender_id,
                 "loan_kind": loan_kind,
                 "unlocked_story": unlocked,
+                "unlocked_stories": [unlocked] if unlocked else [],
             }
 
     # ------------------------------------------------------------------
@@ -5051,7 +5153,8 @@ class EconomyDB:
         with self._lock, self._connect(write=True) as conn:
             row = self._ensure_pathway_row(conn, gid, uid, now)
             sp_bonuses = self._get_story_pet_bonuses_locked(conn, gid, uid, now)
-            pet_lv = self._add_equipped_pet_exp_locked(conn, gid, uid, 8, now)
+            pet_cfg = config.get_setting("PET_CONFIG", {}) or {}
+            pet_lv = self._add_equipped_pet_exp_locked(conn, gid, uid, _cfg_int(pet_cfg, "exp_work", 8), now)
             job_id = row["job_id"]
             pathway_id = row["pathway_id"]
             seq = int(row["sequence_num"]) if row["sequence_num"] is not None else None
@@ -5096,7 +5199,7 @@ class EconomyDB:
                 if digestion < 100 and r.random() < float(digestion_chance):
                     d_lo = max(1, min(int(digestion_gain_min), int(digestion_gain_max)))
                     d_hi = max(d_lo, int(digestion_gain_max))
-                    gain = r.randint(d_lo, d_hi)
+                    gain = r.randint(d_lo, d_hi) + int(sp_bonuses.get("digestion_gain_bonus", 0))
                     new_dig = min(100, digestion + gain)
                     digestion_added = new_dig - digestion
                     digestion = new_dig
@@ -5313,6 +5416,7 @@ class EconomyDB:
                     "materials_spent": needed,
                     "effective_penalty": 0,
                     "unlocked_story": unlocked,
+                    "unlocked_stories": [unlocked] if unlocked else [],
                     "profile": self._format_pathway_row(updated),
                 }
 
@@ -5535,8 +5639,150 @@ class EconomyDB:
                 return self._unlock_or_upgrade_story_locked(conn, gid, uid, "underworld_breaker", GRADE_MYTH, now)
         return None
 
+    def _migrate_legacy_user_stories_locked(self, conn: sqlite3.Connection, us_cols: set[str]) -> None:
+        """Rebuild legacy PR #6 user_stories(tier NOT NULL) into clean v2 schema without losing user progress."""
+        now = int(time.time())
+        legacy_map = {
+            "sages_eye": "sage_eye",
+            "absolute_strength": "supreme_skill",
+            "lie_eater": "lie_eater",
+            "industrial_revolution": "rebel_scenario",
+            "mystic_punch": "dao_heart",
+        }
+        grade_expr = "COALESCE(grade, tier, 1)" if ("grade" in us_cols and "tier" in us_cols) else (
+            "COALESCE(tier, 1)" if "tier" in us_cols else "COALESCE(grade, 1)"
+        )
+        rows = conn.execute(
+            f"SELECT guild_id, user_id, story_id, {grade_expr} AS raw_grade, unlocked_at, updated_at FROM user_stories"
+        ).fetchall()
+
+        merged: dict[tuple[str, str, str], tuple[int, int, int]] = {}
+        users_seen: set[tuple[str, str]] = set()
+        for r in rows:
+            gid = str(r["guild_id"])
+            uid = str(r["user_id"])
+            raw_sid = str(r["story_id"]).strip().lower()
+            new_sid = legacy_map.get(raw_sid, raw_sid)
+            sdef = get_story_def(new_sid)
+            if sdef is None:
+                continue
+            raw_g = int(r["raw_grade"] or 1)
+            valid_grades = sorted(sdef.grades.keys())
+            clamped_g = min(valid_grades, key=lambda g: abs(g - raw_g))
+            unlocked_at = int(r["unlocked_at"] or now)
+            updated_at = int(r["updated_at"] or now)
+            key = (gid, uid, sdef.id)
+            prev = merged.get(key)
+            if prev is None or clamped_g > prev[0]:
+                merged[key] = (clamped_g, min(unlocked_at, prev[1]) if prev else unlocked_at, max(updated_at, prev[2]) if prev else updated_at)
+            users_seen.add((gid, uid))
+
+        conn.execute("DROP TABLE IF EXISTS user_stories_v2")
+        conn.execute(
+            """
+            CREATE TABLE user_stories_v2 (
+                guild_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                story_id TEXT NOT NULL,
+                grade INTEGER NOT NULL DEFAULT 1,
+                unlocked_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, user_id, story_id)
+            )
+            """
+        )
+        for (gid, uid, sid), (grade, unlocked_at, updated_at) in merged.items():
+            conn.execute(
+                """
+                INSERT INTO user_stories_v2 (guild_id, user_id, story_id, grade, unlocked_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (gid, uid, sid, grade, unlocked_at, updated_at),
+            )
+        conn.execute("DROP TABLE user_stories")
+        conn.execute("ALTER TABLE user_stories_v2 RENAME TO user_stories")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_stories_guild_user ON user_stories (guild_id, user_id)")
+
+        # Auto-provision user_story_profile and auto-equip up to 2 highest-grade migrated stories
+        for gid, uid in users_seen:
+            prof = self._ensure_story_profile_row(conn, gid, uid, now)
+            if prof["slot_1"] or prof["slot_2"]:
+                continue
+            owned = conn.execute(
+                """
+                SELECT story_id, grade
+                FROM user_stories
+                WHERE guild_id = ? AND user_id = ?
+                ORDER BY grade DESC, unlocked_at ASC
+                """,
+                (gid, uid),
+            ).fetchall()
+            s1 = str(owned[0]["story_id"]) if len(owned) >= 1 else None
+            s2 = str(owned[1]["story_id"]) if len(owned) >= 2 else None
+            sg = prof["slot_giant"]
+            is_const, _, _ = self._is_constellation_locked(conn, gid, uid)
+            if is_const and not sg:
+                for o in owned:
+                    if int(o["grade"]) == GRADE_GIANT and str(o["story_id"]) not in (s1, s2):
+                        sg = str(o["story_id"])
+                        break
+            conn.execute(
+                """
+                UPDATE user_story_profile
+                SET slot_1 = ?, slot_2 = ?, slot_giant = ?, updated_at = ?
+                WHERE guild_id = ? AND user_id = ?
+                """,
+                (s1, s2, sg, now, gid, uid),
+            )
+
+    def _check_dao_heart_story_locked(
+        self,
+        conn: sqlite3.Connection,
+        gid: str,
+        uid: str,
+        now: int,
+        *,
+        daily_streak: int | None = None,
+        realm_idx: int | None = None,
+    ) -> dict[str, Any] | None:
+        if not config.is_feature_enabled("stories", True):
+            return None
+        story_cfg = config.get_setting("STORY_CONFIG", {}) or {}
+        g1 = _cfg_int(story_cfg, "dao_heart_streak_g1", 7)
+        g2 = _cfg_int(story_cfg, "dao_heart_streak_g2", 14)
+        g3 = _cfg_int(story_cfg, "dao_heart_streak_g3", 30)
+        g4 = _cfg_int(story_cfg, "dao_heart_streak_g4", 60)
+
+        if daily_streak is None:
+            w = conn.execute(
+                "SELECT daily_streak FROM wallets WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchone()
+            daily_streak = int(w["daily_streak"]) if w is not None else 0
+        if realm_idx is None:
+            c = conn.execute(
+                "SELECT realm_idx FROM user_cultivation WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchone()
+            realm_idx = int(c["realm_idx"]) if c is not None else 0
+
+        target_grade = 0
+        if daily_streak >= g4 and realm_idx >= 7:
+            target_grade = GRADE_GIANT
+        elif daily_streak >= g3 or realm_idx >= 6:
+            target_grade = GRADE_MYTH
+        elif daily_streak >= g2 or realm_idx >= 4:
+            target_grade = GRADE_LEGENDARY
+        elif daily_streak >= g1 or realm_idx >= 2:
+            target_grade = GRADE_HISTORICAL
+
+        if target_grade <= 0:
+            return None
+        return self._unlock_or_upgrade_story_locked(conn, gid, uid, "dao_heart", target_grade, now)
+
     def _is_constellation_locked(self, conn: sqlite3.Connection, gid: str, uid: str) -> tuple[bool, int, int]:
-        req = max(1, int(config.get_nested("STORY_CONFIG.constellation_req_count", 5) or 5))
+        story_cfg = config.get_setting("STORY_CONFIG", {}) or {}
+        req = max(1, _cfg_int(story_cfg, "constellation_req_count", 5))
         cnt = int(
             conn.execute(
                 "SELECT COUNT(*) FROM user_stories WHERE guild_id = ? AND user_id = ? AND grade >= ?",
@@ -5608,14 +5854,16 @@ class EconomyDB:
 
         g_meta = STORY_GRADE_META[target_grade]
         g_info = sdef.grades[target_grade]
+        story_cfg = config.get_setting("STORY_CONFIG", {}) or {}
         return {
             "story_id": sdef.id,
             "story_name": sdef.name,
+            "old_grade": int(existing["grade"]) if existing is not None else 0,
             "grade": target_grade,
             "grade_tag": g_meta["tag"],
             "grade_name": g_meta["name"],
             "grade_title": g_info["title"],
-            "effect_desc": g_info["effect_desc"],
+            "effect_desc": format_story_grade_effect(sdef.id, target_grade, story_cfg),
             "lore_quote": sdef.lore_quote,
             "is_upgrade": existing is not None,
         }
@@ -5675,11 +5923,17 @@ class EconomyDB:
         uid: str,
         now: int,
     ) -> dict[str, Any]:
-        prob_limit = max(10, int(config.get_nested("STORY_CONFIG.daily_probability_limit", 100) or 100))
+        story_cfg = config.get_setting("STORY_CONFIG", {}) or {}
+        pet_cfg = config.get_setting("PET_CONFIG", {}) or {}
+        prob_limit = max(10, _cfg_int(story_cfg, "daily_probability_limit", 100))
+        const_req = max(1, _cfg_int(story_cfg, "constellation_req_count", 5))
+        s_scale = max(0.5, min(2.0, _cfg_int(story_cfg, "effect_scale_pct", 100) / 100.0))
+        p_scale = max(50, min(200, _cfg_int(pet_cfg, "effect_scale_pct", 100)))
         out: dict[str, Any] = {
             "work_mult": 1.0,
             "pet_work_pct": 0,
             "pet_daily_pct": 0,
+            "story_daily_pct": 0,
             "work_cd_pct": 0,
             "bank_cap_pct": 0,
             "rob_loss_reduce_pct": 0,
@@ -5688,24 +5942,18 @@ class EconomyDB:
             "rob_reflect_bonus_pct": 0,
             "exp_pct": 0,
             "pet_digestion_chance": 0.0,
+            "digestion_gain_bonus": 0,
             "rebel_proc_chance": 0.0,
             "rebel_digestion": 0,
             "advance_bonus_pct": 0,
             "lose_ctrl_save": 0,
-            "boss_hp_pct": 0,
-            "boss_atk_pct": 0,
-            "boss_low_hp_dmg_pct": 0,
-            "start_tru_luc": 0,
-            "boss_extra_dig_chance": 0.0,
             "pet_boost_pct": 0,
-            "pet_boss_heal_pct": 0.0,
-            "pet_boss_tough_3r": 0,
             "equipped_pet": None,
             "equipped_stories": [],
             "constellation_title": None,
             "is_constellation": False,
             "legendary_plus_count": 0,
-            "constellation_req": max(1, int(config.get_nested("STORY_CONFIG.constellation_req_count", 5) or 5)),
+            "constellation_req": const_req,
             "prob_used": 0,
             "prob_limit": prob_limit,
             "prob_remaining": prob_limit,
@@ -5760,26 +6008,28 @@ class EconomyDB:
                             "grade": grade,
                             "grade_tag": STORY_GRADE_META[grade]["tag"],
                             "title": g_data["title"],
-                            "effect_desc": g_data["effect_desc"],
+                            "effect_desc": format_story_grade_effect(sdef.id, grade, story_cfg),
                         }
                     )
                     if "work_mult" in g_data:
-                        out["work_mult"] = round(out["work_mult"] * float(g_data["work_mult"]), 4)
-                    out["rebel_proc_chance"] = max(out["rebel_proc_chance"], float(g_data.get("rebel_proc_chance", 0.0)))
-                    out["rebel_digestion"] = max(out["rebel_digestion"], int(g_data.get("rebel_digestion", 0)))
-                    out["work_cd_pct"] += int(g_data.get("work_cd_pct", 0))
-                    out["lose_ctrl_save"] += int(g_data.get("lose_ctrl_save", 0))
-                    out["boss_low_hp_dmg_pct"] += int(g_data.get("boss_low_hp_dmg_pct", 0))
-                    out["advance_bonus_pct"] += int(g_data.get("advance_bonus_pct", 0))
-                    out["bank_cap_pct"] += int(g_data.get("bank_cap_pct", 0))
-                    out["rob_fine_reduce_pct"] = min(60, out["rob_fine_reduce_pct"] + int(g_data.get("rob_fine_reduce_pct", 0)))
-                    out["shield_keep_chance"] = max(out["shield_keep_chance"], float(g_data.get("shield_keep_chance", 0.0)))
-                    out["rob_reflect_bonus_pct"] += int(g_data.get("rob_reflect_bonus_pct", 0))
-                    out["boss_hp_pct"] += int(g_data.get("boss_hp_pct", 0))
-                    out["boss_atk_pct"] += int(g_data.get("boss_atk_pct", 0))
-                    out["start_tru_luc"] = min(2, out["start_tru_luc"] + int(g_data.get("start_tru_luc", 0)))
-                    out["boss_extra_dig_chance"] = max(out["boss_extra_dig_chance"], float(g_data.get("extra_dig_chance", 0.0)))
-                    out["pet_boost_pct"] += int(g_data.get("pet_boost_pct", 0))
+                        raw_bonus = float(g_data["work_mult"]) - 1.0
+                        out["work_mult"] = round(out["work_mult"] * (1.0 + raw_bonus * s_scale), 4)
+                    out["rebel_proc_chance"] = max(
+                        out["rebel_proc_chance"],
+                        min(0.60, float(g_data.get("rebel_proc_chance", 0.0)) * s_scale),
+                    )
+                    out["rebel_digestion"] = max(out["rebel_digestion"], int(round(int(g_data.get("rebel_digestion", 0)) * s_scale)))
+                    out["work_cd_pct"] += int(round(int(g_data.get("work_cd_pct", 0)) * s_scale))
+                    out["lose_ctrl_save"] += int(round(int(g_data.get("lose_ctrl_save", 0)) * s_scale))
+                    out["digestion_gain_bonus"] += int(round(int(g_data.get("digestion_gain_bonus", 0)) * s_scale))
+                    out["advance_bonus_pct"] += int(round(int(g_data.get("advance_bonus_pct", 0)) * s_scale))
+                    out["bank_cap_pct"] += int(round(int(g_data.get("bank_cap_pct", 0)) * s_scale))
+                    out["rob_fine_reduce_pct"] = min(60, out["rob_fine_reduce_pct"] + int(round(int(g_data.get("rob_fine_reduce_pct", 0)) * s_scale)))
+                    out["shield_keep_chance"] = min(0.75, out["shield_keep_chance"] + float(g_data.get("shield_keep_chance", 0.0)) * s_scale)
+                    out["rob_reflect_bonus_pct"] += int(round(int(g_data.get("rob_reflect_bonus_pct", 0)) * s_scale))
+                    out["story_daily_pct"] += int(round(int(g_data.get("daily_reward_pct", 0)) * s_scale))
+                    out["exp_pct"] += int(round(int(g_data.get("cult_exp_pct", 0)) * s_scale))
+                    out["pet_boost_pct"] += int(round(int(g_data.get("pet_boost_pct", 0)) * s_scale))
 
         if config.is_feature_enabled("pets", True):
             p_prof = conn.execute(
@@ -5796,11 +6046,16 @@ class EconomyDB:
                 if pdef is not None and p_row is not None:
                     lv = int(p_row["level"])
                     stars = int(p_row["stars"])
-                    fx = compute_pet_effects(pid, lv, stars, story_boost_pct=out["pet_boost_pct"])
+                    fx = compute_pet_effects(
+                        pid,
+                        lv,
+                        stars,
+                        story_boost_pct=out["pet_boost_pct"],
+                        effect_scale_pct=p_scale,
+                    )
                     out["pet_work_pct"] = fx["work_pct"]
                     out["pet_daily_pct"] = fx["daily_pct"]
-                    out["pet_boss_heal_pct"] = fx["boss_heal_pct"]
-                    out["pet_boss_tough_3r"] = fx["boss_tough_break_3r"]
+                    out["shield_keep_chance"] = round(min(0.75, out["shield_keep_chance"] + float(fx["shield_keep_chance"])), 3)
                     out["bank_cap_pct"] += fx["bank_cap_pct"]
                     out["rob_loss_reduce_pct"] = min(35, out["rob_loss_reduce_pct"] + fx["rob_loss_reduce_pct"])
                     out["exp_pct"] += fx["exp_pct"]
@@ -5840,32 +6095,53 @@ class EconomyDB:
         now: int,
         rng: random.Random | None = None,
     ) -> dict[str, Any]:
-        empty = {"story_bonus": 0, "story_refund": 0, "story_note": None, "unlocked_story": None}
+        empty = {
+            "story_bonus": 0,
+            "story_refund": 0,
+            "story_note": None,
+            "unlocked_story": None,
+            "unlocked_stories": [],
+        }
         if not config.is_feature_enabled("stories", True) or int(wager) <= 0:
             return empty
         r = rng or random
         story_cfg = config.get_setting("STORY_CONFIG", {}) or {}
-        min_bet = max(1, int(story_cfg.get("min_casino_bet", 500) or 500))
-        prob_limit = max(10, int(story_cfg.get("daily_probability_limit", 100) or 100))
+        min_bet = max(1, _cfg_int(story_cfg, "min_casino_bet", 500))
+        prob_limit = max(10, _cfg_int(story_cfg, "daily_probability_limit", 100))
+        win_window_size = max(20, _cfg_int(story_cfg, "lie_eater_window_games", 100))
+        min_mult = max(1.1, _cfg_float(story_cfg, "lie_eater_min_mult", 1.9))
+        sage_prob_cost = max(1, _cfg_int(story_cfg, "sage_eye_prob_cost", 10))
+        lie_prob_cost = max(1, _cfg_int(story_cfg, "lie_eater_prob_cost", 20))
+        sup_prob_cost = max(1, _cfg_int(story_cfg, "supreme_skill_prob_cost", 20))
+        s_scale = max(0.5, min(2.0, _cfg_int(story_cfg, "effect_scale_pct", 100) / 100.0))
 
         s_row = self._ensure_story_profile_row(conn, gid, uid, now)
         det = details or {}
-        unlocked: dict[str, Any] | None = None
+        unlocked_list: list[dict[str, Any]] = []
+        is_push = bool(det.get("is_push")) or (
+            (not won) and int(payout) == int(wager) and not bool(det.get("surrendered"))
+        )
 
         if int(wager) >= min_bet:
             if game_type == "mines" and won:
                 bombs = int(det.get("bombs", 0) or 0)
                 revealed = int(det.get("revealed", 0) or 0)
-                if bombs >= 2 and revealed >= (16 - bombs):
+                k_eff = min(bombs, 16 - bombs)
+                if k_eff >= 2 and revealed >= (16 - bombs):
                     m_grade = (
                         GRADE_GIANT
-                        if bombs >= 8
-                        else (GRADE_MYTH if bombs >= 6 else (GRADE_LEGENDARY if bombs >= 4 else GRADE_HISTORICAL))
+                        if k_eff >= 8
+                        else (GRADE_MYTH if k_eff >= 6 else (GRADE_LEGENDARY if k_eff >= 4 else GRADE_HISTORICAL))
                     )
-                    unlocked = self._unlock_or_upgrade_story_locked(conn, gid, uid, "sage_eye", m_grade, now) or unlocked
+                    u_sage = self._unlock_or_upgrade_story_locked(conn, gid, uid, "sage_eye", m_grade, now)
+                    if u_sage:
+                        unlocked_list.append(u_sage)
 
-            if game_type == "blackjack":
-                if won and bool(det.get("natural_bj")):
+            if game_type == "blackjack" and not is_push:
+                is_player_nat_bj = bool(det.get("player_natural_bj")) or (
+                    bool(det.get("natural_bj")) and won
+                )
+                if won and is_player_nat_bj:
                     new_streak = int(s_row["bj_nat_streak"]) + 1
                 else:
                     new_streak = 0
@@ -5873,32 +6149,47 @@ class EconomyDB:
                     "UPDATE user_story_profile SET bj_nat_streak = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
                     (new_streak, now, gid, uid),
                 )
+                u_sup = None
                 if new_streak >= 3:
-                    unlocked = self._unlock_or_upgrade_story_locked(conn, gid, uid, "supreme_skill", GRADE_MYTH, now) or unlocked
+                    u_sup = self._unlock_or_upgrade_story_locked(conn, gid, uid, "supreme_skill", GRADE_MYTH, now)
                 elif new_streak >= 2:
-                    unlocked = self._unlock_or_upgrade_story_locked(conn, gid, uid, "supreme_skill", GRADE_LEGENDARY, now) or unlocked
+                    u_sup = self._unlock_or_upgrade_story_locked(conn, gid, uid, "supreme_skill", GRADE_LEGENDARY, now)
+                if u_sup:
+                    unlocked_list.append(u_sup)
 
-            qual_win = bool(won and int(payout) >= int(round(int(wager) * 1.90)))
-            qual_loss = bool((not won) and int(payout) < int(wager) and not det.get("surrendered"))
+            qual_win = bool(won and int(payout) >= int(round(int(wager) * min_mult)))
+            # Surrender forfeits 50% of wager and counts as a qualifying loss to prevent WR inflation
+            qual_loss = bool((not won) and (not is_push) and int(payout) < int(wager))
             if qual_win or qual_loss:
-                q_wins = int(s_row["casino_qual_wins"]) + (1 if qual_win else 0)
-                q_tot = int(s_row["casino_qual_total"]) + 1
+                try:
+                    raw_win_list = json.loads(s_row["casino_qual_window_json"] or "[]")
+                    window = [1 if int(x) else 0 for x in raw_win_list] if isinstance(raw_win_list, list) else []
+                except Exception:
+                    window = []
+                window.append(1 if qual_win else 0)
+                if len(window) > win_window_size:
+                    window = window[-win_window_size:]
+                q_wins = sum(window)
+                q_tot = len(window)
                 conn.execute(
                     """
                     UPDATE user_story_profile
-                    SET casino_qual_wins = ?, casino_qual_total = ?, updated_at = ?
+                    SET casino_qual_wins = ?, casino_qual_total = ?, casino_qual_window_json = ?, updated_at = ?
                     WHERE guild_id = ? AND user_id = ?
                     """,
-                    (q_wins, q_tot, now, gid, uid),
+                    (q_wins, q_tot, json.dumps(window), now, gid, uid),
                 )
-                if q_tot >= 100:
+                if q_tot >= win_window_size:
                     wr = (q_wins * 100.0) / q_tot
+                    u_lie = None
                     if wr >= 58.0:
-                        unlocked = self._unlock_or_upgrade_story_locked(conn, gid, uid, "lie_eater", GRADE_MYTH, now) or unlocked
+                        u_lie = self._unlock_or_upgrade_story_locked(conn, gid, uid, "lie_eater", GRADE_MYTH, now)
                     elif wr >= 54.0:
-                        unlocked = self._unlock_or_upgrade_story_locked(conn, gid, uid, "lie_eater", GRADE_LEGENDARY, now) or unlocked
+                        u_lie = self._unlock_or_upgrade_story_locked(conn, gid, uid, "lie_eater", GRADE_LEGENDARY, now)
                     elif wr >= 51.0:
-                        unlocked = self._unlock_or_upgrade_story_locked(conn, gid, uid, "lie_eater", GRADE_HISTORICAL, now) or unlocked
+                        u_lie = self._unlock_or_upgrade_story_locked(conn, gid, uid, "lie_eater", GRADE_HISTORICAL, now)
+                    if u_lie:
+                        unlocked_list.append(u_lie)
 
         s_row = self._ensure_story_profile_row(conn, gid, uid, now)
         bonuses = self._get_story_pet_bonuses_locked(conn, gid, uid, now)
@@ -5910,31 +6201,35 @@ class EconomyDB:
         notes: list[str] = []
 
         if won and int(payout) > int(wager):
-            if game_type == "blackjack" and det.get("natural_bj") and eq_map.get("supreme_skill") == GRADE_MYTH:
-                nat_extra = max(1, int(round(int(wager) * 0.10)))
+            if game_type == "blackjack" and (det.get("player_natural_bj") or det.get("natural_bj")) and eq_map.get("supreme_skill") == GRADE_MYTH:
+                nat_extra = max(1, int(round(int(wager) * 0.10 * s_scale)))
                 story_bonus += nat_extra
                 notes.append(f"[Thực Lực Tối Thượng] thưởng thêm **+{fmt_coins(nat_extra)}** Natural BJ")
 
             if "sage_eye" in eq_map:
                 g_cfg = STORY_DEFS["sage_eye"].grades[eq_map["sage_eye"]]
-                cost = int(g_cfg["prob_cost"])
+                cost = sage_prob_cost
                 if prob_used + cost <= prob_limit:
                     net_profit = max(0, int(payout) - int(wager))
-                    bonus = min(int(g_cfg["win_cap"]), max(1, (net_profit * int(g_cfg["win_profit_pct"])) // 100))
+                    eff_pct = int(round(int(g_cfg["win_profit_pct"]) * s_scale))
+                    eff_cap = max(1, int(round(int(g_cfg["win_cap"]) * s_scale)))
+                    bonus = min(eff_cap, max(1, (net_profit * eff_pct) // 100))
                     if bonus > 0:
                         prob_used += cost
                         story_bonus += bonus
                         notes.append(
                             f"[Con Ngươi Của Hiền Giả] cộng **+{fmt_coins(bonus)}** *(Xác Suất `{prob_used}/{prob_limit}`)*"
                         )
-        elif (not won) and int(payout) < int(wager) and not det.get("surrendered"):
+        elif (not won) and (not is_push) and int(payout) < int(wager) and not det.get("surrendered"):
             rem_loss = max(0, (int(wager) - int(payout)) - max(0, int(existing_refund)))
             if game_type == "blackjack" and "supreme_skill" in eq_map and rem_loss > 0:
                 g_cfg = STORY_DEFS["supreme_skill"].grades[eq_map["supreme_skill"]]
-                cost = int(g_cfg["prob_cost"])
+                cost = sup_prob_cost
                 max_saves = int(g_cfg["daily_bj_saves"])
                 if bj_saves < max_saves and prob_used + cost <= prob_limit:
-                    ref = min(rem_loss, int(g_cfg["bj_refund_cap"]), max(1, (rem_loss * int(g_cfg["bj_refund_pct"])) // 100))
+                    eff_pct = min(100, int(round(int(g_cfg["bj_refund_pct"]) * s_scale)))
+                    eff_cap = max(1, int(round(int(g_cfg["bj_refund_cap"]) * s_scale)))
+                    ref = min(rem_loss, eff_cap, max(1, (rem_loss * eff_pct) // 100))
                     if ref > 0:
                         bj_saves += 1
                         prob_used += cost
@@ -5946,9 +6241,11 @@ class EconomyDB:
 
             if story_refund == 0 and "lie_eater" in eq_map and rem_loss > 0:
                 g_cfg = STORY_DEFS["lie_eater"].grades[eq_map["lie_eater"]]
-                cost = int(g_cfg["prob_cost"])
+                cost = lie_prob_cost
                 if prob_used + cost <= prob_limit and r.random() < float(g_cfg["proc_chance"]):
-                    ref = min(rem_loss, int(g_cfg["refund_cap"]), max(1, (rem_loss * int(g_cfg["refund_pct"])) // 100))
+                    eff_pct = min(100, int(round(int(g_cfg["refund_pct"]) * s_scale)))
+                    eff_cap = max(1, int(round(int(g_cfg["refund_cap"]) * s_scale)))
+                    ref = min(rem_loss, eff_cap, max(1, (rem_loss * eff_pct) // 100))
                     if ref > 0:
                         prob_used += cost
                         story_refund += ref
@@ -5992,14 +6289,20 @@ class EconomyDB:
             "story_bonus": story_bonus,
             "story_refund": story_refund,
             "story_note": " • ".join(notes) if notes else None,
-            "unlocked_story": unlocked,
+            "unlocked_story": unlocked_list[0] if unlocked_list else None,
+            "unlocked_stories": unlocked_list,
         }
 
     def get_story_profile(self, guild_id: int | str, user_id: int | str) -> dict[str, Any]:
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
-        with self._lock, self._connect(write=True) as conn:
-            prof = self._ensure_story_profile_row(conn, gid, uid, now)
+        story_cfg = config.get_setting("STORY_CONFIG", {}) or {}
+        window_limit = max(20, _cfg_int(story_cfg, "lie_eater_window_games", 100))
+        with self._lock, self._connect(write=False) as conn:
+            prof = conn.execute(
+                "SELECT * FROM user_story_profile WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchone()
             rows = conn.execute(
                 "SELECT story_id, grade, unlocked_at, updated_at FROM user_stories WHERE guild_id = ? AND user_id = ? ORDER BY grade DESC, unlocked_at ASC",
                 (gid, uid),
@@ -6022,34 +6325,44 @@ class EconomyDB:
                 "grade_tag": STORY_GRADE_META[grade]["tag"],
                 "grade_name": STORY_GRADE_META[grade]["name"],
                 "title": g_data["title"],
-                "effect_desc": g_data["effect_desc"],
+                "effect_desc": format_story_grade_effect(sid, grade, story_cfg),
                 "lore_quote": sdef.lore_quote,
                 "max_grade": sdef.max_grade,
                 "unlocked_at": int(r["unlocked_at"]),
             }
 
-        rebel_jobs = [x for x in self._parse_json_list(prof["rebel_jobs_json"]) if get_job_def(x) is not None]
-        q_tot = int(prof["casino_qual_total"])
-        q_wins = int(prof["casino_qual_wins"])
+        today = self._today_vn_str(now)
+        rebel_jobs = (
+            [x for x in self._parse_json_list(prof["rebel_jobs_json"]) if get_job_def(x) is not None]
+            if prof is not None
+            else []
+        )
+        q_tot = int(prof["casino_qual_total"]) if prof is not None else 0
+        q_wins = int(prof["casino_qual_wins"]) if prof is not None else 0
+        bj_daily_saves = (
+            int(prof["bj_daily_saves"]) if (prof is not None and str(prof["prob_date"] or "") == today) else 0
+        )
         return {
             "constellation_title": bonuses["constellation_title"],
             "is_constellation": bonuses["is_constellation"],
             "legendary_plus_count": bonuses["legendary_plus_count"],
             "constellation_req": bonuses["constellation_req"],
-            "slot_1": prof["slot_1"],
-            "slot_2": prof["slot_2"],
-            "slot_giant": prof["slot_giant"],
+            "slot_1": prof["slot_1"] if prof is not None else None,
+            "slot_2": prof["slot_2"] if prof is not None else None,
+            "slot_giant": prof["slot_giant"] if prof is not None else None,
             "prob_used": bonuses["prob_used"],
             "prob_limit": bonuses["prob_limit"],
             "prob_remaining": bonuses["prob_remaining"],
-            "bj_nat_streak": int(prof["bj_nat_streak"]),
-            "bj_daily_saves": int(prof["bj_daily_saves"]),
+            "bj_nat_streak": int(prof["bj_nat_streak"]) if prof is not None else 0,
+            "bj_daily_saves": bj_daily_saves,
             "casino_qual_wins": q_wins,
             "casino_qual_total": q_tot,
+            "casino_qual_window_limit": window_limit,
             "casino_qual_wr": round((q_wins * 100.0) / q_tot, 1) if q_tot > 0 else 0.0,
             "rebel_jobs": rebel_jobs,
-            "refused_bribe": bool(prof["refused_bribe"]),
-            "rob_defenses_count": int(prof["rob_defenses_count"]),
+            "refused_bribe": bool(prof["refused_bribe"]) if prof is not None else False,
+            "bribe_claimed": bool(prof["bribe_claimed"]) if prof is not None else False,
+            "rob_defenses_count": int(prof["rob_defenses_count"]) if prof is not None else 0,
             "owned_stories": [owned_map[sid] for sid in STORY_ORDER if sid in owned_map],
             "owned_map": owned_map,
             "equipped_stories": bonuses["equipped_stories"],
@@ -6154,36 +6467,48 @@ class EconomyDB:
             unlocked: dict[str, Any] | None = None
 
             if is_special_bribe:
-                bribe_amt = int(SPECIAL_BRIBE_SCENARIO["bribe_amount"])
+                if int(prof["bribe_claimed"]) == 1 or int(prof["refused_bribe"]) == 1:
+                    raise EconomyError("Bạn đã đưa ra quyết định với Phong Bì Đặc Biệt rồi, không thể nhận thêm lần nữa.")
+                story_cfg = config.get_setting("STORY_CONFIG", {}) or {}
+                bribe_amt = max(0, _cfg_int(story_cfg, "bribe_reward_sc", int(SPECIAL_BRIBE_SCENARIO["bribe_amount"])))
                 if not rebelled:
-                    new_bal = bal + bribe_amt
                     conn.execute(
-                        "UPDATE wallets SET balance = ?, total_earned_activity = total_earned_activity + ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
-                        (new_bal, bribe_amt, now, gid, uid),
+                        "UPDATE user_story_profile SET bribe_claimed = 1, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                        (now, gid, uid),
                     )
-                    self._insert_tx(
-                        conn,
-                        gid=gid,
-                        uid=uid,
-                        delta=bribe_amt,
-                        balance_after=new_bal,
-                        tx_type="story_bribe_accept",
-                        source="work_scenario",
-                        meta={"special_bribe": True},
-                        now=now,
-                    )
+                    new_bal = bal + bribe_amt
+                    if bribe_amt > 0:
+                        conn.execute(
+                            "UPDATE wallets SET balance = ?, total_earned_activity = total_earned_activity + ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                            (new_bal, bribe_amt, now, gid, uid),
+                        )
+                        self._insert_tx(
+                            conn,
+                            gid=gid,
+                            uid=uid,
+                            delta=bribe_amt,
+                            balance_after=new_bal,
+                            tx_type="story_bribe_accept",
+                            source="work_scenario",
+                            meta={"special_bribe": True},
+                            now=now,
+                        )
+                    garnish = self._apply_cccd_garnish_locked(conn, gid, uid, bribe_amt, new_bal, now)
                     return {
                         "rebelled": False,
                         "rebel_won": False,
                         "is_special_bribe": True,
                         "coin_delta": bribe_amt,
-                        "balance_after": new_bal,
+                        "balance_after": garnish["balance_after"],
+                        "garnished": garnish["garnished"],
+                        "debt_remaining": garnish["debt_remaining"],
                         "rebel_jobs_count": len(rebel_jobs),
                         "unlocked_story": None,
+                        "unlocked_stories": [],
                     }
 
                 conn.execute(
-                    "UPDATE user_story_profile SET refused_bribe = 1, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    "UPDATE user_story_profile SET refused_bribe = 1, bribe_claimed = 1, updated_at = ? WHERE guild_id = ? AND user_id = ?",
                     (now, gid, uid),
                 )
                 if len(rebel_jobs) >= 7:
@@ -6194,8 +6519,11 @@ class EconomyDB:
                     "is_special_bribe": True,
                     "coin_delta": 0,
                     "balance_after": bal,
+                    "garnished": 0,
+                    "debt_remaining": 0,
                     "rebel_jobs_count": len(rebel_jobs),
                     "unlocked_story": unlocked,
+                    "unlocked_stories": [unlocked] if unlocked else [],
                 }
 
             if not rebelled:
@@ -6216,14 +6544,18 @@ class EconomyDB:
                     meta={"job_id": eff_job},
                     now=now,
                 )
+                garnish = self._apply_cccd_garnish_locked(conn, gid, uid, safe_tip, new_bal, now)
                 return {
                     "rebelled": False,
                     "rebel_won": False,
                     "is_special_bribe": False,
                     "coin_delta": safe_tip,
-                    "balance_after": new_bal,
+                    "balance_after": garnish["balance_after"],
+                    "garnished": garnish["garnished"],
+                    "debt_remaining": garnish["debt_remaining"],
                     "rebel_jobs_count": len(rebel_jobs),
                     "unlocked_story": None,
+                    "unlocked_stories": [],
                 }
 
             rebel_won = r.random() < 0.70
@@ -6245,6 +6577,7 @@ class EconomyDB:
                     meta={"job_id": eff_job},
                     now=now,
                 )
+                garnish = self._apply_cccd_garnish_locked(conn, gid, uid, bonus, new_bal, now)
                 if eff_job not in rebel_jobs:
                     rebel_jobs.append(eff_job)
                     conn.execute(
@@ -6260,14 +6593,23 @@ class EconomyDB:
                     unlocked = self._unlock_or_upgrade_story_locked(conn, gid, uid, "rebel_scenario", GRADE_LEGENDARY, now)
                 else:
                     unlocked = self._unlock_or_upgrade_story_locked(conn, gid, uid, "rebel_scenario", GRADE_HISTORICAL, now)
+                unlocked_list = [unlocked] if unlocked else []
+                comeback = self._check_comeback_story_locked(
+                    conn, gid, uid, garnish["balance_after"] + int(w_row["bank"]), now
+                )
+                if comeback:
+                    unlocked_list.append(comeback)
                 return {
                     "rebelled": True,
                     "rebel_won": True,
                     "is_special_bribe": False,
                     "coin_delta": bonus,
-                    "balance_after": new_bal,
+                    "balance_after": garnish["balance_after"],
+                    "garnished": garnish["garnished"],
+                    "debt_remaining": garnish["debt_remaining"],
                     "rebel_jobs_count": j_cnt,
-                    "unlocked_story": unlocked,
+                    "unlocked_story": unlocked_list[0] if unlocked_list else None,
+                    "unlocked_stories": unlocked_list,
                 }
 
             penalty = min(bal, max(10, wage // 2))
@@ -6294,8 +6636,11 @@ class EconomyDB:
                 "is_special_bribe": False,
                 "coin_delta": -penalty,
                 "balance_after": new_bal,
+                "garnished": 0,
+                "debt_remaining": 0,
                 "rebel_jobs_count": len(rebel_jobs),
                 "unlocked_story": None,
+                "unlocked_stories": [],
             }
 
     # --- Companion Pet System (/pet) ---
@@ -6303,8 +6648,13 @@ class EconomyDB:
     def get_pet_bag(self, guild_id: int | str, user_id: int | str) -> dict[str, Any]:
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
-        with self._lock, self._connect(write=True) as conn:
-            p_prof = self._ensure_pet_profile_row(conn, gid, uid, now)
+        pet_cfg = config.get_setting("PET_CONFIG", {}) or {}
+        p_scale = max(50, min(200, _cfg_int(pet_cfg, "effect_scale_pct", 100)))
+        with self._lock, self._connect(write=False) as conn:
+            p_prof = conn.execute(
+                "SELECT * FROM user_pet_profile WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchone()
             rows = conn.execute(
                 "SELECT pet_id, level, exp, stars, obtained_at FROM user_pets WHERE guild_id = ? AND user_id = ?",
                 (gid, uid),
@@ -6312,7 +6662,7 @@ class EconomyDB:
             bonuses = self._get_story_pet_bonuses_locked(conn, gid, uid, now)
 
         story_boost = int(bonuses["pet_boost_pct"])
-        equipped_id = str(p_prof["equipped_pet_id"]) if p_prof["equipped_pet_id"] else None
+        equipped_id = str(p_prof["equipped_pet_id"]) if (p_prof is not None and p_prof["equipped_pet_id"]) else None
         pets: list[dict[str, Any]] = []
         for r in rows:
             pid = str(r["pet_id"])
@@ -6322,7 +6672,13 @@ class EconomyDB:
             lv = int(r["level"])
             stars = int(r["stars"])
             t_meta = PET_TIER_META[pdef.tier]
-            fx = compute_pet_effects(pid, lv, stars, story_boost_pct=story_boost)
+            fx = compute_pet_effects(
+                pid,
+                lv,
+                stars,
+                story_boost_pct=story_boost,
+                effect_scale_pct=p_scale,
+            )
             pets.append(
                 {
                     "pet_id": pid,
@@ -6336,7 +6692,12 @@ class EconomyDB:
                     "exp": int(r["exp"]),
                     "next_exp": PET_EXP_PER_LEVEL.get(lv, 0),
                     "stars": stars,
-                    "multiplier": compute_pet_multiplier(lv, stars, story_boost_pct=story_boost),
+                    "multiplier": compute_pet_multiplier(
+                        lv,
+                        stars,
+                        story_boost_pct=story_boost,
+                        effect_scale_pct=p_scale,
+                    ),
                     "effects": fx,
                     "lore": pdef.lore,
                     "equipped": pid == equipped_id,
@@ -6346,11 +6707,11 @@ class EconomyDB:
         return {
             "equipped_pet_id": equipped_id,
             "equipped_pet": bonuses["equipped_pet"],
-            "essence": int(p_prof["essence"]),
-            "pity_epic": int(p_prof["pity_epic"]),
-            "pity_legendary": int(p_prof["pity_legendary"]),
-            "pity_mythic": int(p_prof["pity_mythic"]),
-            "total_rolls": int(p_prof["total_rolls"]),
+            "essence": int(p_prof["essence"]) if p_prof is not None else 0,
+            "pity_epic": int(p_prof["pity_epic"]) if p_prof is not None else 0,
+            "pity_legendary": int(p_prof["pity_legendary"]) if p_prof is not None else 0,
+            "pity_mythic": int(p_prof["pity_mythic"]) if p_prof is not None else 0,
+            "total_rolls": int(p_prof["total_rolls"]) if p_prof is not None else 0,
             "story_boost_pct": story_boost,
             "owned_count": len(pets),
             "total_species": len(PET_DEFS),
@@ -6387,8 +6748,8 @@ class EconomyDB:
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
         pet_cfg = config.get_setting("PET_CONFIG", {}) or {}
-        ess_base = max(1, int(pet_cfg.get("upgrade_essence_base", 10) or 10))
-        coin_base = max(0, int(pet_cfg.get("upgrade_coin_base", 800) or 800))
+        ess_base = max(1, _cfg_int(pet_cfg, "upgrade_essence_base", 10))
+        coin_base = max(0, _cfg_int(pet_cfg, "upgrade_coin_base", 800))
 
         with self._lock, self._connect(write=True) as conn:
             p_prof = self._ensure_pet_profile_row(conn, gid, uid, now)
@@ -6418,6 +6779,7 @@ class EconomyDB:
             new_bal = bal - coin_cost
             new_ess = cur_ess - ess_cost
             new_lv = cur_lv + 1
+            kept_exp = 0 if new_lv >= 10 else min(int(p_row["exp"]), max(0, PET_EXP_PER_LEVEL.get(new_lv, 9999) - 1))
             if coin_cost > 0:
                 conn.execute(
                     "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
@@ -6439,8 +6801,8 @@ class EconomyDB:
                 (new_ess, now, gid, uid),
             )
             conn.execute(
-                "UPDATE user_pets SET level = ?, exp = 0, updated_at = ? WHERE guild_id = ? AND user_id = ? AND pet_id = ?",
-                (new_lv, now, gid, uid, pdef.id),
+                "UPDATE user_pets SET level = ?, exp = ?, updated_at = ? WHERE guild_id = ? AND user_id = ? AND pet_id = ?",
+                (new_lv, kept_exp, now, gid, uid, pdef.id),
             )
 
         bag = self.get_pet_bag(gid, uid)
@@ -6618,23 +6980,29 @@ class EconomyDB:
                     now=now,
                 )
 
-            unlocked: dict[str, Any] | None = None
+            unlocked_list: list[dict[str, Any]] = []
             species_owned = len(owned_stars)
+            u_col = None
             if species_owned >= len(PET_DEFS):
-                unlocked = self._unlock_or_upgrade_story_locked(conn, gid, uid, "beast_sovereign", GRADE_GIANT, now) or unlocked
+                u_col = self._unlock_or_upgrade_story_locked(conn, gid, uid, "beast_sovereign", GRADE_GIANT, now)
             elif species_owned >= 10:
-                unlocked = self._unlock_or_upgrade_story_locked(conn, gid, uid, "beast_sovereign", GRADE_HISTORICAL, now) or unlocked
+                u_col = self._unlock_or_upgrade_story_locked(conn, gid, uid, "beast_sovereign", GRADE_HISTORICAL, now)
+            if u_col:
+                unlocked_list.append(u_col)
 
             if int(count) == 10:
                 c_ep = tier_counts["epic"]
                 c_lg = tier_counts["legendary"]
                 c_my = tier_counts["mythic"]
+                u_roll = None
                 if (c_lg >= 1 and c_my >= 1) or c_my >= 2:
-                    unlocked = self._unlock_or_upgrade_story_locked(conn, gid, uid, "beast_sovereign", GRADE_GIANT, now) or unlocked
+                    u_roll = self._unlock_or_upgrade_story_locked(conn, gid, uid, "beast_sovereign", GRADE_GIANT, now)
                 elif c_my >= 1 or c_lg >= 2:
-                    unlocked = self._unlock_or_upgrade_story_locked(conn, gid, uid, "beast_sovereign", GRADE_MYTH, now) or unlocked
+                    u_roll = self._unlock_or_upgrade_story_locked(conn, gid, uid, "beast_sovereign", GRADE_MYTH, now)
                 elif c_ep >= 3 or c_lg >= 1:
-                    unlocked = self._unlock_or_upgrade_story_locked(conn, gid, uid, "beast_sovereign", GRADE_LEGENDARY, now) or unlocked
+                    u_roll = self._unlock_or_upgrade_story_locked(conn, gid, uid, "beast_sovereign", GRADE_LEGENDARY, now)
+                if u_roll:
+                    unlocked_list.append(u_roll)
 
             self._mark_broke_if_needed_locked(conn, gid, uid, new_bal + int(w_row["bank"]), now)
 
@@ -6651,7 +7019,8 @@ class EconomyDB:
             "equipped_pet_id": equipped_id,
             "species_owned": species_owned,
             "results": results,
-            "unlocked_story": unlocked,
+            "unlocked_story": unlocked_list[0] if unlocked_list else None,
+            "unlocked_stories": unlocked_list,
         }
 
 
