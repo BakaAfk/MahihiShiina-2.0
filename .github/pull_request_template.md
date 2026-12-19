@@ -1,14 +1,24 @@
-## Tóm tắt thay đổi
-<!-- Mô tả ngắn gọn bạn đã thêm/sửa/xóa gì và lý do -->
+## Mục tiêu và tác động
 
-## Phân loại
-- [ ] Tính năng mới (`feat`)
-- [ ] Sửa lỗi (`fix`)
-- [ ] Tái cấu trúc / Dọn code (`refactor`)
-- [ ] Tài liệu / Cấu hình / Test (`docs`, `chore`, `test`)
+<!-- Nêu vấn đề, thay đổi người dùng sẽ thấy và ảnh hưởng đến tính năng hoặc dữ liệu cũ. -->
 
-## Checklist trước khi gửi review
-- [ ] Đã chạy `py -3.13 -m unittest discover -s tests -v` và toàn bộ test đều pass
-- [ ] Đã kiểm tra không commit nhầm `.env`, `data/*.db`, `server_config.json`, `private_ext/` hay token/ID bí mật
-- [ ] Mọi truy vấn SQLite nặng hoặc HTTP đồng bộ mới đều chạy qua `await asyncio.to_thread(...)` (không block Discord Event Loop)
-- [ ] Đã giải quyết toàn bộ comment review (nếu có) trước khi merge
+## Bằng chứng kiểm thử
+
+<!-- Ghi tên test mới hoặc cập nhật, lệnh đã chạy và kết quả. Nêu các bước để reviewer kiểm tra lại. -->
+
+## Checklist của tác giả
+
+<!-- Đọc CONTRIBUTING.md. Chỉ đánh dấu mục đã kiểm tra. Với mục không áp dụng, thay ô chọn bằng “Không áp dụng” và nêu lý do ngắn gọn. -->
+
+- [ ] Đã viết hoặc cập nhật test trước khi mở PR, chạy `compileall` và toàn bộ `unittest` trên Python 3.13.
+- [ ] Mọi chỉ số mới chỉnh được qua lệnh và Dashboard. Đã kiểm tra đồng bộ hai chiều, giá trị biên và reset.
+- [ ] Đã gộp các lệnh cùng nhóm. Nếu thêm lệnh gốc, đã ghi lý do và số lượng trước/sau.
+- [ ] Đã cập nhật hướng dẫn liên quan, dùng UI chung và bỏ emoji trang trí.
+- [ ] Đã kiểm tra log sự kiện quan trọng, gồm người thao tác, đối tượng và kết quả. Không lộ dữ liệu nhạy cảm.
+- [ ] Đã kiểm tra quyền, thao tác lặp và xử lý lỗi. SQLite và HTTP đồng bộ không chặn event loop.
+- [ ] Nếu đổi schema, đã thử DB mới, nâng cấp từ `main`, ghi dữ liệu sau nâng cấp và chạy lại migration. Đã nêu cách phục hồi.
+- [ ] Diff không chứa bí mật, dữ liệu runtime hoặc thay đổi ngoài phạm vi.
+
+## Rủi ro và triển khai
+
+<!-- Nêu cấu hình cần đổi, cách sao lưu, phục hồi hoặc phần chưa kiểm thử nếu có. -->

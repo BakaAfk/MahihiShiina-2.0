@@ -66,6 +66,16 @@ flowchart TB
   - `trainer.py`: Chẩn đoán điểm yếu 19 tag kỹ năng + lộ trình 3 giai đoạn (Warm-up / Core / Push).
   - `sega_fetcher.py` & `sega_cache.py`: Hỗ trợ đăng nhập SEGA ID, Cookie, hoặc tái sử dụng session trong RAM (TTL 30 phút).
 
+### 2.6. Hệ thống PvE RPG — Trấn Yêu Tháp (`pve/`, `cogs/PvE/`, `utils/pve_db.py`, `game_data/pve/`)
+- **Tách biệt Pure Logic (`pve/`) & I/O (`utils/pve_db.py`, `cogs/PvE/`)**:
+  - Toàn bộ công thức sát thương, thanh hành động 1000 điểm, 24 kỹ năng binh khí, 6 Bản Mệnh Thần Thông, 10 cơ chế Yêu Vương, 30 hook hiệu ứng Set/Unique và AI đều nằm trong `pve/` (chỉ dùng Python stdlib, truyền `random.Random` tường minh, không phụ thuộc `disnake` hay SQLite).
+  - Dữ liệu tĩnh nằm trong `game_data/pve/*.json` (commit lên Git, nạp 1 lần qua `functools.lru_cache`, chiếm `< 200 KB` RAM trên Wispbyte).
+- **Tính nguyên tử ACID & Concurrency (`utils/pve_db.py`)**:
+  - Tạo 8 bảng `pve_*` ngay trong `data/economy.db`, chia sẻ trực tiếp `EconomyDB._lock` và transaction `BEGIN IMMEDIATE` để trừ/cộng Shiina Coin, ghi `transactions`, cộng Tu Vi (`user_cultivation.exp` có nhân `exp_pct` của Khí Vận mà không re-lock), phát Pháp Bảo và trừ Sinh Lực Hung Thú (`MAX(hp - dmg, 0)`) trong cùng 1 transaction.
+- **Ngân sách Slash Command & Chống Abuse**:
+  - Chỉ đăng ký 3 lệnh top-level (`/pve`, `/phapbao`, `/hungthu` → tổng toàn bot 80/100 giới hạn Discord).
+  - Khóa `asyncio.Lock` theo `(guild_id, user_id)`, lưu phiên đánh Boss (`BattleState.to_dict()`) vào DB để khôi phục qua restart, throttle edit Embed Hung Thú 10s/lần và cổng chống macro **Tâm Ma Khảo Nghiệm**.
+
 ---
 
 ## 3. Danh sách HTTP Routes
@@ -124,7 +134,8 @@ flowchart TB
 | Dữ liệu | Vị trí | Định dạng | Git |
 |---|---|---|---|
 | Telemetry server & backfill | `data/dashboard_stats.db` | SQLite | Ignored |
-| Economy, Shop & Casino ledger | `data/economy.db` | SQLite (ACID) | Ignored |
+| Economy, Shop, Casino & PvE RPG (`pve_*`) | `data/economy.db` | SQLite (ACID, WAL) | Ignored |
+| Cấu hình dữ liệu tĩnh PvE Trấn Yêu Tháp | `game_data/pve/*.json` | JSON (14 files) | Tracked |
 | Admin Audit Logs & Sessions | `data/logs.db` | SQLite (Admin Only) | Ignored |
 | Modmail tickets & snippets | `data/modmail.db` | SQLite | Ignored |
 | maimai ML artifacts | `data/maimai/{catalog.json,ease_B.npy,model_arrays.npz,demo_b50.json}` | JSON / NPY / NPZ | Ignored |

@@ -1,0 +1,145 @@
+{
+  "min_level": 10,
+  "active_window_days": 7,
+  "default_player_turns": 10,
+  "hp_expected_tickets_factor": 1.8,
+  "hp_mult_bounds": [0.5, 3.0],
+  "hp_mult_fast_kill_hours": 8.0,
+  "hp_mult_on_fast_kill": 1.20,
+  "hp_mult_on_normal_kill": 1.05,
+  "hp_mult_on_fail": 0.85,
+  "extra_ticket_sc_mults": [10, 25],
+  "sunday_reward_mult": 1.5,
+  "weekday_rotation": {
+    "0": "bac_minh_con",
+    "1": "co_thach_cu_than",
+    "2": "hac_diem_ma_long",
+    "3": "bac_minh_con",
+    "4": "co_thach_cu_than",
+    "5": "hac_diem_ma_long"
+  },
+  "stat_formula": {
+    "atk_mult": 3.0,
+    "atk_quad": 0.07,
+    "atk_lin": 1.8,
+    "atk_const": 10.0,
+    "def_mult": 1.5,
+    "def_lin": 3.0,
+    "def_const": 3.0,
+    "spd": 100,
+    "crit": 5,
+    "cdmg": 150
+  },
+  "bosses": {
+    "bac_minh_con": {
+      "id": "bac_minh_con",
+      "name": "Bắc Minh Côn",
+      "emoji": "",
+      "phases": [
+        {
+          "phase": 1,
+          "hp_min_pct": 0.70,
+          "name": "Khởi Triều",
+          "effect": "normal",
+          "description": "Biển Bắc dậy sóng — chiến đấu bình thường."
+        },
+        {
+          "phase": 2,
+          "hp_min_pct": 0.40,
+          "name": "Mặc Hải",
+          "effect": "player_crit_halved",
+          "description": "Mặc Hải che trời — Bạo Kích của người đánh giảm một nửa."
+        },
+        {
+          "phase": 3,
+          "hp_min_pct": 0.0,
+          "name": "Hóa Bằng",
+          "effect": "boss_atk_up_60",
+          "boss_atk_mult": 1.60,
+          "description": "Côn hóa Đại Bằng — Công của Hung Thú +60%."
+        }
+      ]
+    },
+    "co_thach_cu_than": {
+      "id": "co_thach_cu_than",
+      "name": "Cổ Thạch Cự Thần",
+      "emoji": "",
+      "phases": [
+        {
+          "phase": 1,
+          "hp_min_pct": 0.50,
+          "name": "Thạch Giáp",
+          "effect": "boss_def_x3",
+          "boss_def_mult": 3.0,
+          "description": "Thạch Giáp nguyên khối — Thủ của Hung Thú ×3."
+        },
+        {
+          "phase": 2,
+          "hp_min_pct": 0.0,
+          "name": "Lõi Lộ Ra",
+          "effect": "boss_reflect_10",
+          "boss_reflect_pct": 0.10,
+          "description": "Lõi cổ thạch lộ diện — Thủ trở về ×1 nhưng phản 10% sát thương."
+        }
+      ]
+    },
+    "hac_diem_ma_long": {
+      "id": "hac_diem_ma_long",
+      "name": "Hắc Diệm Ma Long",
+      "emoji": "",
+      "phases": [
+        {
+          "phase": 1,
+          "hp_min_pct": 0.60,
+          "name": "Hắc Diệm",
+          "effect": "permanent_burn",
+          "burn_atk_pct": 0.10,
+          "description": "Hắc Diệm thiêu đốt — người đánh chịu Bỏng suốt lượt."
+        },
+        {
+          "phase": 2,
+          "hp_min_pct": 0.25,
+          "name": "Phi Thiên",
+          "effect": "basic_attack_halved",
+          "basic_dmg_mult": 0.50,
+          "description": "Ma Long bay vọt lên mây — đòn đánh thường chỉ gây 50% sát thương."
+        },
+        {
+          "phase": 3,
+          "hp_min_pct": 0.0,
+          "name": "Diệt Thế",
+          "effect": "short_burst_6_turns",
+          "max_turns": 6,
+          "player_dmg_mult": 1.30,
+          "description": "Hủy thiên diệt địa — mỗi lượt đánh chỉ kéo dài 6 lượt nhưng người chơi +30% sát thương."
+        }
+      ]
+    }
+  },
+  "rewards": {
+    "min_realm_idx": 1,
+    "min_level": 10,
+    "min_participants_for_thien_dao": 10,
+    "max_share_cong_hien": 30,
+    "fail_cong_hien_mult": 0.5,
+    "last_hit": {
+      "extra_chest": "ngan",
+      "title_id": "tram_yeu_gia",
+      "title_name": "Trảm Yêu Giả",
+      "title_duration_sec": 86400
+    },
+    "tiers": [
+      { "id": "top1", "rank_max": 1, "chests": ["thien_dao"], "fallback_chests": ["kim", "kim"], "cong_hien": 60 },
+      { "id": "top2_3", "rank_max": 3, "chests": ["kim", "kim"], "cong_hien": 45 },
+      { "id": "top10pct", "pct_max": 0.10, "chests": ["kim"], "cong_hien": 35 },
+      { "id": "top50pct", "pct_max": 0.50, "chests": ["ngan"], "cong_hien": 20 },
+      { "id": "rest", "pct_max": 1.00, "chests": ["dong"], "cong_hien": 10 }
+    ],
+    "chest_downgrade_map": {
+      "thien_dao": "kim",
+      "kim": "ngan",
+      "ngan": "dong",
+      "dong": null
+    }
+  }
+}

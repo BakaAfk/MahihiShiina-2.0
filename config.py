@@ -59,6 +59,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "truong_filter": True,
         "wispbyte_reminder": True,
         "cultivation": True,
+        "pve_tower": True,
         "stories": True,
         "pets": True,
     },
@@ -87,7 +88,29 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "chat_event_chance": 0.5,
         "work_event_chance": 4.0,
         "daily_event_chance": 6.0,
+        "hunt_event_chance": 1.0,
         "event_cooldown_sec": 21600,
+    },
+    "PVE_CONFIG": {
+        "coin_multiplier": 1.0,
+        "exp_multiplier": 1.0,
+        "stamina_max": 120,
+        "stamina_regen_sec": 360,
+        "hunt_cost": 5,
+        "boss_cost": 20,
+        "loss_stamina_refund_pct": 50,
+        "hoi_linh_dan_stamina_gain": 50,
+        "hoi_linh_dan_shop_daily_limit": 1,
+        "forge_cost_multiplier": 1.0,
+        "raid_reward_multiplier": 1.0,
+        "raid_channel_id": 0,
+        "raid_spawn_hour": 12,
+        "raid_duration_hours": 22,
+        "raid_tickets": 3,
+        "raid_min_account_age_days": 14,
+        "captcha_actions_per_hour": 60,
+        "captcha_random_one_in": 150,
+        "allowed_channel_ids": [],
     },
     "PATHWAY_CONFIG": {
         "lotm_drop_chance": 0.15,
@@ -277,6 +300,7 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "FEATURE_FLAGS.truong_filter": {"type": "bool"},
     "FEATURE_FLAGS.wispbyte_reminder": {"type": "bool"},
     "FEATURE_FLAGS.cultivation": {"type": "bool"},
+    "FEATURE_FLAGS.pve_tower": {"type": "bool"},
     "FEATURE_FLAGS.stories": {"type": "bool"},
     "FEATURE_FLAGS.pets": {"type": "bool"},
     # ORV Stories & Companion Pets
@@ -301,7 +325,28 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "CULTIVATION_CONFIG.chat_event_chance": {"type": "float", "min": 0.0, "max": 25.0},
     "CULTIVATION_CONFIG.work_event_chance": {"type": "float", "min": 0.0, "max": 50.0},
     "CULTIVATION_CONFIG.daily_event_chance": {"type": "float", "min": 0.0, "max": 50.0},
+    "CULTIVATION_CONFIG.hunt_event_chance": {"type": "float", "min": 0.0, "max": 25.0},
     "CULTIVATION_CONFIG.event_cooldown_sec": {"type": "int", "min": 600, "max": 172800},
+    # PvE Trấn Yêu Tháp
+    "PVE_CONFIG.coin_multiplier": {"type": "float", "min": 0.1, "max": 5.0},
+    "PVE_CONFIG.exp_multiplier": {"type": "float", "min": 0.1, "max": 5.0},
+    "PVE_CONFIG.stamina_max": {"type": "int", "min": 20, "max": 1000},
+    "PVE_CONFIG.stamina_regen_sec": {"type": "int", "min": 30, "max": 3600},
+    "PVE_CONFIG.hunt_cost": {"type": "int", "min": 1, "max": 100},
+    "PVE_CONFIG.boss_cost": {"type": "int", "min": 1, "max": 200},
+    "PVE_CONFIG.loss_stamina_refund_pct": {"type": "int", "min": 0, "max": 100},
+    "PVE_CONFIG.hoi_linh_dan_stamina_gain": {"type": "int", "min": 10, "max": 500},
+    "PVE_CONFIG.hoi_linh_dan_shop_daily_limit": {"type": "int", "min": 0, "max": 20},
+    "PVE_CONFIG.forge_cost_multiplier": {"type": "float", "min": 0.2, "max": 5.0},
+    "PVE_CONFIG.raid_reward_multiplier": {"type": "float", "min": 0.1, "max": 5.0},
+    "PVE_CONFIG.raid_channel_id": {"type": "id"},
+    "PVE_CONFIG.raid_spawn_hour": {"type": "int", "min": 0, "max": 23},
+    "PVE_CONFIG.raid_duration_hours": {"type": "int", "min": 1, "max": 23},
+    "PVE_CONFIG.raid_tickets": {"type": "int", "min": 1, "max": 10},
+    "PVE_CONFIG.raid_min_account_age_days": {"type": "int", "min": 0, "max": 365},
+    "PVE_CONFIG.captcha_actions_per_hour": {"type": "int", "min": 10, "max": 1000},
+    "PVE_CONFIG.captcha_random_one_in": {"type": "int", "min": 0, "max": 10000},
+    "PVE_CONFIG.allowed_channel_ids": {"type": "id_list"},
     # Pathway & CCCD
     "PATHWAY_CONFIG.lotm_drop_chance": {"type": "float", "min": 0.0, "max": 1.0},
     "PATHWAY_CONFIG.special_drop_chance": {"type": "float", "min": 0.0, "max": 1.0},
@@ -655,7 +700,11 @@ def set_nested(dotted_key: str, value: Any, *, validate: bool = True) -> tuple[A
             raise ValueError(f"Không tìm thấy khóa cấu hình '{dotted_key}'.")
         old_val = deepcopy(cur[leaf])
         cur[leaf] = coerced
-        _validate_cross_field_invariants(RUNTIME_SETTINGS)
+        try:
+            _validate_cross_field_invariants(RUNTIME_SETTINGS)
+        except Exception:
+            cur[leaf] = old_val
+            raise
         _sync_globals()
         save_settings()
         return old_val, deepcopy(coerced)

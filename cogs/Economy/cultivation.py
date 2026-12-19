@@ -766,6 +766,7 @@ class CultivationCommands(commands.Cog):
             "chat": "chat_event_chance",
             "work": "work_event_chance",
             "daily": "daily_event_chance",
+            "hunt": "hunt_event_chance",
         }.get(source, "chat_event_chance")
         chance = float(cult_cfg.get(chance_key, 0.5))
         if chance <= 0 or random.uniform(0.0, 100.0) > chance:

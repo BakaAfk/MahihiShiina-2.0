@@ -7,6 +7,13 @@ Mọi thay đổi đáng chú ý của dự án **MahihiShiina 2.0** được gh
 ## [Unreleased]
 
 ### Added
+- **Hệ thống PvE RPG "Trấn Yêu Tháp" (v2.2)** (`pve/`, `game_data/pve/`, `utils/pve_db.py`, `utils/pve_ui.py`, `utils/pve_guide.py`, `cogs/PvE/`):
+  - 5 Khu vực × 10 Tầng (Cấp 1–50 tính trực tiếp từ Tu Vi `user_cultivation.exp` và kẹp trần theo Cảnh Giới `/dotpha`).
+  - 6 Lưu Phái cảm hứng *Kiếm Lai* (*Kiếm Tu, Thuần Túy Võ Phu, Phù Lục Sư, Nho Gia, Binh Gia, Mặc Gia*), mỗi phái có 1 Bản Mệnh Thần Thông riêng; chiến đấu dựa trên trang bị với 7 ô Pháp Bảo, 16 Chủ Khí (5 vũ khí Song Thủ) và 8 Phụ Khí mang Binh Khí Kỹ riêng.
+  - 6 phẩm màu (Phàm → Đỏ), 14 dòng Affix, Bảo hiểm Cam 80, 5 bộ Set 4 món, 25 Pháp Bảo Cam/Đỏ có tên và đầy đủ Lò Rèn (`/phapbao cuonghoa|tayluyen|kethua|luyenhoa|hoanhinh|morong`, `/pve luyenche`).
+  - Săn Yêu tự động 1–5 lượt (`/pve sanyeu`, tích hợp Kỳ Ngộ `source="hunt"`), Khiêu Chiến 10 Yêu Vương theo lượt bằng Button/Select (`/pve khieuchien`, lưu session SQLite & watchdog AFK), Hung Thú Giáng Thế theo server (`/hungthu xem|tancong|muave|thongke`), Nhiệm Vụ Tông Môn (`/pve nhiemvu`), Shop Cống Hiến (`/pve conghien`), Cẩm Nang Tân Thủ 7 Tab (`/pve huongdan`) và Tâm Ma Khảo Nghiệm chống macro.
+  - Bổ sung `FEATURE_FLAGS.pve_tower`, `PVE_CONFIG` (hỗ trợ chỉnh qua `/config` & Web Admin), 4 vật phẩm `/shop` mới (`Đại Hoàn Đan`, `Thiên Công Phù`, `Hồi Linh Đan`, `Chuyển Tu Đan`) và tích hợp vào `/use`, `/cooldowns`, `/help`.
+  - Bổ sung bộ unit test, regression test & mô phỏng cân bằng / concurrency 100 luồng (`tests/test_pve_*.py`).
 - Bổ sung bộ tài liệu cấu trúc dự án: `CONTEXT.md`, `ARCHITECTURE.md`, `CHANGELOG.md`, `TODO.md` và mẫu cấu hình `.env.example`.
 - Cập nhật `README.md` đồng bộ với kiến trúc hiện tại (Dashboard + maimai B50 Hub + Modmail + Wispbyte).
 

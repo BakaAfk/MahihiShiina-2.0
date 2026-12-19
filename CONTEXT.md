@@ -32,7 +32,8 @@ bot sech ver 2.0/
 ├── cogs/                        # Slash commands nhóm theo chức năng (tự load qua setup(bot))
 │   ├── AFK/                     # /afk, /afklist, /removeafk (/unafk)
 │   ├── Casino/                  # PvE (/blackjack, /slots, /taixiu, /coinflip, /dice, /mines) & PvP (/duel, /rr, /taixiu_pvp)
-│   ├── Economy/                 # /balance, /daily, /work, /deposit, /withdraw, /pay, /rob, /richest, /history, /eco_admin, /shop, /inventory
+│   ├── Economy/                 # /balance, /daily, /work, /deposit, /withdraw, /pay, /rob, /richest, /history, /eco_admin, /shop, /inventory, /khivan, /dotpha, /pathway
+│   ├── PvE/                     # Trấn Yêu Tháp RPG: /pve (nhanvat|sanyeu|khieuchien|thap|top|nhiemvu|conghien|luyenche|huongdan|caidat|admin), /phapbao, /hungthu
 │   ├── Minigame/                # /tok (tích hợp cược Economy), /forceend (/endtok) — Tower of Karma
 │   ├── Moderation/              # /ban, /unban, /banlist, /kick, /mute, /unmute, /clear, /comm, /modmail (/mm)
 │   ├── Some fun tracking cmd/   # /count, /top (/lb), /record (/rec) — Chửi trường & Karuta
@@ -56,9 +57,20 @@ bot sech ver 2.0/
 │   ├── on_voice_state_update.py # Tự rời voice khi không còn người nghe
 │   └── wispbyte_reminder.py     # Nhắc chủ bot check-in Wispbyte trước mốc 14 ngày
 │
+├── pve/                         # Pure Game & Combat Engine của Trấn Yêu Tháp (không phụ thuộc disnake/SQLite)
+│   ├── constants.py, data.py    # Hằng số, nạp & validate dữ liệu tĩnh từ game_data/pve/*.json (lru_cache)
+│   ├── progression.py, stats.py # Tu Vi -> Cấp (trần theo Cảnh Giới), hồi Linh Lực, gộp chỉ số 7 ô & Chiến Lực
+│   ├── items.py, loot.py, forge.py # Sinh Pháp Bảo, bảng rơi, Bảo hiểm Cam 80, Cường Hóa +15, Kế Thừa, Tẩy Luyện, Hoán Hình
+│   ├── world.py, raid.py, quests.py, captcha.py # Mở tầng tháp, co giãn HP Hung Thú, Nhiệm Vụ Tông Môn, Tâm Ma Khảo Nghiệm
+│   └── combat/                  # Combat Engine 1000-gauge, 16 Chủ Khí + 8 Phụ Khí, 6 Thần Thông, 10 Boss, 30 hook Set/Unique, AI
+│
+├── game_data/pve/               # 14 file cấu hình JSON dữ liệu game tĩnh (commit lên Git, không bị gitignore như data/)
+│
 ├── utils/                       # Module dùng chung
 │   ├── activity_db.py           # SQLite store cho Dashboard & Yearly Recap (chỉ lưu số liệu tổng hợp)
 │   ├── economy_db.py            # SQLite store ACID cho Economy, Casino escrow, Shop & Inventory (data/economy.db)
+│   ├── pve_db.py                # SQLite repository ACID cho Trấn Yêu Tháp (dùng chung lock & transaction với EconomyDB)
+│   ├── pve_ui.py, pve_guide.py  # Helper Embed/View, khóa asyncio theo user, Tâm Ma Khảo Nghiệm & Cẩm Nang 7 Tab
 │   ├── log_db.py                # SQLite store Admin-only cho Audit Logs & Admin Sessions (data/logs.db)
 │   ├── audit_logger.py          # Dịch vụ logging tập trung (tôn trọng LOG_EXEMPT_CHANNEL_IDS & LOG_EXEMPT_USER_IDS)
 │   ├── modmail_db.py            # SQLite store cho Modmail tickets, blocks, snippets, transcripts

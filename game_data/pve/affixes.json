@@ -1,0 +1,228 @@
+{
+  "affixes": {
+    "atk_pct": {
+      "id": "atk_pct",
+      "name": "Công",
+      "unit": "%",
+      "is_float": false,
+      "weight": 10,
+      "suffix": "Cuồng Bạo",
+      "slots": ["weapon", "ring"],
+      "ranges": {
+        "luc": [2, 4],
+        "lam": [3, 6],
+        "tim": [4, 8],
+        "cam": [6, 10],
+        "do": [8, 12]
+      }
+    },
+    "hp_pct": {
+      "id": "hp_pct",
+      "name": "Sinh Lực",
+      "unit": "%",
+      "is_float": false,
+      "weight": 10,
+      "suffix": "Bất Diệt",
+      "slots": ["offhand", "helmet", "armor", "boots", "necklace"],
+      "ranges": {
+        "luc": [2, 4],
+        "lam": [3, 6],
+        "tim": [4, 8],
+        "cam": [6, 10],
+        "do": [8, 12]
+      }
+    },
+    "def_pct": {
+      "id": "def_pct",
+      "name": "Thủ",
+      "unit": "%",
+      "is_float": false,
+      "weight": 10,
+      "suffix": "Kim Cương",
+      "slots": ["offhand", "helmet", "armor", "boots"],
+      "ranges": {
+        "luc": [3, 5],
+        "lam": [4, 7],
+        "tim": [5, 9],
+        "cam": [7, 12],
+        "do": [9, 14]
+      }
+    },
+    "spd": {
+      "id": "spd",
+      "name": "Tốc",
+      "unit": "",
+      "is_float": false,
+      "weight": 10,
+      "suffix": "Phong Hành",
+      "slots": ["boots", "ring"],
+      "ranges": {
+        "luc": [2, 4],
+        "lam": [3, 6],
+        "tim": [4, 8],
+        "cam": [6, 10],
+        "do": [8, 12]
+      }
+    },
+    "crit": {
+      "id": "crit",
+      "name": "Bạo Kích",
+      "unit": "%",
+      "is_float": false,
+      "weight": 10,
+      "suffix": "Phá Phong",
+      "slots": ["weapon", "helmet", "ring"],
+      "ranges": {
+        "luc": [1, 2],
+        "lam": [2, 3],
+        "tim": [2, 4],
+        "cam": [3, 5],
+        "do": [4, 6]
+      }
+    },
+    "cdmg": {
+      "id": "cdmg",
+      "name": "Bạo Thương",
+      "unit": "%",
+      "is_float": false,
+      "weight": 10,
+      "suffix": "Tàn Sát",
+      "slots": ["weapon", "ring", "necklace"],
+      "ranges": {
+        "luc": [3, 6],
+        "lam": [5, 9],
+        "tim": [7, 12],
+        "cam": [10, 16],
+        "do": [12, 20]
+      }
+    },
+    "pen": {
+      "id": "pen",
+      "name": "Phá Giáp",
+      "unit": "%",
+      "is_float": false,
+      "weight": 6,
+      "suffix": "Phá Quân",
+      "slots": ["weapon", "ring"],
+      "ranges": {
+        "luc": [2, 4],
+        "lam": [3, 6],
+        "tim": [4, 8],
+        "cam": [6, 10],
+        "do": [8, 12]
+      }
+    },
+    "ls": {
+      "id": "ls",
+      "name": "Hấp Huyết",
+      "unit": "%",
+      "is_float": false,
+      "weight": 6,
+      "suffix": "Huyết Ma",
+      "slots": ["weapon", "necklace"],
+      "ranges": {
+        "luc": [1, 2],
+        "lam": [2, 3],
+        "tim": [2, 4],
+        "cam": [3, 5],
+        "do": [4, 6]
+      }
+    },
+    "boss_dmg": {
+      "id": "boss_dmg",
+      "name": "Trấn Yêu",
+      "unit": "%",
+      "is_float": false,
+      "weight": 6,
+      "suffix": "Trấn Yêu",
+      "slots": ["weapon", "necklace"],
+      "ranges": {
+        "luc": [3, 5],
+        "lam": [4, 7],
+        "tim": [5, 9],
+        "cam": [7, 12],
+        "do": [9, 15]
+      }
+    },
+    "dr": {
+      "id": "dr",
+      "name": "Hộ Thể",
+      "unit": "%",
+      "is_float": false,
+      "weight": 6,
+      "suffix": "Hộ Pháp",
+      "slots": ["offhand", "helmet", "armor"],
+      "ranges": {
+        "luc": [1, 2],
+        "lam": [2, 3],
+        "tim": [2, 4],
+        "cam": [3, 5],
+        "do": [4, 6]
+      }
+    },
+    "ten": {
+      "id": "ten",
+      "name": "Định Thần",
+      "unit": "%",
+      "is_float": false,
+      "weight": 6,
+      "suffix": "Định Tâm",
+      "slots": ["offhand", "helmet", "armor", "boots"],
+      "ranges": {
+        "luc": [5, 8],
+        "lam": [6, 10],
+        "tim": [8, 14],
+        "cam": [12, 18],
+        "do": [15, 22]
+      }
+    },
+    "regen": {
+      "id": "regen",
+      "name": "Hồi Nguyên",
+      "unit": "%",
+      "is_float": true,
+      "weight": 6,
+      "suffix": "Sinh Sôi",
+      "slots": ["offhand", "armor", "necklace"],
+      "ranges": {
+        "luc": [0.5, 1.0],
+        "lam": [0.8, 1.5],
+        "tim": [1.0, 2.0],
+        "cam": [1.5, 2.5],
+        "do": [2.0, 3.0]
+      }
+    },
+    "mf": {
+      "id": "mf",
+      "name": "Cơ Duyên",
+      "unit": "%",
+      "is_float": false,
+      "weight": 3,
+      "suffix": "Phúc Duyên",
+      "slots": ["boots", "ring"],
+      "ranges": {
+        "luc": [2, 4],
+        "lam": [3, 6],
+        "tim": [4, 8],
+        "cam": [6, 10],
+        "do": [8, 12]
+      }
+    },
+    "reward_pct": {
+      "id": "reward_pct",
+      "name": "Tụ Bảo PvE",
+      "unit": "%",
+      "is_float": false,
+      "weight": 3,
+      "suffix": "Tụ Bảo",
+      "slots": ["ring", "necklace"],
+      "ranges": {
+        "luc": [3, 5],
+        "lam": [4, 7],
+        "tim": [5, 9],
+        "cam": [7, 12],
+        "do": [9, 15]
+      }
+    }
+  }
+}

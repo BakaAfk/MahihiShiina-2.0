@@ -29,6 +29,7 @@
     pets: "Hệ thống Linh Thú Đồng Hành (/pet)",
     casino_pve: "Casino PvE (Blackjack, Slots, Tài Xỉu, Mines...)",
     casino_pvp: "Casino PvP (/tok, Duel, Russian Roulette, Tài Xỉu Pot)",
+    pve_tower: "Trấn Yêu Tháp (PvE RPG & Hung Thú)",
     logging_db: "Lưu Audit Logs vào SQLite (logs.db)",
     logging_discord: "Gửi Embed Logs lên kênh Discord",
     member_counter: "Kênh tự động đếm Online/Offline/Idle/DND",
@@ -306,6 +307,7 @@
       { elId: "ecoAllowedChannelsPicker", path: "ECONOMY_CONFIG.allowed_channel_ids", list: allChannels },
       { elId: "ecoBlockedChannelsPicker", path: "ECONOMY_CONFIG.blocked_channel_ids", list: allChannels },
       { elId: "ecoIgnoredChannelsPicker", path: "ECONOMY_CONFIG.ignored_channel_ids", list: allChannels },
+      { elId: "pveAllowedChannelsPicker", path: "PVE_CONFIG.allowed_channel_ids", list: allChannels },
       { elId: "logIgnoredChannelsPicker", path: "LOGGING_CONFIG.ignored_channel_ids", list: allChannels },
     ];
     for (const picker of channelPickers) {
@@ -370,6 +372,7 @@
       "ECONOMY_CONFIG.allowed_channel_ids": new Set((getNested(state.config, "ECONOMY_CONFIG.allowed_channel_ids") || []).map(String)),
       "ECONOMY_CONFIG.blocked_channel_ids": new Set((getNested(state.config, "ECONOMY_CONFIG.blocked_channel_ids") || []).map(String)),
       "ECONOMY_CONFIG.ignored_channel_ids": new Set((getNested(state.config, "ECONOMY_CONFIG.ignored_channel_ids") || []).map(String)),
+      "PVE_CONFIG.allowed_channel_ids": new Set((getNested(state.config, "PVE_CONFIG.allowed_channel_ids") || []).map(String)),
       "LOGGING_CONFIG.ignored_channel_ids": new Set((getNested(state.config, "LOGGING_CONFIG.ignored_channel_ids") || []).map(String)),
     };
     document.querySelectorAll(".channel-list-cb").forEach((cb) => {

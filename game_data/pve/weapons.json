@@ -1,0 +1,415 @@
+{
+  "two_handed_atk_bonus": 0.12,
+  "school_affinity_atk_bonus": 0.08,
+  "school_family_drop_chance": 0.35,
+  "zone_materials": {
+    "1": { "martial": "Thiết Rỉ", "scholarly": "Mộc Đào" },
+    "2": { "martial": "Hắc Thiết", "scholarly": "Thạch Anh" },
+    "3": { "martial": "Xà Cốt", "scholarly": "Phỉ Thúy" },
+    "4": { "martial": "Hắc Diệu", "scholarly": "Hỏa Ngọc" },
+    "5": { "martial": "Hàn Tinh", "scholarly": "Băng Phách" }
+  },
+  "weapons": {
+    "truong_kiem": {
+      "id": "truong_kiem",
+      "name": "Trường Kiếm",
+      "family": "kiem_tu",
+      "mult": 1.00,
+      "two_handed": false,
+      "material_style": "martial",
+      "traits": { "crit": 3 },
+      "skill": {
+        "id": "kiem_khi_tram",
+        "name": "Kiếm Khí Trảm",
+        "cd": 3,
+        "hits": [1.80],
+        "description": "Chém kiếm khí gây 180% Công."
+      }
+    },
+    "trong_kiem": {
+      "id": "trong_kiem",
+      "name": "Trọng Kiếm",
+      "family": "kiem_tu",
+      "mult": 1.00,
+      "two_handed": true,
+      "material_style": "martial",
+      "traits": { "spd": -6, "cdmg": 10 },
+      "skill": {
+        "id": "khai_son_kiem",
+        "name": "Khai Sơn Kiếm",
+        "cd": 4,
+        "hits": [2.40],
+        "pen": 0.20,
+        "description": "Bổ kiếm gây 240% Công, bỏ qua 20% Thủ."
+      }
+    },
+    "song_kiem": {
+      "id": "song_kiem",
+      "name": "Song Kiếm",
+      "family": "kiem_tu",
+      "mult": 0.90,
+      "two_handed": false,
+      "material_style": "martial",
+      "traits": { "spd": 8, "crit": 5 },
+      "skill": {
+        "id": "song_anh_lien_tram",
+        "name": "Song Ảnh Liên Trảm",
+        "cd": 3,
+        "hits": [0.48, 0.48, 0.48, 0.48],
+        "description": "Chém 4 nhát liên hoàn × 48% Công (tính chí mạng riêng từng nhát)."
+      }
+    },
+    "quyen_sao": {
+      "id": "quyen_sao",
+      "name": "Quyền Sáo",
+      "family": "vo_phu",
+      "mult": 0.90,
+      "two_handed": false,
+      "material_style": "martial",
+      "traits": { "spd": 6, "double_basic_mult": 0.15 },
+      "skill": {
+        "id": "lien_hoan_quyen",
+        "name": "Liên Hoàn Quyền",
+        "cd": 3,
+        "hits": [0.65, 0.65, 0.65],
+        "description": "Đấm 3 cú liên tiếp × 65% Công."
+      }
+    },
+    "truong_con": {
+      "id": "truong_con",
+      "name": "Trường Côn",
+      "family": "vo_phu",
+      "mult": 0.98,
+      "two_handed": false,
+      "material_style": "martial",
+      "traits": {},
+      "skill": {
+        "id": "hoanh_tao_thien_quan",
+        "name": "Hoành Tảo Thiên Quân",
+        "cd": 4,
+        "hits": [1.70],
+        "atk_down": 0.20,
+        "atk_down_turns": 2,
+        "description": "Quét côn gây 170% Công và giảm 20% Công của địch trong 2 lượt."
+      }
+    },
+    "song_chuy": {
+      "id": "song_chuy",
+      "name": "Song Chùy",
+      "family": "vo_phu",
+      "mult": 1.00,
+      "two_handed": true,
+      "material_style": "martial",
+      "traits": { "spd": -8 },
+      "skill": {
+        "id": "chan_dia_chuy",
+        "name": "Chấn Địa Chùy",
+        "cd": 3,
+        "hits": [2.30],
+        "stun": 0.20,
+        "description": "Nện chùy gây 230% Công và 20% cơ hội gây Choáng."
+      }
+    },
+    "truong_thuong": {
+      "id": "truong_thuong",
+      "name": "Trường Thương",
+      "family": "binh_gia",
+      "mult": 1.00,
+      "two_handed": true,
+      "material_style": "martial",
+      "traits": { "pen": 6 },
+      "skill": {
+        "id": "xuyen_van_thuong",
+        "name": "Xuyên Vân Thương",
+        "cd": 3,
+        "hits": [2.00],
+        "pen": 0.40,
+        "description": "Đâm thương gây 200% Công, bỏ qua 40% Thủ."
+      }
+    },
+    "dai_dao": {
+      "id": "dai_dao",
+      "name": "Đại Đao",
+      "family": "binh_gia",
+      "mult": 1.08,
+      "two_handed": false,
+      "material_style": "martial",
+      "traits": { "ls": 4 },
+      "skill": {
+        "id": "hoanh_dao_doat_huyet",
+        "name": "Hoành Đao Đoạt Huyết",
+        "cd": 4,
+        "hits": [2.20],
+        "heal_dmg_pct": 0.30,
+        "description": "Chém đao gây 220% Công và hồi Sinh Lực bằng 30% sát thương gây ra."
+      }
+    },
+    "cuong_cung": {
+      "id": "cuong_cung",
+      "name": "Cường Cung",
+      "family": "binh_gia",
+      "mult": 1.00,
+      "two_handed": true,
+      "material_style": "martial",
+      "traits": { "crit": 5 },
+      "skill": {
+        "id": "xuyen_duong_tien",
+        "name": "Xuyên Dương Tiễn",
+        "cd": 3,
+        "hits": [2.30],
+        "description": "Bắn tiễn gây 230% Công."
+      }
+    },
+    "phu_but": {
+      "id": "phu_but",
+      "name": "Phù Bút",
+      "family": "phu_luc",
+      "mult": 0.95,
+      "two_handed": false,
+      "material_style": "scholarly",
+      "traits": { "skill_dmg_pct": 8 },
+      "skill": {
+        "id": "loi_phu_nhat_but",
+        "name": "Lôi Phù Nhất Bút",
+        "cd": 4,
+        "hits": [2.20],
+        "pen": 0.25,
+        "description": "Họa bùa sét gây 220% Công, bỏ qua 25% Thủ."
+      }
+    },
+    "phat_tran": {
+      "id": "phat_tran",
+      "name": "Phất Trần",
+      "family": "phu_luc",
+      "mult": 0.95,
+      "two_handed": false,
+      "material_style": "scholarly",
+      "traits": {},
+      "skill": {
+        "id": "phat_van_tu",
+        "name": "Phất Vân Tụ",
+        "cd": 4,
+        "hits": [2.00],
+        "spd_down": 20,
+        "spd_down_turns": 2,
+        "cleanse_one": true,
+        "description": "Quét phất trần gây 200% Công, giảm 20 Tốc địch 2 lượt và giải 1 hiệu ứng xấu trên mình."
+      }
+    },
+    "gioi_xich": {
+      "id": "gioi_xich",
+      "name": "Giới Xích",
+      "family": "nho_gia",
+      "mult": 1.00,
+      "two_handed": false,
+      "material_style": "scholarly",
+      "traits": {},
+      "skill": {
+        "id": "gioi_xich_ran",
+        "name": "Giới Xích Răn",
+        "cd": 4,
+        "hits": [2.00],
+        "atk_down": 0.15,
+        "atk_down_turns": 2,
+        "description": "Gõ thước răn dạy gây 200% Công và giảm 15% Công địch trong 2 lượt."
+      }
+    },
+    "chiet_phien": {
+      "id": "chiet_phien",
+      "name": "Chiết Phiến",
+      "family": "nho_gia",
+      "mult": 0.95,
+      "two_handed": false,
+      "material_style": "scholarly",
+      "traits": { "spd": 6 },
+      "skill": {
+        "id": "phien_phong",
+        "name": "Phiến Phong",
+        "cd": 4,
+        "hits": [0.65, 0.65, 0.65],
+        "spd_down": 15,
+        "spd_down_turns": 2,
+        "description": "Quạt gió 3 luồng × 65% Công và giảm 15 Tốc địch trong 2 lượt."
+      }
+    },
+    "co_cam": {
+      "id": "co_cam",
+      "name": "Cổ Cầm",
+      "family": "nho_gia",
+      "mult": 0.92,
+      "two_handed": true,
+      "material_style": "scholarly",
+      "traits": {},
+      "skill": {
+        "id": "thanh_tam_khuc",
+        "name": "Thanh Tâm Khúc",
+        "cd": 4,
+        "hits": [1.40],
+        "pen": 1.00,
+        "heal_hp_pct": 0.12,
+        "description": "Gảy khúc thanh âm gây 140% Công bỏ qua 100% Thủ và hồi 12% Sinh Lực."
+      }
+    },
+    "co_quan_no": {
+      "id": "co_quan_no",
+      "name": "Cơ Quan Nỏ",
+      "family": "mac_gia",
+      "mult": 0.95,
+      "two_handed": false,
+      "material_style": "martial",
+      "traits": { "spd": 4 },
+      "skill": {
+        "id": "lien_no",
+        "name": "Liên Nỗ",
+        "cd": 4,
+        "hits": [0.45, 0.45, 0.45, 0.45, 0.45],
+        "description": "Bắn liên hoàn 5 mũi tên × 45% Công."
+      }
+    },
+    "thiet_phi_trao": {
+      "id": "thiet_phi_trao",
+      "name": "Thiết Phi Trảo",
+      "family": "mac_gia",
+      "mult": 0.95,
+      "two_handed": false,
+      "material_style": "martial",
+      "traits": {},
+      "skill": {
+        "id": "cau_hon_trao",
+        "name": "Câu Hồn Trảo",
+        "cd": 3,
+        "hits": [1.80],
+        "gauge_pull": 200,
+        "description": "Phóng trảo gây 180% Công và kéo lùi thanh hành động địch 200 điểm."
+      }
+    }
+  },
+  "offhands": {
+    "ho_thuan": {
+      "id": "ho_thuan",
+      "name": "Hộ Thuẫn",
+      "material_style": "martial",
+      "role": "defense",
+      "skill": {
+        "id": "cu_thuan",
+        "name": "Cử Thuẫn",
+        "cd": 5,
+        "type": "shield",
+        "shield_hp_pct": 0.28,
+        "description": "Giơ khiên tạo lá chắn bằng 28% Sinh Lực tối đa."
+      }
+    },
+    "duong_kiem_ho_lo": {
+      "id": "duong_kiem_ho_lo",
+      "name": "Dưỡng Kiếm Hồ Lô",
+      "material_style": "martial",
+      "role": "defense",
+      "skill": {
+        "id": "tuy_am",
+        "name": "Túy Ẩm",
+        "cd": 5,
+        "type": "heal",
+        "heal_hp_pct": 0.18,
+        "atk_up": 0.15,
+        "atk_up_turns": 2,
+        "description": "Uống rượu linh lực hồi 18% Sinh Lực và +15% Công trong 2 lượt."
+      }
+    },
+    "phu_hap": {
+      "id": "phu_hap",
+      "name": "Phù Hạp",
+      "material_style": "scholarly",
+      "role": "offense",
+      "skill": {
+        "id": "tan_phu",
+        "name": "Tán Phù",
+        "cd": 4,
+        "type": "dmg",
+        "hits": [0.50, 0.50, 0.50],
+        "burn_atk_pct": 0.15,
+        "burn_turns": 2,
+        "description": "Phóng 3 lá hỏa phù × 50% Công và gây Bỏng 15% Công × 2 lượt."
+      }
+    },
+    "phap_an": {
+      "id": "phap_an",
+      "name": "Pháp Ấn",
+      "material_style": "scholarly",
+      "role": "offense",
+      "skill": {
+        "id": "tran_son_an",
+        "name": "Trấn Sơn Ấn",
+        "cd": 5,
+        "type": "stun",
+        "hits": [1.20],
+        "stun": 0.40,
+        "description": "Giáng ấn gây 120% Công và 40% cơ hội gây Choáng."
+      }
+    },
+    "bat_quai_kinh": {
+      "id": "bat_quai_kinh",
+      "name": "Bát Quái Kính",
+      "material_style": "scholarly",
+      "role": "defense",
+      "skill": {
+        "id": "phan_chieu",
+        "name": "Phản Chiếu",
+        "cd": 5,
+        "type": "reflect",
+        "reflect_pct": 0.50,
+        "reflect_turns": 2,
+        "description": "Trong 2 lượt phản chiếu 50% sát thương nhận được."
+      }
+    },
+    "nhiep_hon_linh": {
+      "id": "nhiep_hon_linh",
+      "name": "Nhiếp Hồn Linh",
+      "material_style": "scholarly",
+      "role": "offense",
+      "skill": {
+        "id": "nhiep_hon",
+        "name": "Nhiếp Hồn",
+        "cd": 4,
+        "type": "debuff",
+        "hits": [1.00],
+        "atk_down": 0.20,
+        "spd_down": 15,
+        "turns": 2,
+        "description": "Rung chuông gây 100% Công, giảm 20% Công và 15 Tốc địch trong 2 lượt."
+      }
+    },
+    "khoi_loi_ti": {
+      "id": "khoi_loi_ti",
+      "name": "Khôi Lỗi Ti",
+      "material_style": "martial",
+      "role": "offense",
+      "skill": {
+        "id": "khoi_khoi_loi",
+        "name": "Khởi Khôi Lỗi",
+        "cd": 6,
+        "type": "puppet",
+        "puppet_hp_pct": 0.25,
+        "puppet_atk_pct": 0.60,
+        "puppet_share": 0.20,
+        "puppet_turns": 3,
+        "boost_existing_atk_pct": 0.15,
+        "description": "Gọi Khôi Lỗi phụ 3 lượt (25% SL, 60% Công, gánh 20%). Nếu đã có Khôi Lỗi thì tăng thêm +15% Công cho nó."
+      }
+    },
+    "nhu_y": {
+      "id": "nhu_y",
+      "name": "Như Ý",
+      "material_style": "scholarly",
+      "role": "cleanse",
+      "skill": {
+        "id": "nhu_y_ho_than",
+        "name": "Như Ý Hộ Thân",
+        "cd": 5,
+        "type": "cleanse",
+        "cleanse_all": true,
+        "cc_immune_turns": 2,
+        "description": "Giải toàn bộ hiệu ứng xấu trên bản thân và miễn khống chế trong 2 lượt."
+      }
+    }
+  }
+}
