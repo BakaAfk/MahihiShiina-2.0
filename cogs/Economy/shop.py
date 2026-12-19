@@ -751,7 +751,10 @@ class ShopCommands(commands.Cog):
             mods = {}
             if config.is_feature_enabled("cultivation", True):
                 mods = await asyncio.to_thread(self.db.get_destiny_modifiers, gid, uid)
-            work_cd = command_cooldown_seconds("work", mods)
+            story_mods = None
+            if config.is_feature_enabled("stories", True):
+                story_mods = await asyncio.to_thread(self.db.get_story_modifiers, gid, uid)
+            work_cd = command_cooldown_seconds("work", mods, story_mods=story_mods)
             now_ts = int(time.time())
             if wallet["last_work_ts"] <= 0 or (now_ts - wallet["last_work_ts"]) >= work_cd:
                 await send_error(inter, "Lệnh `/work` của bạn hiện đang **sẵn sàng** rồi, không cần tốn Cà Phê Tăng Ca!")

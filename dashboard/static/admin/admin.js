@@ -26,6 +26,7 @@
     economy: "Hệ thống Economy (Activity Rewards & Ví)",
     casino_pve: "Casino PvE (Blackjack, Slots, Tài Xỉu, Mines...)",
     casino_pvp: "Casino PvP (/tok, Duel, Russian Roulette, Tài Xỉu Pot)",
+    stories: "Hệ thống Câu Chuyện ẩn (ORV /story)",
     logging_db: "Lưu Audit Logs vào SQLite (logs.db)",
     logging_discord: "Gửi Embed Logs lên kênh Discord",
     member_counter: "Kênh tự động đếm Online/Offline/Idle/DND",

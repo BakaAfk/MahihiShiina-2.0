@@ -11,6 +11,7 @@ import disnake
 from disnake.ext import commands
 
 import config
+from cogs.Economy.stories import announce_story_unlocks
 from utils.audit_logger import emit_log
 from utils.economy_db import (
     CooldownError,
@@ -32,6 +33,7 @@ from utils.pathway_data import (
     get_pathway_def,
     make_digestion_bar,
 )
+from utils.story_data import STORY_ORDER
 from utils.ui import (
     EmbedPaginatorView,
     Theme,
@@ -723,6 +725,15 @@ class EconomyCommands(commands.Cog):
                 ),
                 inline=True,
             )
+        if config.is_feature_enabled("stories", True):
+            story_mods = await asyncio.to_thread(self.db.get_story_modifiers, inter.guild.id, target.id)
+            if int(story_mods.get("unlocked_count", 0) or 0) > 0:
+                highest_label = str(story_mods.get("highest_tier_label") or "Lịch Sử")
+                story_txt = (
+                    f"**{story_mods['unlocked_count']}/{len(STORY_ORDER)}** Câu Chuyện\n"
+                    f"Cao nhất: **[{highest_label}]** • Điểm: `{story_mods.get('total_score', 0)}`"
+                )
+                embed.add_field(name="Câu Chuyện (/story)", value=story_txt, inline=True)
         cccd_loan = await asyncio.to_thread(self.db.get_cccd_loan, inter.guild.id, target.id)
         if cccd_loan is not None:
             lender_note = (
@@ -828,7 +839,13 @@ class EconomyCommands(commands.Cog):
         eco_cfg = config.get_setting("ECONOMY_CONFIG", {}) or {}
         pathway_cfg = config.get_setting("PATHWAY_CONFIG", {}) or {}
         cult_on = config.is_feature_enabled("cultivation", True)
+        stories_on = config.is_feature_enabled("stories", True)
         mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, inter.author.id) if cult_on else {}
+        story_mods = (
+            await asyncio.to_thread(self.db.get_story_modifiers, inter.guild.id, inter.author.id)
+            if stories_on
+            else {}
+        )
         pathway_prof = await asyncio.to_thread(self.db.get_pathway_profile, inter.guild.id, inter.author.id)
         seq_info = pathway_prof["seq_info"]
         jdef = get_job_def(pathway_prof["job_id"])
@@ -836,10 +853,14 @@ class EconomyCommands(commands.Cog):
         w_min = int(eco_cfg.get("work_min", 80))
         w_max = int(eco_cfg.get("work_max", 180))
         cd_red = int(mods.get("work_cd_reduce_pct", 0)) if cult_on else 0
-        cd = command_cooldown_seconds("work", mods)
+        story_cd_min = int(story_mods.get("work_cd_reduce_min", 0)) if stories_on else 0
+        cd = command_cooldown_seconds("work", mods, story_mods=story_mods if stories_on else None)
         raw_reward = random.randint(min(w_min, w_max), max(w_min, w_max))
         w_pct = int(mods.get("work_reward_pct", 0)) + int(seq_info.get("work_bonus_pct", 0))
         reward = max(1, int(round(raw_reward * (1.0 + w_pct / 100.0))))
+        story_work_pct = int(story_mods.get("work_reward_pct", 0)) if stories_on else 0
+        if story_work_pct > 0:
+            reward = max(1, int(round(reward * (1.0 + story_work_pct / 100.0))))
         job = random.choice(jdef.work_scenarios) if jdef is not None else random.choice(WORK_SCENARIOS)
 
         try:
@@ -850,9 +871,15 @@ class EconomyCommands(commands.Cog):
                 reward=reward,
                 cooldown_sec=cd,
                 job_title=job,
+                raw_reward=raw_reward,
             )
         except CooldownError as exc:
-            cd_note = f" *(đã áp dụng Khí Vận -{cd_red}%)*" if cd_red > 0 else ""
+            cd_parts: list[str] = []
+            if story_cd_min > 0:
+                cd_parts.append(f"Câu Chuyện -{story_cd_min}p")
+            if cd_red > 0:
+                cd_parts.append(f"Khí Vận -{cd_red}%")
+            cd_note = f" *(đã áp dụng {' • '.join(cd_parts)})*" if cd_parts else ""
             await inter.response.send_message(
                 embed=warning_embed(
                     "Đang trong thời gian nghỉ",
@@ -893,15 +920,25 @@ class EconomyCommands(commands.Cog):
             if res.get("garnished", 0) > 0
             else ""
         )
+        story_note = (
+            f"\nHiệu ứng Câu Chuyện: **+{story_work_pct}%** thưởng `/work`."
+            if story_work_pct > 0
+            else ""
+        )
         job_tip = "\n*Mẹo: Dùng `/pathway job` để chọn nghề nghiệp của riêng bạn.*" if jdef is None else ""
 
         embed = success_embed(
             "Hoàn thành công việc",
-            f"{job_prefix}Bạn đã hoàn thành việc **{job}** và nhận được **+{fmt_coins(res['reward'])}**.{exp_note}{garnish_note}{job_tip}",
+            f"{job_prefix}Bạn đã hoàn thành việc **{job}** và nhận được **+{fmt_coins(res['reward'])}**.{story_note}{exp_note}{garnish_note}{job_tip}",
             author=inter.author,
             requester=inter.author,
         )
-        work_cd_suffix = f" *({format_duration(cd)} • Khí Vận -{cd_red}%)*" if cd_red > 0 else f" *({format_duration(cd)})*"
+        cd_tags: list[str] = [format_duration(cd)]
+        if story_cd_min > 0:
+            cd_tags.append(f"Câu Chuyện -{story_cd_min}p")
+        if cd_red > 0:
+            cd_tags.append(f"Khí Vận -{cd_red}%")
+        work_cd_suffix = f" *({' • '.join(cd_tags)})*"
         embed.add_field(name="Ví hiện tại", value=f"**{fmt_coins(res['balance'])}**", inline=True)
         embed.add_field(name="Lần làm việc tiếp theo", value=f"<t:{res['next_work_ts']}:R>{work_cd_suffix}", inline=True)
         await inter.response.send_message(embed=embed)
@@ -956,6 +993,17 @@ class EconomyCommands(commands.Cog):
                 await inter.followup.send(embed=secret_embed, view=view, ephemeral=True)
             else:
                 await inter.followup.send(embed=secret_embed, ephemeral=True)
+
+        story_unlocks = res.get("story_unlocks") or []
+        if stories_on and story_unlocks:
+            await announce_story_unlocks(
+                self.bot,
+                inter.channel,
+                inter.guild.id,
+                inter.author,
+                story_unlocks,
+                source="work",
+            )
 
         cult_cog = self.bot.get_cog("CultivationCommands")
         if cult_cog is not None and hasattr(cult_cog, "maybe_trigger_ky_ngo"):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field
 import time
+from types import SimpleNamespace
 from typing import Any
 
 import disnake
@@ -12,6 +13,7 @@ from disnake.ext import commands, tasks
 
 import config
 from cogs.Casino.game_logic import apply_house_rake, evaluate_taixiu, roll_taixiu
+from cogs.Economy.stories import announce_story_unlocks
 from utils.economy_db import EconomyError, fmt_coins, get_economy_db
 from utils.ui import Theme, make_embed, send_error, warning_embed
 
@@ -697,7 +699,8 @@ class TaiXiuLive(commands.Cog):
                             round_no=table.round_no,
                         )
 
-            # Settle PvE individual bets (with auto-insurance on loss)
+            # Settle PvE individual bets (with auto-insurance and Story effects)
+            pending_story_unlocks: dict[int, tuple[str, list[dict[str, Any]]]] = {}
             for b in table.pve_bets:
                 pay, won, _ = evaluate_taixiu(dice, b["choice"], b["amount"])
                 res = await asyncio.to_thread(
@@ -711,10 +714,30 @@ class TaiXiuLive(commands.Cog):
                     source="taixiu_pve",
                     round_no=table.round_no,
                 )
+                story_win_bonus = int(res.get("story_win_bonus", 0) or 0)
                 if won:
-                    winner_notes.append(f"PvE ({b['choice']}): **{b['name']}** nhận **{fmt_coins(pay)}**")
-                elif res.get("insurance_refund", 0) > 0:
-                    winner_notes.append(f"BH ({b['name']}): hoàn **{fmt_coins(res['insurance_refund'])}**")
+                    bonus_txt = f" (+{fmt_coins(story_win_bonus)} Câu Chuyện)" if story_win_bonus > 0 else ""
+                    winner_notes.append(f"PvE ({b['choice']}): **{b['name']}** nhận **{fmt_coins(pay)}**{bonus_txt}")
+                else:
+                    story_loss_save = int(res.get("story_loss_save", 0) or 0)
+                    story_cashback = int(res.get("story_cashback", 0) or 0)
+                    story_loss_parts: list[str] = []
+                    if story_loss_save > 0:
+                        story_loss_parts.append(f"miễn thua **{fmt_coins(story_loss_save)}**")
+                    if story_cashback > 0:
+                        story_loss_parts.append(f"hoàn **{fmt_coins(story_cashback)}**")
+                    if story_loss_parts:
+                        winner_notes.append(f"Câu Chuyện ({b['name']}): " + ", ".join(story_loss_parts))
+                    ins_refund = int(res.get("insurance_refund", 0) or 0)
+                    if ins_refund > 0:
+                        winner_notes.append(f"BH ({b['name']}): hoàn **{fmt_coins(ins_refund)}**")
+                unlocks = res.get("story_unlocks") or []
+                if unlocks:
+                    entry = pending_story_unlocks.get(b["user_id"])
+                    if entry is None:
+                        pending_story_unlocks[b["user_id"]] = (b["name"], list(unlocks))
+                    else:
+                        entry[1].extend(unlocks)
 
             if is_triple:
                 res_badge = f"🟡 BỘ BA `[{d1}-{d2}-{d3}]` ({total})"
@@ -742,6 +765,44 @@ class TaiXiuLive(commands.Cog):
                     await msg.edit(embed=res_emb, view=TaiXiuTableView(self, table.guild_id, betting_open=False))
                 except (disnake.Forbidden, disnake.HTTPException):
                     pass
+
+            if pending_story_unlocks:
+                announce_channel = getattr(msg, "channel", None) if msg is not None else None
+                if announce_channel is None and table.channel_id and self.bot is not None:
+                    get_channel = getattr(self.bot, "get_channel", None)
+                    if callable(get_channel):
+                        announce_channel = get_channel(table.channel_id)
+                guild = (
+                    self.bot.get_guild(table.guild_id)
+                    if self.bot is not None and callable(getattr(self.bot, "get_guild", None))
+                    else None
+                )
+                get_user = getattr(self.bot, "get_user", None) if self.bot is not None else None
+                for uid, (display_name, unlocks) in pending_story_unlocks.items():
+                    member_obj = (
+                        guild.get_member(uid)
+                        if guild is not None and callable(getattr(guild, "get_member", None))
+                        else None
+                    )
+                    if member_obj is None and callable(get_user):
+                        member_obj = get_user(uid)
+                    if member_obj is None:
+                        member_obj = SimpleNamespace(
+                            id=uid,
+                            display_name=display_name,
+                            mention=f"<@{uid}>",
+                            display_avatar=SimpleNamespace(url=None),
+                        )
+                    await announce_story_unlocks(
+                        self.bot,
+                        announce_channel,
+                        table.guild_id,
+                        member_obj,
+                        unlocks,
+                        source="taixiu_pve",
+                    )
+
+            if is_recently_active and msg is not None:
                 await asyncio.sleep(5.0)
 
             # Advance to next 24/7 round
