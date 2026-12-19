@@ -1,4 +1,4 @@
-"""Lệnh `/hungthu` (`/ht`) & vòng lặp tự động triệu hồi / chốt thưởng Hung Thú Giáng Thế (World Boss server)."""
+"""Nhóm lệnh `/hungthu` (`xem`, `tancong`, `muave`, `thongke`) & vòng lặp tự động triệu hồi / chốt thưởng Hung Thú Giáng Thế."""
 
 from __future__ import annotations
 
@@ -159,19 +159,19 @@ class RaidPersistentView(disnake.ui.View):
 
     @disnake.ui.button(label="Tấn công Hung Thú", style=disnake.ButtonStyle.danger, custom_id="pve:raid:attack")
     async def attack_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
-        await self.cog.handle_attack(interaction, None)
+        await self.cog.handle_attack(interaction, None, from_button=True)
 
     @disnake.ui.button(label="Mua thêm vé (+1)", style=disnake.ButtonStyle.primary, custom_id="pve:raid:buy_ticket")
     async def buy_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
-        await self.cog.handle_buy_ticket(interaction, None)
+        await self.cog.handle_buy_ticket(interaction, None, from_button=True)
 
     @disnake.ui.button(label="Đóng góp của tôi", style=disnake.ButtonStyle.secondary, custom_id="pve:raid:my_stats")
     async def stats_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
-        await self.cog.handle_my_stats(interaction, None)
+        await self.cog.handle_my_stats(interaction, None, from_button=True)
 
     @disnake.ui.button(label="Cơ chế Phase", style=disnake.ButtonStyle.secondary, custom_id="pve:raid:mechanics")
     async def mech_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
-        await self.cog.handle_mechanics(interaction, None)
+        await self.cog.handle_mechanics(interaction, None, from_button=True)
 
 
 class RaidPersonalView(disnake.ui.View):
@@ -184,19 +184,19 @@ class RaidPersonalView(disnake.ui.View):
 
     @disnake.ui.button(label="Tấn công Hung Thú", style=disnake.ButtonStyle.danger)
     async def attack_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
-        await self.cog.handle_attack(interaction, self.raid_id)
+        await self.cog.handle_attack(interaction, self.raid_id, from_button=True)
 
     @disnake.ui.button(label="Mua thêm vé (+1)", style=disnake.ButtonStyle.primary)
     async def buy_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
-        await self.cog.handle_buy_ticket(interaction, self.raid_id)
+        await self.cog.handle_buy_ticket(interaction, self.raid_id, from_button=True)
 
     @disnake.ui.button(label="Đóng góp của tôi", style=disnake.ButtonStyle.secondary)
     async def stats_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
-        await self.cog.handle_my_stats(interaction, self.raid_id)
+        await self.cog.handle_my_stats(interaction, self.raid_id, from_button=True)
 
     @disnake.ui.button(label="Cơ chế Phase", style=disnake.ButtonStyle.secondary)
     async def mech_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
-        await self.cog.handle_mechanics(interaction, self.raid_id)
+        await self.cog.handle_mechanics(interaction, self.raid_id, from_button=True)
 
 
 class PveRaid(commands.Cog):
@@ -261,7 +261,7 @@ class PveRaid(commands.Cog):
             logger.exception("Lỗi khi triệu hồi Hung Thú hằng ngày")
 
     async def announce_spawned_raid(self, guild: disnake.Guild, channel: Any, raid_id: int) -> None:
-        overview = await asyncio.to_thread(self.pve_db.get_current_raid_overview, guild.id)
+        overview = await asyncio.to_thread(self.pve_db.get_current_raid_overview, guild.id, raid_id=raid_id)
         if not overview:
             return
         embed = await build_raid_public_embed(self.bot, guild, overview)
@@ -283,7 +283,7 @@ class PveRaid(commands.Cog):
         ch = guild.get_channel(int(raid["channel_id"])) or self.bot.get_channel(int(raid["channel_id"]))
         if ch is None:
             return
-        overview = await asyncio.to_thread(self.pve_db.get_current_raid_overview, guild.id)
+        overview = await asyncio.to_thread(self.pve_db.get_current_raid_overview, guild.id, raid_id=rid)
         if not overview:
             return
 
@@ -360,24 +360,63 @@ class PveRaid(commands.Cog):
                         )
         return summary
 
-    async def _resolve_button_raid_id(self, inter: Any, explicit_raid_id: int | None) -> int | None:
-        """Xác thực đúng kỳ Hung Thú của nút đang bấm (qua `explicit_raid_id` hoặc `interaction.message.id`)."""
+    @staticmethod
+    def _is_button_interaction(inter: Any, from_button: bool | None) -> bool:
+        if from_button is not None:
+            return bool(from_button)
+        if isinstance(inter, disnake.MessageInteraction):
+            return True
+        msg = getattr(inter, "message", None)
+        msg_id = getattr(msg, "id", None) if msg is not None else None
+        return isinstance(msg_id, int) or (isinstance(msg_id, str) and msg_id.isdigit())
+
+    async def _resolve_button_raid_id(
+        self,
+        inter: Any,
+        explicit_raid_id: int | None,
+        *,
+        from_button: bool | None = None,
+    ) -> tuple[int | None, bool]:
+        """Xác thực đúng kỳ Hung Thú cho interaction.
+
+        Trả về `(raid_id, valid)`:
+        - Với slash command (`is_button=False`): cho phép `raid_id=None` để tự tìm kỳ đang hoạt động mới nhất.
+        - Với button interaction (`is_button=True`): bắt buộc xác thực được `explicit_raid_id` hoặc `message_id` trong DB;
+          nếu không tìm thấy thì trả `(None, False)` để từ chối thay vì fallback nhầm sang kỳ Hung Thú khác.
+        """
         if explicit_raid_id is not None:
-            return int(explicit_raid_id)
+            return int(explicit_raid_id), True
+
+        is_button = self._is_button_interaction(inter, from_button)
+        if not is_button:
+            return None, True
+
         guild = getattr(inter, "guild", None)
         msg = getattr(inter, "message", None)
-        msg_id = getattr(msg, "id", None)
-        if guild is not None and msg_id:
+        msg_id = getattr(msg, "id", None) if msg is not None else None
+        if guild is not None and (isinstance(msg_id, int) or (isinstance(msg_id, str) and msg_id.isdigit())):
             bound = await asyncio.to_thread(self.pve_db.get_raid_by_message, guild.id, msg_id)
             if bound is not None:
-                return int(bound["id"])
-        return None
+                return int(bound["id"]), True
+        return None, False
 
-    async def handle_my_stats(self, interaction: Any, raid_id: int | None = None) -> None:
+    async def handle_my_stats(
+        self,
+        interaction: Any,
+        raid_id: int | None = None,
+        *,
+        from_button: bool | None = None,
+    ) -> None:
         if interaction.guild is None:
             await send_error(interaction, "Chỉ dùng được trong server.")
             return
-        resolved_rid = await self._resolve_button_raid_id(interaction, raid_id)
+        resolved_rid, valid = await self._resolve_button_raid_id(interaction, raid_id, from_button=from_button)
+        if not valid:
+            await send_error(
+                interaction,
+                "Bảng Hung Thú này không còn liên kết với kỳ dữ liệu nào. Hãy dùng `/hungthu xem` hoặc `/hungthu thongke`.",
+            )
+            return
         overview = await asyncio.to_thread(
             self.pve_db.get_current_raid_overview,
             interaction.guild.id,
@@ -401,11 +440,23 @@ class PveRaid(commands.Cog):
             ephemeral=True,
         )
 
-    async def handle_mechanics(self, interaction: Any, raid_id: int | None = None) -> None:
+    async def handle_mechanics(
+        self,
+        interaction: Any,
+        raid_id: int | None = None,
+        *,
+        from_button: bool | None = None,
+    ) -> None:
         if interaction.guild is None:
             await send_error(interaction, "Chỉ dùng được trong server.")
             return
-        resolved_rid = await self._resolve_button_raid_id(interaction, raid_id)
+        resolved_rid, valid = await self._resolve_button_raid_id(interaction, raid_id, from_button=from_button)
+        if not valid:
+            await send_error(
+                interaction,
+                "Bảng Hung Thú này không còn liên kết với kỳ dữ liệu nào. Hãy dùng `/hungthu xem` để mở bảng mới nhất.",
+            )
+            return
         overview = await asyncio.to_thread(
             self.pve_db.get_current_raid_overview,
             interaction.guild.id,
@@ -425,13 +476,25 @@ class PveRaid(commands.Cog):
             ephemeral=True,
         )
 
-    async def handle_attack(self, inter: Any, raid_id: int | None = None) -> None:
+    async def handle_attack(
+        self,
+        inter: Any,
+        raid_id: int | None = None,
+        *,
+        from_button: bool | None = None,
+    ) -> None:
         if not await ensure_pve_access(inter):
+            return
+        resolved_rid, valid = await self._resolve_button_raid_id(inter, raid_id, from_button=from_button)
+        if not valid:
+            await send_error(
+                inter,
+                "Nút bấm này không xác thực được kỳ Hung Thú tương ứng. Hãy dùng `/hungthu xem` hoặc `/hungthu tancong`.",
+            )
             return
         if not await record_and_gate_captcha(inter, self.bot, ephemeral=True):
             return
 
-        resolved_rid = await self._resolve_button_raid_id(inter, raid_id)
         lock = get_pve_user_lock(inter.guild.id, inter.author.id)
         async with lock:
             try:
@@ -467,10 +530,22 @@ class PveRaid(commands.Cog):
         else:
             await self._maybe_refresh_public_raid_message(inter.guild, raid, force=False)
 
-    async def handle_buy_ticket(self, inter: Any, raid_id: int | None = None) -> None:
+    async def handle_buy_ticket(
+        self,
+        inter: Any,
+        raid_id: int | None = None,
+        *,
+        from_button: bool | None = None,
+    ) -> None:
         if not await ensure_pve_access(inter):
             return
-        resolved_rid = await self._resolve_button_raid_id(inter, raid_id)
+        resolved_rid, valid = await self._resolve_button_raid_id(inter, raid_id, from_button=from_button)
+        if not valid:
+            await send_error(
+                inter,
+                "Nút bấm này không xác thực được kỳ Hung Thú tương ứng. Hãy dùng `/hungthu xem` hoặc `/hungthu muave`.",
+            )
+            return
         lock = get_pve_user_lock(inter.guild.id, inter.author.id)
         async with lock:
             try:
@@ -531,17 +606,17 @@ class PveRaid(commands.Cog):
 
     @hungthu.sub_command(name="tancong", description="Xuất chiến tấn công Hung Thú đang hoạt động (tốn 1 vé)")
     async def hungthu_tancong(self, inter: disnake.ApplicationCommandInteraction):
-        await self.handle_attack(inter, None)
+        await self.handle_attack(inter, None, from_button=False)
 
     @hungthu.sub_command(name="muave", description="Mua thêm +1 vé tấn công Hung Thú bằng Shiina Coin (tối đa 2 vé/kỳ)")
     async def hungthu_muave(self, inter: disnake.ApplicationCommandInteraction):
-        await self.handle_buy_ticket(inter, None)
+        await self.handle_buy_ticket(inter, None, from_button=False)
 
     @hungthu.sub_command(name="thongke", description="Xem sát thương đóng góp cá nhân và số vé còn lại của kỳ Hung Thú hiện tại")
     async def hungthu_thongke(self, inter: disnake.ApplicationCommandInteraction):
         if not await ensure_pve_access(inter, check_jail=False):
             return
-        await self.handle_my_stats(inter, None)
+        await self.handle_my_stats(inter, None, from_button=False)
 
 
 def setup(bot: commands.Bot):

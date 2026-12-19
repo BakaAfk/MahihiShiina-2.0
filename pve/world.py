@@ -56,7 +56,7 @@ def compute_tower_progress_after_hunt(
 
     - Tầng thường (không phải tầng 5/10): thắng đủ 3 lần Săn Yêu ở tầng cao nhất sẽ mở tầng kế tiếp.
     - Tầng boss (5, 10, ...): vẫn cho phép Săn Yêu quái thường ở tầng đó, nhưng muốn mở tầng kế tiếp
-      bắt buộc phải đánh bại boss qua `/khieuchien` (SPEC §6.5).
+      bắt buộc phải đánh bại boss qua `/pve khieuchien` (SPEC §6.5).
     """
     gd = get_game_data()
     max_f = int(gd.zones_cfg["max_floor"])

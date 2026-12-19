@@ -39,10 +39,6 @@ COMMAND_ALIASES: dict[str, list[str]] = {
     "blackjack": ["bj"],
     "coinflip": ["cf"],
     "russian_roulette": ["rr"],
-    "nhanvat": ["nv"],
-    "sanyeu": ["sy"],
-    "khieuchien": ["kc"],
-    "hungthu": ["ht"],
 }
 
 ALIAS_TO_PRIMARY: dict[str, str] = {

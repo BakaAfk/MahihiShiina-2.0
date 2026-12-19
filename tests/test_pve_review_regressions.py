@@ -712,6 +712,173 @@ class TestPveReviewRegressions(unittest.TestCase):
         doubled_sc = preview_enhance(weapon, cost_mult=2.0).sc_cost
         self.assertEqual(doubled_sc, base_sc * 2)
 
+    # --- Review vòng 3 / Post-merge hotfix regressions ---
+
+    def test_p1_unbound_raid_button_rejected_while_slash_command_allowed(self):
+        """Button có message_id không tồn tại trong DB phải bị từ chối (không trừ tiền/đánh nhầm kỳ mới), còn slash command vẫn hoạt động."""
+        from cogs.PvE.raid import PveRaid
+
+        async def _run():
+            self.pve_db.choose_initial_school(self.gid, self.uid, "kiem_tu")
+            self.eco_db.credit(self.gid, self.uid, 100_000, tx_type="test", source="test_seed")
+            bal_before = self.eco_db.get_wallet(self.gid, self.uid)["balance"]
+
+            raid = self.pve_db.spawn_daily_raid_if_needed(self.gid, channel_id=555, force=True)
+            self.pve_db.bind_raid_message(raid["id"], 555, 22222)
+            hp_before = raid["hp"]
+
+            raid_cog = PveRaid(MagicMock())
+            raid_cog.pve_db = self.pve_db
+
+            # 1. Nút từ tin nhắn không có trong DB (message_id = 11111) -> từ chối mọi thao tác
+            for handler in (
+                raid_cog.handle_buy_ticket,
+                raid_cog.handle_attack,
+                raid_cog.handle_my_stats,
+                raid_cog.handle_mechanics,
+            ):
+                inter_unbound = _make_strict_disnake_interaction(self.gid, self.uid)
+                inter_unbound.message = MagicMock(id=11111)
+                await handler(inter_unbound, None)
+
+            ov_after_btn = self.pve_db.get_current_raid_overview(self.gid, self.uid)
+            self.assertEqual(ov_after_btn["raid"]["hp"], hp_before)
+            self.assertEqual(ov_after_btn["user_status"]["hits"], 0)
+            self.assertEqual(ov_after_btn["user_status"]["tickets_bought"], 0)
+            self.assertEqual(self.eco_db.get_wallet(self.gid, self.uid)["balance"], bal_before)
+
+            # 2. Slash command /hungthu muave và /hungthu tancong vẫn tự tìm kỳ đang hoạt động
+            inter_slash_buy = _make_strict_disnake_interaction(self.gid, self.uid)
+            inter_slash_buy.message = None
+            await raid_cog.hungthu_muave.callback(raid_cog, inter_slash_buy)
+
+            inter_slash_atk = _make_strict_disnake_interaction(self.gid, self.uid)
+            inter_slash_atk.message = None
+            inter_slash_atk.guild.get_channel.return_value = None
+            raid_cog.bot.get_channel.return_value = None
+            await raid_cog.hungthu_tancong.callback(raid_cog, inter_slash_atk)
+
+            ov_after_slash = self.pve_db.get_current_raid_overview(self.gid, self.uid)
+            self.assertEqual(ov_after_slash["user_status"]["tickets_bought"], 1)
+            self.assertEqual(ov_after_slash["user_status"]["hits"], 1)
+            self.assertLess(ov_after_slash["raid"]["hp"], hp_before)
+
+        asyncio.run(_run())
+
+    def test_p2_boss_stamina_refund_uses_session_paid_cost_and_runtime_pct(self):
+        """Đổi boss_cost giữa trận không được hoàn vượt chi phí lúc mở phiên; Embed hiển thị đúng refund_pct runtime."""
+        from cogs.PvE.boss import build_boss_battle_embed
+
+        self.pve_db.choose_initial_school(self.gid, self.uid, "kiem_tu")
+        with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
+            conn.execute(
+                "UPDATE pve_characters SET tower_floor = 5, stamina = 120, stamina_ts = ? WHERE guild_id = ? AND user_id = ?",
+                (int(time.time()), str(self.gid), str(self.uid)),
+            )
+
+        self._set_cfg_in_mem("PVE_CONFIG.boss_cost", 20)
+        self._set_cfg_in_mem("PVE_CONFIG.loss_stamina_refund_pct", 50)
+        sess = self.pve_db.start_or_resume_boss_session(self.gid, self.uid, floor=5, player_name="Tester", seed=42)
+        self.assertEqual(sess["stamina_cost"], 20)
+        self.assertEqual(self.pve_db.get_character_state(self.gid, self.uid)["stamina"], 100)
+
+        # Admin tăng boss_cost lên 100 và chỉnh hoàn về 20% giữa trận
+        self._set_cfg_in_mem("PVE_CONFIG.boss_cost", 100)
+        self._set_cfg_in_mem("PVE_CONFIG.loss_stamina_refund_pct", 20)
+
+        updated = self.pve_db.step_boss_session(self.gid, self.uid, sess["id"], sess["turn"], "flee")
+        settlement = updated["settlement"]
+        self.assertFalse(settlement["won"])
+        self.assertEqual(settlement["stamina_cost"], 20)
+        self.assertEqual(settlement["refund_pct"], 20)
+        self.assertEqual(settlement["stamina_refunded"], 4)
+        self.assertEqual(self.pve_db.get_character_state(self.gid, self.uid)["stamina"], 104)
+
+        sess.update(updated)
+        emb = build_boss_battle_embed("Tester", sess)
+        result_field = next(f for f in emb.fields if f.name == "Kết Quả")
+        self.assertIn("+4 Linh Lực", result_field.value)
+        self.assertIn("(20%)", result_field.value)
+        self.assertNotIn("(50%)", result_field.value)
+
+    def test_p2_hunt_and_cooldowns_display_reflect_runtime_config(self):
+        """UI /pve sanyeu hiển thị đúng % hoàn Linh Lực runtime; /cooldowns hiển thị đúng raid_spawn_hour=0."""
+        from cogs.Economy.cooldowns import CooldownCommands
+        from cogs.PvE.hunt import _build_hunt_result_embed
+
+        member = _make_fake_member(self.uid, "Tester")
+        base_res = {
+            "floor": 1,
+            "runs_executed": 1,
+            "wins": 0,
+            "encounters": [{"monster_name": "Yêu Lang", "is_elite": False, "won": False, "turns": 5, "hp_pct": 0.0}],
+            "last_hp_pct": 0.0,
+            "stamina_spent": 4,
+            "stamina_after": 116,
+            "refund_pct": 25,
+            "sc_gained": 0,
+            "balance_after": 100,
+            "tuvi_gained": 0,
+            "level_after": 1,
+            "stones_gained": 0,
+            "kept_items": [],
+            "auto_dismantled": [],
+            "auto_dust": 0,
+            "unlocked_next_floor": False,
+            "new_tower_floor": 1,
+            "boss_gate_pending": False,
+        }
+        emb25 = _build_hunt_result_embed(member, base_res)
+        self.assertIn("hoàn 25% Linh Lực", emb25.description)
+        self.assertNotIn("hoàn 50% Linh Lực", emb25.description)
+
+        emb0 = _build_hunt_result_embed(member, {**base_res, "refund_pct": 0})
+        self.assertIn("không hoàn Linh Lực", emb0.description)
+
+        # Kiểm tra /cooldowns đọc đúng raid_spawn_hour = 0 (không hardcode 12:00 VN)
+        self._set_cfg_in_mem("PVE_CONFIG.raid_spawn_hour", 0)
+        self.pve_db.choose_initial_school(self.gid, self.uid, "kiem_tu")
+
+        async def _run_cd():
+            cd_cog = CooldownCommands(MagicMock())
+            cd_cog.db = self.eco_db
+            inter = _make_strict_disnake_interaction(self.gid, self.uid)
+            with patch("utils.pve_db.get_pve_db", return_value=self.pve_db):
+                await cd_cog._run_cooldowns(inter, None)
+            emb = inter._sent_payloads[-1]["embed"]
+            pve_field = next(f for f in emb.fields if f.name == "Trấn Yêu Tháp (PvE)")
+            self.assertIn("(00:00 VN)", pve_field.value)
+            self.assertNotIn("(12:00 VN)", pve_field.value)
+
+        asyncio.run(_run_cd())
+
+    def test_p3_no_dead_pve_aliases_and_no_stale_command_texts(self):
+        """Không còn alias chết (/ht, /nv, /sy, /kc) trong utils/ui.py và không còn tên lệnh cũ/text +50 cứng ở Shop & Admin."""
+        from cogs.Economy.shop import USABLE_ITEM_CHOICES
+        from utils.economy_db import DEFAULT_SHOP_CATALOG, LEGACY_DEFAULT_SHOP_DESCRIPTIONS
+        from utils.ui import COMMAND_ALIASES
+
+        for dead in ("nhanvat", "sanyeu", "khieuchien", "hungthu"):
+            self.assertNotIn(dead, COMMAND_ALIASES, f"Alias cũ '{dead}' phải được gỡ khỏi COMMAND_ALIASES")
+
+        hoi_linh_labels = [lbl for lbl, code in USABLE_ITEM_CHOICES.items() if code == "pve_hoi_linh_dan"]
+        self.assertEqual(len(hoi_linh_labels), 1)
+        self.assertNotIn("+50", hoi_linh_labels[0])
+
+        by_code = {entry["effect_code"]: entry for entry in DEFAULT_SHOP_CATALOG}
+        self.assertIn("/pve khieuchien", by_code["pve_dai_hoan_dan"]["description"])
+        self.assertNotIn("+50", by_code["pve_hoi_linh_dan"]["description"])
+        self.assertIn("pve_dai_hoan_dan", LEGACY_DEFAULT_SHOP_DESCRIPTIONS)
+        self.assertIn("pve_hoi_linh_dan", LEGACY_DEFAULT_SHOP_DESCRIPTIONS)
+
+        eco_json_txt = (REPO_ROOT / "game_data" / "pve" / "economy.json").read_text(encoding="utf-8")
+        self.assertNotIn("/nhanvat", eco_json_txt)
+        self.assertNotIn("+50", eco_json_txt)
+
+        admin_html = (REPO_ROOT / "dashboard" / "static" / "admin" / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn("khi /sanyeu", admin_html)
+        self.assertIn("khi /pve sanyeu", admin_html)
+
 
 if __name__ == "__main__":
     unittest.main()

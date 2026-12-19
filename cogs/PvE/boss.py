@@ -9,6 +9,7 @@ from typing import Any
 import disnake
 from disnake.ext import commands, tasks
 
+import config
 from pve.combat import BattleState, choose_ai_action
 from pve.data import get_game_data
 from pve.items import format_item_label
@@ -126,9 +127,15 @@ def build_boss_battle_embed(
                 inline=False,
             )
         else:
+            raw_refund = settlement.get("refund_pct")
+            if raw_refund is None:
+                raw_cfg = config.get_nested("PVE_CONFIG.loss_stamina_refund_pct", 50)
+                refund_pct = 50 if raw_cfg is None else int(raw_cfg)
+            else:
+                refund_pct = int(raw_refund)
             embed.add_field(
                 name="Kết Quả",
-                value=f"Không tổn thất Tu Vi hay SC • Đã hoàn lại **+{settlement['stamina_refunded']} Linh Lực** (50%).",
+                value=f"Không tổn thất Tu Vi hay SC • Đã hoàn lại **+{settlement['stamina_refunded']} Linh Lực** ({refund_pct}%).",
                 inline=False,
             )
 

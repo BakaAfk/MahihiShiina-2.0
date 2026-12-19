@@ -439,7 +439,7 @@ def build_character_profile_embed(
     detailed: bool = False,
     requester: disnake.abc.User | None = None,
 ) -> disnake.Embed:
-    """Tạo Embed Hồ Sơ Tu Sĩ `/nhanvat` đúng chuẩn GDD §10.2 & V22 §5.1."""
+    """Tạo Embed Hồ Sơ Tu Sĩ `/pve nhanvat` đúng chuẩn GDD §10.2 & V22 §5.1."""
     gd = get_game_data()
     prog = char_state["level_progress"]
     realm = char_state["realm"]

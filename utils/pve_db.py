@@ -193,6 +193,7 @@ class PveDB:
                     seed INTEGER NOT NULL,
                     turn INTEGER NOT NULL DEFAULT 0,
                     status TEXT NOT NULL DEFAULT 'active',
+                    stamina_cost INTEGER NOT NULL DEFAULT 0,
                     message_id TEXT,
                     channel_id TEXT,
                     created_at INTEGER NOT NULL,
@@ -263,6 +264,9 @@ class PveDB:
                 conn.execute("ALTER TABLE pve_characters ADD COLUMN ho_phu INTEGER NOT NULL DEFAULT 0")
             if "combat_power" not in c_cols:
                 conn.execute("ALTER TABLE pve_characters ADD COLUMN combat_power INTEGER NOT NULL DEFAULT 0")
+            bs_cols = {r["name"] for r in conn.execute("PRAGMA table_info(pve_boss_sessions)").fetchall()}
+            if "stamina_cost" not in bs_cols:
+                conn.execute("ALTER TABLE pve_boss_sessions ADD COLUMN stamina_cost INTEGER NOT NULL DEFAULT 0")
 
     # =========================================================================
     # INTERNAL HELPERS (CHẠY BÊN TRONG `self.eco_db._lock` — KHÔNG RE-LOCK!)
@@ -832,7 +836,7 @@ class PveDB:
         with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
             char_row = self._ensure_character_locked(conn, gid, uid, now)
             if not char_row["school_id"]:
-                raise PveError("Bạn chưa nhập môn Trấn Yêu Tháp — hãy dùng `/nhanvat` để chọn Lưu Phái miễn phí lần đầu.")
+                raise PveError("Bạn chưa nhập môn Trấn Yêu Tháp — hãy dùng `/pve nhanvat` để chọn Lưu Phái miễn phí lần đầu.")
             if char_row["school_id"] == new_school_id:
                 raise PveError("Bạn đang thuộc Lưu Phái này rồi.")
             self._consume_shop_item_locked(conn, gid, uid, "pve_chuyen_tu_dan")
@@ -1502,7 +1506,7 @@ class PveDB:
             }
 
     # =========================================================================
-    # HUNT (/sanyeu)
+    # HUNT (/pve sanyeu)
     # =========================================================================
 
     def execute_hunt_batch(
@@ -1519,8 +1523,8 @@ class PveDB:
         now = int(time.time())
         req_runs = max(1, min(5, int(runs)))
         hunt_cost = _cfg_int("hunt_cost", 5)
-        refund_pct = _cfg_int("loss_stamina_refund_pct", 50) / 100.0
-        loss_refund = int(round(hunt_cost * refund_pct))
+        refund_pct_int = _cfg_int("loss_stamina_refund_pct", 50)
+        loss_refund = min(hunt_cost, int(round(hunt_cost * (refund_pct_int / 100.0))))
         rng = random.Random(seed if seed is not None else random.SystemRandom().getrandbits(64))
 
         with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
@@ -1648,6 +1652,7 @@ class PveDB:
                 "last_hp_pct": last_hp_pct,
                 "stamina_spent": stamina_spent,
                 "stamina_after": new_stamina,
+                "refund_pct": refund_pct_int,
                 "sc_gained": final_sc,
                 "balance_after": bal_after,
                 "tuvi_gained": final_tuvi,
@@ -1662,7 +1667,7 @@ class PveDB:
             }
 
     # =========================================================================
-    # BOSS SESSIONS (/khieuchien)
+    # BOSS SESSIONS (/pve khieuchien)
     # =========================================================================
 
     def get_active_boss_session(self, guild_id: int | str, user_id: int | str) -> dict[str, Any] | None:
@@ -1684,6 +1689,7 @@ class PveDB:
     @staticmethod
     def _format_boss_session_row(row: sqlite3.Row, dai_hoan_qty: int = 0) -> dict[str, Any]:
         st = BattleState.from_dict(json.loads(row["state_json"]))
+        stamina_cost = int(row["stamina_cost"]) if "stamina_cost" in row.keys() else 0
         return {
             "id": str(row["id"]),
             "guild_id": str(row["guild_id"]),
@@ -1694,6 +1700,7 @@ class PveDB:
             "seed": int(row["seed"]),
             "turn": int(row["turn"]),
             "status": str(row["status"]),
+            "stamina_cost": stamina_cost,
             "message_id": row["message_id"],
             "channel_id": row["channel_id"],
             "created_at": int(row["created_at"]),
@@ -1774,8 +1781,8 @@ class PveDB:
             conn.execute(
                 """
                 INSERT INTO pve_boss_sessions (
-                    id, guild_id, user_id, floor, boss_id, state_json, seed, turn, status, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    id, guild_id, user_id, floor, boss_id, state_json, seed, turn, status, stamina_cost, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     sess_id,
@@ -1787,6 +1794,7 @@ class PveDB:
                     eff_seed,
                     b_state.player_turn,
                     b_state.status,
+                    boss_cost,
                     now,
                     now,
                 ),
@@ -1794,7 +1802,17 @@ class PveDB:
             dai_qty = self._count_shop_item_locked(conn, gid, uid, "pve_dai_hoan_dan")
             settlement = None
             if b_state.status != "active":
-                settlement = self._finalize_boss_session_locked(conn, gid, uid, sess_id, b_state, target_f, eff_seed, now)
+                settlement = self._finalize_boss_session_locked(
+                    conn,
+                    gid,
+                    uid,
+                    sess_id,
+                    b_state,
+                    target_f,
+                    eff_seed,
+                    now,
+                    stamina_cost=boss_cost,
+                )
 
             return {
                 "id": sess_id,
@@ -1806,6 +1824,7 @@ class PveDB:
                 "seed": eff_seed,
                 "turn": b_state.player_turn,
                 "status": b_state.status,
+                "stamina_cost": boss_cost,
                 "resumed": False,
                 "shop_dai_hoan_dan": dai_qty,
                 "settlement": settlement,
@@ -1828,14 +1847,16 @@ class PveDB:
         boss_floor: int,
         seed: int,
         now: int,
+        *,
+        stamina_cost: int | None = None,
     ) -> dict[str, Any]:
-        """Chốt phần thưởng hoặc hoàn 50% Linh Lực idempotent khi trận boss kết thúc."""
+        """Chốt phần thưởng hoặc hoàn Linh Lực theo chi phí thực tế của phiên khi trận boss kết thúc."""
         char_row = self._ensure_character_locked(conn, gid, uid, now)
-        boss_cost = _cfg_int("boss_cost", 20)
-        refund_pct = _cfg_int("loss_stamina_refund_pct", 50) / 100.0
+        paid_cost = int(stamina_cost) if (stamina_cost is not None and int(stamina_cost) > 0) else _cfg_int("boss_cost", 20)
+        refund_pct_int = _cfg_int("loss_stamina_refund_pct", 50)
 
         if state.status != "won":
-            refund = int(round(boss_cost * refund_pct))
+            refund = min(paid_cost, int(round(paid_cost * (refund_pct_int / 100.0))))
             cur_st, new_ts, _ = self._sync_stamina_locked(conn, gid, uid, char_row, now)
             conn.execute(
                 "UPDATE pve_characters SET stamina = ?, stamina_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
@@ -1844,7 +1865,9 @@ class PveDB:
             return {
                 "won": False,
                 "status": state.status,
+                "stamina_cost": paid_cost,
                 "stamina_refunded": refund,
+                "refund_pct": refund_pct_int,
             }
 
         stats, prog, _, _ = self._compute_stats_and_sync_power_locked(conn, gid, uid, char_row, now)
@@ -1995,6 +2018,7 @@ class PveDB:
 
             settlement = None
             if state.status != "active":
+                paid_cost = int(row["stamina_cost"]) if "stamina_cost" in row.keys() else 0
                 settlement = self._finalize_boss_session_locked(
                     conn,
                     gid,
@@ -2004,6 +2028,7 @@ class PveDB:
                     int(row["floor"]),
                     seed,
                     now,
+                    stamina_cost=paid_cost,
                 )
             dai_qty = self._count_shop_item_locked(conn, gid, uid, "pve_dai_hoan_dan")
             return {

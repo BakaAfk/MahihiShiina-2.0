@@ -8,6 +8,7 @@ from typing import Any
 import disnake
 from disnake.ext import commands
 
+import config
 from pve.items import format_item_label
 from pve.world import get_floor_info
 from utils.audit_logger import emit_log
@@ -25,9 +26,17 @@ def _build_hunt_result_embed(
     runs = res["runs_executed"]
     wins = res["wins"]
 
+    raw_refund = res.get("refund_pct")
+    if raw_refund is None:
+        raw_cfg = config.get_nested("PVE_CONFIG.loss_stamina_refund_pct", 50)
+        refund_pct = 50 if raw_cfg is None else int(raw_cfg)
+    else:
+        refund_pct = int(raw_refund)
+    loss_txt = f"**Thất bại** (hoàn {refund_pct}% Linh Lực)" if refund_pct > 0 else "**Thất bại** (không hoàn Linh Lực)"
+
     enc_lines: list[str] = []
     for enc in res["encounters"]:
-        status_txt = f"{enc['turns']} lượt" if enc["won"] else "**Thất bại** (hoàn 50% Linh Lực)"
+        status_txt = f"{enc['turns']} lượt" if enc["won"] else loss_txt
         bonus_txt = " *(thưởng ×3)*" if (enc["is_elite"] and enc["won"]) else ""
         enc_lines.append(f"• **{enc['monster_name']}** — {status_txt}{bonus_txt}")
 

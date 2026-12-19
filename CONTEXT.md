@@ -33,7 +33,7 @@ bot sech ver 2.0/
 │   ├── AFK/                     # /afk, /afklist, /removeafk (/unafk)
 │   ├── Casino/                  # PvE (/blackjack, /slots, /taixiu, /coinflip, /dice, /mines) & PvP (/duel, /rr, /taixiu_pvp)
 │   ├── Economy/                 # /balance, /daily, /work, /deposit, /withdraw, /pay, /rob, /richest, /history, /eco_admin, /shop, /inventory, /khivan, /dotpha, /pathway
-│   ├── PvE/                     # Trấn Yêu Tháp RPG: /nhanvat (/nv), /phapbao, /sanyeu (/sy), /khieuchien (/kc), /hungthu (/ht), /pve, /camnang
+│   ├── PvE/                     # Trấn Yêu Tháp RPG: /pve (nhanvat|sanyeu|khieuchien|thap|top|nhiemvu|conghien|luyenche|huongdan|caidat|admin), /phapbao, /hungthu
 │   ├── Minigame/                # /tok (tích hợp cược Economy), /forceend (/endtok) — Tower of Karma
 │   ├── Moderation/              # /ban, /unban, /banlist, /kick, /mute, /unmute, /clear, /comm, /modmail (/mm)
 │   ├── Some fun tracking cmd/   # /count, /top (/lb), /record (/rec) — Chửi trường & Karuta

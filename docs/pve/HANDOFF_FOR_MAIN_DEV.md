@@ -18,8 +18,8 @@ Tài liệu tóm tắt dành cho Main Developer khi review nhánh `feature/pve-t
    - Cộng/trừ Shiina Coin (`wallets.balance` + bảng `transactions` với `tx_type = pve_*`) và cộng Tu Vi (`user_cultivation.exp` có hưởng `exp_pct` từ `_compute_modifiers_locked`) chạy bằng helper nội bộ ngay trong cùng transaction, **không bao giờ gọi chồng hàm public có lock của `EconomyDB`**.
    - Hung Thú trừ HP bằng câu lệnh nguyên tử `UPDATE pve_raids SET hp = MAX(hp - ?, 0) WHERE id = ? AND hp > 0 AND status = 'active'`, đã kiểm chứng bằng test 100 luồng song song (`tests/test_pve_raid.py`).
 4. **Ngân sách Global Slash Commands (Discord giới hạn 100 lệnh)**:
-   - Hệ thống cũ: **76** lệnh top-level.
-   - Hệ thống PvE thêm đúng **11** lệnh top-level (`/nhanvat`, `/nv`, `/phapbao`, `/sanyeu`, `/sy`, `/khieuchien`, `/kc`, `/hungthu`, `/ht`, `/pve`, `/camnang`) → Tổng **87 / 100** (được kiểm tra tự động trong `tests/test_pve_cogs_and_budget.py`).
+   - Hệ thống cũ (đã gộp `/story`): **77** lệnh top-level.
+   - Hệ thống PvE gộp gọn thành đúng **3** lệnh top-level (`/pve`, `/phapbao`, `/hungthu`) → Tổng **80 / 100** (được kiểm tra tự động trong `tests/test_pve_cogs_and_budget.py`).
 
 ---
 
@@ -36,10 +36,10 @@ Tài liệu tóm tắt dành cho Main Developer khi review nhánh `feature/pve-t
 ### File cũ có chỉnh sửa nhỏ (surgical hooks)
 - `config.py`: Thêm `FEATURE_FLAGS.pve_tower`, `CULTIVATION_CONFIG.hunt_event_chance`, `PVE_CONFIG` + `CONFIG_VALIDATION_RULES` tương ứng (tương thích sẵn với `/config` và Web Admin Portal).
 - `utils/economy_db.py` & `tests/test_economy_and_casino.py`: Thêm 4 vật phẩm vào `DEFAULT_SHOP_CATALOG` (`pve_dai_hoan_dan`, `pve_thien_cong_phu`, `pve_hoi_linh_dan`, `pve_chuyen_tu_dan`).
-- `cogs/Economy/shop.py`: Hỗ trợ `/use` cho `Hồi Linh Đan` (+50 Linh Lực, 1 lần/ngày) và `Chuyển Tu Đan` (Select Menu đổi Lưu Phái).
+- `cogs/Economy/shop.py`: Hỗ trợ `/use` cho `Hồi Linh Đan` (lượng hồi & giới hạn ngày theo `PVE_CONFIG`) và `Chuyển Tu Đan` (Select Menu đổi Lưu Phái).
 - `cogs/Economy/cultivation.py`: Thêm nhánh `"hunt": "hunt_event_chance"` trong `maybe_trigger_ky_ngo`.
 - `cogs/Economy/cooldowns.py`: Hiển thị thêm dòng Linh Lực & vé Hung Thú khi người chơi đã nhập môn PvE.
-- `utils/ui.py` & `cogs/Utils/help.py`: Khai báo alias PvE (`nv`, `sy`, `kc`, `ht`) và gom nhóm `"Trấn Yêu Tháp (PvE)"` trong `/help`.
+- `cogs/Utils/help.py`: Gom nhóm `"Trấn Yêu Tháp (PvE)"` trong `/help` cho 3 nhóm lệnh `/pve`, `/phapbao`, `/hungthu`.
 - `.github/workflows/ci.yml`: Thêm thư mục `pve` vào bước `compileall`.
 
 ---
@@ -47,7 +47,7 @@ Tài liệu tóm tắt dành cho Main Developer khi review nhánh `feature/pve-t
 ## 3. Kiểm thử & Khởi chạy sau khi Merge
 
 ```bash
-# 1. Kiểm tra cú pháp & toàn bộ 82 unit tests
+# 1. Kiểm tra cú pháp & toàn bộ unit tests
 python -m compileall -q cogs events utils pve dashboard tests config.py main.py
 python -m unittest discover -s tests -v
 ```

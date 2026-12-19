@@ -79,7 +79,7 @@
       "name": "Hồi Linh Đan (Tông Môn)",
       "cost": 25,
       "weekly_limit": 3,
-      "description": "Cộng vào túi tài nguyên PvE (+50 Linh Lực khi dùng trong /nhanvat)."
+      "description": "Cộng vào túi tài nguyên PvE (dùng trong /pve nhanvat để hồi Linh Lực theo cấu hình PvE)."
     },
     "danh_hieu_do_long_gia": {
       "id": "danh_hieu_do_long_gia",

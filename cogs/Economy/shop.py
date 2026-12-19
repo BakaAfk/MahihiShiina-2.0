@@ -49,7 +49,7 @@ USABLE_ITEM_CHOICES = {
     "Định Mệnh Thạch (Khóa Slot Roll)": "dinh_menh_thach",
     "Cải Mệnh Phù (Đổi Nghịch Thiên)": "cai_menh_phu",
     "Tịnh Tâm Đan (Giải Khí Vận Xám)": "tinh_tam_dan",
-    "Hồi Linh Đan (+50 Linh Lực PvE)": "pve_hoi_linh_dan",
+    "Hồi Linh Đan (Hồi Linh Lực PvE)": "pve_hoi_linh_dan",
     "Chuyển Tu Đan (Đổi Lưu Phái PvE)": "pve_chuyen_tu_dan",
 }
 

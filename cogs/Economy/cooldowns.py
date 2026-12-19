@@ -205,10 +205,12 @@ class CooldownCommands(commands.Cog):
                     if pve_sum["seconds_to_full"] <= 0
                     else f"Đầy sau **{format_duration(pve_sum['seconds_to_full'])}**"
                 )
+                raw_spawn_h = config.get_nested("PVE_CONFIG.raid_spawn_hour", 12)
+                spawn_h = 12 if raw_spawn_h is None else int(raw_spawn_h)
                 raid_txt = (
                     f"**{pve_sum['raid_tickets_left']} vé còn lại**"
                     if pve_sum["raid_active"]
-                    else "Chưa xuất hiện *(12:00 VN)*"
+                    else f"Chưa xuất hiện *({spawn_h:02d}:00 VN)*"
                 )
                 embed.add_field(
                     name="Trấn Yêu Tháp (PvE)",

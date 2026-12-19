@@ -344,7 +344,7 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
     {
         "effect_code": "pve_dai_hoan_dan",
         "name": "Đại Hoàn Đan",
-        "description": "Dùng trong trận /khieuchien để hồi ngay 50% Sinh Lực tối đa (tối đa 1 viên/trận).",
+        "description": "Dùng trong trận /pve khieuchien để hồi ngay 50% Sinh Lực tối đa (tối đa 1 viên/trận).",
         "price": 120,
         "item_type": "powerup",
         "max_per_user": 10,
@@ -362,7 +362,7 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
     {
         "effect_code": "pve_hoi_linh_dan",
         "name": "Hồi Linh Đan",
-        "description": "Dùng /use để hồi ngay +50 Linh Lực đi Trấn Yêu Tháp (tối đa 1 lần/ngày từ cửa hàng).",
+        "description": "Dùng /use để hồi ngay Linh Lực đi Trấn Yêu Tháp (lượng hồi và giới hạn ngày theo cấu hình PvE).",
         "price": 1500,
         "item_type": "powerup",
         "max_per_user": 3,
@@ -391,6 +391,12 @@ LEGACY_DEFAULT_SHOP_DESCRIPTIONS: dict[str, tuple[str, ...]] = {
     ),
     "tay_tuy_dan": (
         "Dùng /use để roll lại toàn bộ 3 Tiên Thiên Khí Vận mới (có bảo hiểm Cam/Đỏ sau 10 lần).",
+    ),
+    "pve_dai_hoan_dan": (
+        "Dùng trong trận /khieuchien để hồi ngay 50% Sinh Lực tối đa (tối đa 1 viên/trận).",
+    ),
+    "pve_hoi_linh_dan": (
+        "Dùng /use để hồi ngay +50 Linh Lực đi Trấn Yêu Tháp (tối đa 1 lần/ngày từ cửa hàng).",
     ),
 }
 

@@ -502,7 +502,7 @@ class PveMisc(commands.Cog):
     async def admin_setchannel(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        channel: disnake.TextChannel = commands.Param(description="Kênh văn bản để triệu hồi Hung Thú lúc 12:00 VN"),
+        channel: disnake.TextChannel = commands.Param(description="Kênh văn bản để triệu hồi Hung Thú hằng ngày"),
     ):
         if not await self._ensure_admin(inter):
             return
