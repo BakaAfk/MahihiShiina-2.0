@@ -32,7 +32,7 @@ bot sech ver 2.0/
 ├── cogs/                        # Slash commands nhóm theo chức năng (tự load qua setup(bot))
 │   ├── AFK/                     # /afk, /afklist, /removeafk (/unafk)
 │   ├── Casino/                  # PvE (/blackjack, /slots, /taixiu, /coinflip, /dice, /mines) & PvP (/duel, /rr, /taixiu_pvp)
-│   ├── Economy/                 # /balance, /daily, /work, /deposit, /withdraw, /pay, /rob, /richest, /history, /eco_admin, /shop, /inventory, /khivan, /dotpha, /pathway
+│   ├── Economy/                 # /balance, /daily, /work, /deposit, /withdraw, /pay, /rob, /richest, /history, /eco_admin, /shop, /inventory, /khivan, /dotpha, /pathway, /story, /pet, /id
 │   ├── PvE/                     # Trấn Yêu Tháp RPG: /pve (nhanvat|sanyeu|khieuchien|thap|top|nhiemvu|conghien|luyenche|huongdan|caidat|admin), /phapbao, /hungthu
 │   ├── Minigame/                # /tok (tích hợp cược Economy), /forceend (/endtok) — Tower of Karma
 │   ├── Moderation/              # /ban, /unban, /banlist, /kick, /mute, /unmute, /clear, /comm, /modmail (/mm)
@@ -68,7 +68,8 @@ bot sech ver 2.0/
 │
 ├── utils/                       # Module dùng chung
 │   ├── activity_db.py           # SQLite store cho Dashboard & Yearly Recap (chỉ lưu số liệu tổng hợp)
-│   ├── economy_db.py            # SQLite store ACID cho Economy, Casino escrow, Shop & Inventory (data/economy.db)
+│   ├── economy_db.py            # SQLite store ACID cho Economy, Casino escrow, Shop, Pathway, ORV Stories & Companion Pets (data/economy.db)
+│   ├── story_pet_data.py        # Pure Python definitions & math cho 8 Câu Chuyện ORV (/story) và 20 Linh Thú Đồng Hành (/pet)
 │   ├── pve_db.py                # SQLite repository ACID cho Trấn Yêu Tháp (dùng chung lock & transaction với EconomyDB)
 │   ├── pve_ui.py, pve_guide.py  # Helper Embed/View, khóa asyncio theo user, Tâm Ma Khảo Nghiệm & Cẩm Nang 7 Tab
 │   ├── log_db.py                # SQLite store Admin-only cho Audit Logs & Admin Sessions (data/logs.db)
