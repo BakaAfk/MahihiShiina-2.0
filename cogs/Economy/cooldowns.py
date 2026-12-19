@@ -194,6 +194,31 @@ class CooldownCommands(commands.Cog):
             inline=False,
         )
 
+        pve_on = config.is_feature_enabled("pve_tower", True)
+        if pve_on:
+            from utils.pve_db import get_pve_db
+
+            pve_sum = await asyncio.to_thread(get_pve_db().get_cooldown_summary, gid, uid)
+            if pve_sum is not None:
+                full_txt = (
+                    "Đã đầy"
+                    if pve_sum["seconds_to_full"] <= 0
+                    else f"Đầy sau **{format_duration(pve_sum['seconds_to_full'])}**"
+                )
+                raid_txt = (
+                    f"**{pve_sum['raid_tickets_left']} vé còn lại**"
+                    if pve_sum["raid_active"]
+                    else "Chưa xuất hiện *(12:00 VN)*"
+                )
+                embed.add_field(
+                    name="Trấn Yêu Tháp (PvE)",
+                    value=(
+                        f"**Linh Lực:** `{pve_sum['stamina']}/{pve_sum['stamina_max']}` • {full_txt}\n"
+                        f"**Vé Hung Thú:** {raid_txt}"
+                    ),
+                    inline=False,
+                )
+
         if cult_on and cult_prof["acquired"]:
             acq_lines = [
                 f"{RARITY_META.get(a['rarity'], RARITY_META['green'])['emoji']} **{a['name']}** — {a['summary']} *(hết <t:{a['expires_at']}:R>)*"

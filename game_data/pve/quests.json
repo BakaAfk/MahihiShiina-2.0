@@ -1,0 +1,47 @@
+{
+  "daily_pick_count": 3,
+  "templates": [
+    {
+      "id": "hunt_wins",
+      "name": "Thanh Trừ Yêu Thú",
+      "target": 15,
+      "description": "Thắng 15 lượt Săn Yêu trong Trấn Yêu Tháp"
+    },
+    {
+      "id": "boss_wins",
+      "name": "Trảm Sát Yêu Vương",
+      "target": 2,
+      "description": "Đánh bại 2 Yêu Vương hoặc Tiểu Yêu Vương"
+    },
+    {
+      "id": "enhance",
+      "name": "Tôi Luyện Pháp Bảo",
+      "target": 3,
+      "description": "Thực hiện 3 lần Cường Hóa Pháp Bảo"
+    },
+    {
+      "id": "raid_attack",
+      "name": "Chinh Phạt Hung Thú",
+      "target": 1,
+      "description": "Tấn công Hung Thú Giáng Thế 1 lần"
+    },
+    {
+      "id": "dismantle",
+      "name": "Thu Hồi Linh Trần",
+      "target": 10,
+      "description": "Luyện Hóa 10 Pháp Bảo (tính cả tự động Luyện Hóa)"
+    },
+    {
+      "id": "reroll",
+      "name": "Mài Giũa Tinh Hoa",
+      "target": 1,
+      "description": "Thực hiện 1 lần Mài Giũa hoặc Tẩy Luyện Pháp Bảo"
+    }
+  ],
+  "completion_reward": {
+    "sc_hunt_mult": 10.0,
+    "tuvi_hunt_mult": 10.0,
+    "huyen_thiet": 2,
+    "hoi_linh_dan": 1
+  }
+}

@@ -1,0 +1,181 @@
+{
+  "schools": {
+    "kiem_tu": {
+      "id": "kiem_tu",
+      "name": "Kiếm Tu",
+      "emoji": "",
+      "quote": "Phi kiếm ôn dưỡng trong khiếu huyệt, một tiếng 'Kiếm lai', ngoài trăm dặm lấy đầu người.",
+      "stats": {
+        "crit": 5,
+        "cdmg": 10
+      },
+      "passive": {
+        "id": "on_duong",
+        "name": "Ôn Dưỡng",
+        "description": "Sau mỗi lượt, phi kiếm chém thêm 12% Công (30% khi xuất khiếu). Đòn đầu trận chắc chắn chí mạng; mỗi đòn chí mạng hồi 3% Sinh Lực.",
+        "follow_up_mult": 0.12,
+        "boosted_follow_up_mult": 0.30,
+        "first_hit_guaranteed_crit": true,
+        "crit_heal_hp_pct": 0.03
+      },
+      "signature": {
+        "id": "kiem_lai",
+        "name": "Kiếm Lai!",
+        "cd": 5,
+        "hits": [2.2],
+        "pen": 0.30,
+        "boost_turns": 2,
+        "description": "Phi kiếm xuất khiếu gây 220% Công, bỏ qua 30% Thủ. Trong 2 lượt sau, Ôn Dưỡng tăng lên 30% Công."
+      }
+    },
+    "vo_phu": {
+      "id": "vo_phu",
+      "name": "Thuần Túy Võ Phu",
+      "emoji": "",
+      "quote": "Quyền pháp có thể thua, nhưng quyền ý không thể lui.",
+      "stats": {
+        "hp_pct": 8
+      },
+      "passive": {
+        "id": "quyen_y",
+        "name": "Quyền Ý",
+        "description": "Mỗi đòn đánh thường +1 tầng Quyền Ý (+3% Công, tối đa 5 tầng). Sinh Lực dưới 30% nhận +30% Thủ.",
+        "stack_atk_pct": 0.03,
+        "max_stacks": 5,
+        "low_hp_threshold": 0.30,
+        "low_hp_def_mult": 1.30
+      },
+      "signature": {
+        "id": "loi_co_thuc",
+        "name": "Thần Nhân Lôi Cổ Thức",
+        "cd": 5,
+        "hits": [0.70, 0.90, 1.10],
+        "bonus_hit_at_stacks": 4,
+        "bonus_hit_mult": 1.30,
+        "description": "Tung 3 quyền liên tiếp 70% → 90% → 110% Công. Khi có từ 4 tầng Quyền Ý trở lên, bồi thêm quyền thứ 4 gây 130% Công."
+      }
+    },
+    "phu_luc": {
+      "id": "phu_luc",
+      "name": "Phù Lục Sư",
+      "emoji": "",
+      "quote": "Vẽ bùa mà biết lý, kinh quỷ lại kinh thần.",
+      "stats": {
+        "atk_pct": 6
+      },
+      "passive": {
+        "id": "phu_dao",
+        "name": "Phù Đạo",
+        "description": "Vào trận mang 3 lá phù (mỗi lá dùng 1 lần, cách nhau 2 lượt). Cứ mỗi 4 lượt tự vẽ lại 1 lá phù đã dùng.",
+        "redraw_every_turns": 4,
+        "between_talisman_cd": 2
+      },
+      "signature": {
+        "id": "phu_luc_bao_hap",
+        "name": "Phù Lục Bảo Hạp",
+        "cd": 2,
+        "talismans": {
+          "loi": {
+            "id": "loi",
+            "name": "Lôi Phù",
+            "hits": [2.40],
+            "pen": 0.25,
+            "description": "Gây 240% Công, bỏ qua 25% Thủ."
+          },
+          "kim": {
+            "id": "kim",
+            "name": "Kim Giáp Phù",
+            "shield_hp_pct": 0.25,
+            "dr": 0.20,
+            "dr_turns": 3,
+            "description": "Tạo khiên 25% Sinh Lực tối đa và giảm 20% sát thương nhận trong 3 lượt."
+          },
+          "cam": {
+            "id": "cam",
+            "name": "Sơn Thủy Cấm Chế Phù",
+            "hits": [1.00],
+            "spd_down_pct": 0.20,
+            "no_heal_turns": 3,
+            "turns": 3,
+            "description": "Gây 100% Công, giảm 20% Tốc và cấm hồi máu mục tiêu trong 3 lượt."
+          }
+        },
+        "description": "Chọn 1 trong 3 lá phù trong Bảo Hạp: Lôi Phù, Kim Giáp Phù hoặc Sơn Thủy Cấm Chế Phù."
+      }
+    },
+    "nho_gia": {
+      "id": "nho_gia",
+      "name": "Nho Gia",
+      "emoji": "",
+      "quote": "Ngôn xuất pháp tùy.",
+      "stats": {},
+      "passive": {
+        "id": "hao_nhien_chinh_khi",
+        "name": "Hạo Nhiên Chính Khí",
+        "description": "Đầu mỗi lượt hồi 2% Sinh Lực tối đa; các hiệu ứng xấu gây lên địch kéo dài thêm 1 lượt.",
+        "turn_heal_hp_pct": 0.02,
+        "debuff_bonus_turns": 1
+      },
+      "signature": {
+        "id": "ngon_xuat_phap_tuy",
+        "name": "Ngôn Xuất Pháp Tùy",
+        "cd": 5,
+        "hits": [2.00],
+        "def_down": 0.25,
+        "def_down_turns": 3,
+        "description": "Viết bản mệnh tự 'Phá': gây 200% Công và giảm 25% Thủ mục tiêu trong 3 lượt."
+      }
+    },
+    "binh_gia": {
+      "id": "binh_gia",
+      "name": "Binh Gia",
+      "emoji": "",
+      "quote": "Luyện hóa giáp hoàn, một thân chiến giáp; dĩ chiến dưỡng chiến.",
+      "stats": {
+        "def_pct": 8,
+        "hp_pct": 6
+      },
+      "passive": {
+        "id": "sat_khi",
+        "name": "Sát Khí",
+        "description": "Mỗi lần bị đánh nhận +1 tầng Sát Khí (+3% Công, tối đa 5 tầng).",
+        "stack_atk_pct": 0.03,
+        "max_stacks": 5
+      },
+      "signature": {
+        "id": "giap_hoan_hoa_khai",
+        "name": "Giáp Hoàn Hóa Khải",
+        "cd": 6,
+        "shield_hp_pct": 0.30,
+        "def_up_mult": 1.20,
+        "turns": 3,
+        "shield_reflect": 0.20,
+        "description": "Tạo khiên 30% Sinh Lực và +20% Thủ trong 3 lượt. Khi còn khiên trong thời gian này, phản 20% sát thương nhận."
+      }
+    },
+    "mac_gia": {
+      "id": "mac_gia",
+      "name": "Mặc Gia",
+      "emoji": "",
+      "quote": "Phi công, thủ ngự.",
+      "stats": {},
+      "passive": {
+        "id": "khoi_loi_ho_chu",
+        "name": "Khôi Lỗi Hộ Chủ",
+        "description": "Đầu trận dựng Khôi Lỗi (40% Sinh Lực, 55% Công chủ, hành động ngay sau chủ), gánh 30% sát thương cho chủ.",
+        "puppet_hp_pct": 0.40,
+        "puppet_atk_pct": 0.55,
+        "puppet_share": 0.30
+      },
+      "signature": {
+        "id": "mac_thu",
+        "name": "Mặc Thủ",
+        "cd": 5,
+        "fort_turns": 2,
+        "fort_share": 0.60,
+        "revive_hp_pct": 0.50,
+        "description": "Khôi Lỗi hóa lũy trong 2 lượt, gánh 60% sát thương. Nếu Khôi Lỗi đã vỡ thì dựng lại với 50% Sinh Lực."
+      }
+    }
+  }
+}

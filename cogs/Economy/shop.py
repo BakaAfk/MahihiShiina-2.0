@@ -49,6 +49,8 @@ USABLE_ITEM_CHOICES = {
     "Định Mệnh Thạch (Khóa Slot Roll)": "dinh_menh_thach",
     "Cải Mệnh Phù (Đổi Nghịch Thiên)": "cai_menh_phu",
     "Tịnh Tâm Đan (Giải Khí Vận Xám)": "tinh_tam_dan",
+    "Hồi Linh Đan (+50 Linh Lực PvE)": "pve_hoi_linh_dan",
+    "Chuyển Tu Đan (Đổi Lưu Phái PvE)": "pve_chuyen_tu_dan",
 }
 
 
@@ -1052,6 +1054,113 @@ class ShopCommands(commands.Cog):
                 await inter.response.send_message(embed=embed, view=view)
                 return
 
+        # 9. PvE Trấn Yêu Tháp Pills (Hồi Linh Đan & Chuyển Tu Đan)
+        if item in ("pve_hoi_linh_dan", "pve_chuyen_tu_dan"):
+            if not config.is_feature_enabled("pve_tower", True):
+                await send_error(inter, "Hệ thống Trấn Yêu Tháp hiện đang tạm tắt.")
+                return
+            from pve.data import get_game_data
+            from utils.pve_db import get_pve_db
+            from utils.pve_ui import get_pve_user_lock
+
+            pve_db = get_pve_db()
+            if item == "pve_hoi_linh_dan":
+                lock = get_pve_user_lock(gid, uid)
+                async with lock:
+                    try:
+                        new_stamina = await asyncio.to_thread(pve_db.use_shop_hoi_linh_dan, gid, uid)
+                    except EconomyError as exc:
+                        await send_error(inter, str(exc))
+                        return
+                raw_st_max = config.get_nested("PVE_CONFIG.stamina_max", 120)
+                st_max = 120 if raw_st_max is None else int(raw_st_max)
+                raw_gain = config.get_nested("PVE_CONFIG.hoi_linh_dan_stamina_gain", 50)
+                gain = 50 if raw_gain is None else int(raw_gain)
+                raw_lim = config.get_nested("PVE_CONFIG.hoi_linh_dan_shop_daily_limit", 1)
+                daily_lim = 1 if raw_lim is None else int(raw_lim)
+                await inter.response.send_message(
+                    embed=success_embed(
+                        "Đã Dùng Hồi Linh Đan!",
+                        f"Linh Lực tăng thêm **+{gain}** → Hiện có **{new_stamina}/{st_max}** *(giới hạn Shop: {daily_lim}/ngày)*.",
+                        requester=inter.author,
+                    )
+                )
+                return
+
+            if item == "pve_chuyen_tu_dan":
+                char_state = await asyncio.to_thread(pve_db.get_character_state, gid, uid)
+                if not char_state["school_id"]:
+                    await send_error(inter, "Bạn chưa nhập môn Trấn Yêu Tháp — hãy gõ `/pve nhanvat` để chọn Lưu Phái miễn phí trước!")
+                    return
+
+                gd = get_game_data()
+                cur_sch = char_state["school_id"]
+
+                class ChuyenTuSelectView(disnake.ui.View):
+                    def __init__(self, author_user: disnake.abc.User):
+                        super().__init__(timeout=120.0)
+                        self.author_user = author_user
+                        opts = [
+                            disnake.SelectOption(
+                                label=f"{scfg['name']} — {scfg['signature']['name']}"[:100],
+                                value=sid,
+                                description=scfg["signature"]["description"][:100],
+                            )
+                            for sid, scfg in gd.schools.items()
+                            if sid != cur_sch
+                        ]
+                        self.sel = disnake.ui.StringSelect(
+                            placeholder="Chọn Lưu Phái mới để chuyển tu...",
+                            options=opts,
+                        )
+                        self.sel.callback = self._on_pick
+                        self.add_item(self.sel)
+
+                    async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
+                        if interaction.author.id != self.author_user.id:
+                            await interaction.response.send_message(
+                                embed=warning_embed("Không phải của bạn", "Hãy tự dùng `/use` trong túi đồ riêng.", use_now=False),
+                                ephemeral=True,
+                            )
+                            return False
+                        return True
+
+                    async def _on_pick(self, interaction: disnake.MessageInteraction):
+                        chosen_sid = self.sel.values[0]
+                        lock = get_pve_user_lock(gid, uid)
+                        async with lock:
+                            try:
+                                updated_st = await asyncio.to_thread(pve_db.switch_school_with_shop_pill, gid, uid, chosen_sid)
+                            except EconomyError as exc:
+                                await interaction.response.send_message(embed=warning_embed("Không thể chuyển tu", str(exc)), ephemeral=True)
+                                return
+                        new_sch = gd.schools[chosen_sid]
+                        await interaction.response.edit_message(
+                            embed=success_embed(
+                                "Chuyển Tu Thành Công!",
+                                f"Bạn đã chuyển sang Lưu Phái **{new_sch['name']}** "
+                                f"(Thần Thông: **{new_sch['signature']['name']}**) • Chiến Lực hiện tại: **{updated_st['stats'].combat_power:,}**.",
+                                requester=self.author_user,
+                            ),
+                            view=None,
+                        )
+                        self.stop()
+
+                cur_info = gd.schools[cur_sch]
+                await inter.response.send_message(
+                    embed=make_embed(
+                        title="Chuyển Tu Đan — Đổi Lưu Phái Trấn Yêu Tháp",
+                        description=(
+                            f"Lưu Phái hiện tại: **{cur_info['name']}**.\n"
+                            "Chọn Lưu Phái mới bên dưới *(Chuyển Tu Đan chỉ bị tiêu hao sau khi bạn chọn)*:"
+                        ),
+                        color=Theme.GOLD,
+                        requester=inter.author,
+                    ),
+                    view=ChuyenTuSelectView(inter.author),
+                )
+                return
+
     async def _run_inventory(self, inter: disnake.ApplicationCommandInteraction, member: disnake.Member | None):
         if not await self._ensure_enabled(inter):
             return
@@ -1082,6 +1191,10 @@ class ShopCommands(commands.Cog):
                     label += " • Tự động"
                 elif code == "pathway_switch":
                     label += " • `/pathway switch`"
+                elif code == "pve_dai_hoan_dan":
+                    label += " • Dùng trong `/pve khieuchien`"
+                elif code == "pve_thien_cong_phu":
+                    label += " • Dùng trong `/phapbao cuonghoa`"
                 stock.append(label)
             else:
                 if item["item_type"] == "role" and item["role_id"]:

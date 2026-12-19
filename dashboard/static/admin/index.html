@@ -101,6 +101,8 @@
         <div class="toolbar-actions">
           <select id="resetSectionSelect" class="input-select">
             <option value="ECONOMY_CONFIG">Reset: Economy</option>
+            <option value="CULTIVATION_CONFIG">Reset: Tu Luyện &amp; Khí Vận</option>
+            <option value="PVE_CONFIG">Reset: Trấn Yêu Tháp (PvE)</option>
             <option value="PATHWAY_CONFIG">Reset: Pathway</option>
             <option value="CCCD_CONFIG">Reset: ID Pawn / Steal</option>
             <option value="CASINO_CONFIG">Reset: Casino</option>
@@ -368,6 +370,10 @@
               <input type="number" step="0.5" min="0" max="50" class="input-text cfg-field" data-path="CULTIVATION_CONFIG.daily_event_chance" data-kind="float" />
             </label>
             <label class="field">
+              <span>Tỉ lệ Kỳ Ngộ khi /sanyeu (%)</span>
+              <input type="number" step="0.1" min="0" max="25" class="input-text cfg-field" data-path="CULTIVATION_CONFIG.hunt_event_chance" data-kind="float" />
+            </label>
+            <label class="field">
               <span>Cooldown giữa 2 Kỳ Ngộ (giây)</span>
               <input type="number" min="600" max="172800" class="input-text cfg-field" data-path="CULTIVATION_CONFIG.event_cooldown_sec" data-kind="int" />
             </label>
@@ -376,6 +382,96 @@
             <span>Bật hệ thống Khí Vận &amp; Tu Luyện</span>
             <input type="checkbox" class="cfg-field" data-path="FEATURE_FLAGS.cultivation" data-kind="bool" />
           </label>
+        </section>
+
+        <!-- PvE Tran Yeu Thap Settings -->
+        <section class="panel-card">
+          <div class="panel-head">
+            <h3>Trấn Yêu Tháp (PvE RPG &amp; Hung Thú)</h3>
+            <p class="muted">Cấu hình hệ số phần thưởng PvE, Linh Lực, lịch triệu hồi Hung Thú Giáng Thế, chống macro Tâm Ma và kênh cho phép.</p>
+          </div>
+
+          <div class="sub-divider">Phần thưởng &amp; Linh Lực</div>
+          <div class="form-grid-3">
+            <label class="field">
+              <span>Hệ số thưởng SC PvE (0.1-5)</span>
+              <input type="number" step="0.1" min="0.1" max="5" class="input-text cfg-field" data-path="PVE_CONFIG.coin_multiplier" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Hệ số Tu Vi PvE (0.1-5)</span>
+              <input type="number" step="0.1" min="0.1" max="5" class="input-text cfg-field" data-path="PVE_CONFIG.exp_multiplier" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Linh Lực tối đa</span>
+              <input type="number" min="20" max="1000" class="input-text cfg-field" data-path="PVE_CONFIG.stamina_max" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Hồi 1 Linh Lực mỗi (giây)</span>
+              <input type="number" min="30" max="3600" class="input-text cfg-field" data-path="PVE_CONFIG.stamina_regen_sec" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Phí Linh Lực /pve sanyeu</span>
+              <input type="number" min="1" max="100" class="input-text cfg-field" data-path="PVE_CONFIG.hunt_cost" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Phí Linh Lực /pve khieuchien</span>
+              <input type="number" min="1" max="200" class="input-text cfg-field" data-path="PVE_CONFIG.boss_cost" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Hoàn Linh Lực khi thua/rút lui (%)</span>
+              <input type="number" min="0" max="100" class="input-text cfg-field" data-path="PVE_CONFIG.loss_stamina_refund_pct" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Linh Lực hồi từ Hồi Linh Đan</span>
+              <input type="number" min="10" max="500" class="input-text cfg-field" data-path="PVE_CONFIG.hoi_linh_dan_stamina_gain" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Giới hạn Hồi Linh Đan Shop / ngày</span>
+              <input type="number" min="0" max="20" class="input-text cfg-field" data-path="PVE_CONFIG.hoi_linh_dan_shop_daily_limit" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Hệ số chi phí SC Lò Rèn (0.2-5)</span>
+              <input type="number" step="0.1" min="0.2" max="5" class="input-text cfg-field" data-path="PVE_CONFIG.forge_cost_multiplier" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Hệ số thưởng Hung Thú (0.1-5)</span>
+              <input type="number" step="0.1" min="0.1" max="5" class="input-text cfg-field" data-path="PVE_CONFIG.raid_reward_multiplier" data-kind="float" />
+            </label>
+          </div>
+
+          <div class="sub-divider">Hung Thú Giáng Thế (World Boss) &amp; Chống Macro</div>
+          <div class="form-grid-3">
+            <label class="field">
+              <span>Kênh triệu hồi Hung Thú</span>
+              <select class="input-select cfg-field" data-path="PVE_CONFIG.raid_channel_id" data-kind="text_channel_opt"></select>
+            </label>
+            <label class="field">
+              <span>Giờ triệu hồi Hung Thú (0-23 giờ VN)</span>
+              <input type="number" min="0" max="23" class="input-text cfg-field" data-path="PVE_CONFIG.raid_spawn_hour" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Thời lượng tồn tại Hung Thú (giờ)</span>
+              <input type="number" min="1" max="23" class="input-text cfg-field" data-path="PVE_CONFIG.raid_duration_hours" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Số vé miễn phí / kỳ Hung Thú</span>
+              <input type="number" min="1" max="10" class="input-text cfg-field" data-path="PVE_CONFIG.raid_tickets" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Tuổi tài khoản nhận thưởng (ngày, 0 = tắt)</span>
+              <input type="number" min="0" max="365" class="input-text cfg-field" data-path="PVE_CONFIG.raid_min_account_age_days" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Giới hạn lệnh/giờ bật Tâm Ma</span>
+              <input type="number" min="10" max="1000" class="input-text cfg-field" data-path="PVE_CONFIG.captcha_actions_per_hour" data-kind="int" />
+            </label>
+            <label class="field">
+              <span>Tâm Ma ngẫu nhiên 1/N (0 = tắt)</span>
+              <input type="number" min="0" max="10000" class="input-text cfg-field" data-path="PVE_CONFIG.captcha_random_one_in" data-kind="int" />
+            </label>
+          </div>
+          <div class="sub-divider">Kênh riêng được phép dùng lệnh PvE (để trống = theo cấu hình Economy)</div>
+          <div class="multi-check-grid" id="pveAllowedChannelsPicker"></div>
         </section>
 
         <!-- Pathway Settings -->

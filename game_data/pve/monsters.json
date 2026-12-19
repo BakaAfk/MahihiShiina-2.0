@@ -1,0 +1,87 @@
+{
+  "base_formula": {
+    "hp": { "quad": 0.6, "lin": 6.0, "const": 60.0 },
+    "atk": { "quad": 0.07, "lin": 1.8, "const": 10.0 },
+    "def": { "quad": 0.0, "lin": 3.0, "const": 3.0 },
+    "crit": 5,
+    "cdmg": 150
+  },
+  "elite": {
+    "spawn_chance": 0.05,
+    "hp_mult": 2.0,
+    "atk_mult": 1.3,
+    "def_mult": 1.0,
+    "reward_mult": 3,
+    "drop_chance": 0.40
+  },
+  "archetypes": {
+    "tank": {
+      "id": "tank",
+      "name": "Trâu",
+      "hp_mult": 1.4,
+      "atk_mult": 0.8,
+      "def_mult": 1.2,
+      "spd": 85,
+      "ailment_chance": 0.0
+    },
+    "fast": {
+      "id": "fast",
+      "name": "Nhanh",
+      "hp_mult": 1.0,
+      "atk_mult": 1.1,
+      "def_mult": 0.8,
+      "spd": 110,
+      "ailment_chance": 0.0
+    },
+    "mystic": {
+      "id": "mystic",
+      "name": "Dị Năng",
+      "hp_mult": 1.0,
+      "atk_mult": 0.9,
+      "def_mult": 1.0,
+      "spd": 100,
+      "ailment_chance": 0.30
+    },
+    "balanced": {
+      "id": "balanced",
+      "name": "Cân Bằng",
+      "hp_mult": 1.0,
+      "atk_mult": 1.0,
+      "def_mult": 1.0,
+      "spd": 100,
+      "ailment_chance": 0.0
+    }
+  },
+  "names_by_zone": {
+    "1": {
+      "tank": "Thanh Đài Nhuyễn Quái",
+      "fast": "Hoang Lang",
+      "mystic": "Độc Khuẩn Yêu",
+      "balanced": "Sơn Tiêu Trinh Sát"
+    },
+    "2": {
+      "tank": "Thạch Khôi Nhỏ",
+      "fast": "Huyết Bức",
+      "mystic": "Thạch Hạt",
+      "balanced": "Địa Tinh Đào Mỏ"
+    },
+    "3": {
+      "tank": "Thi Quỷ Bùn",
+      "fast": "Đầm Tích Dịch",
+      "mystic": "Độc Chu",
+      "balanced": "Cự Thiềm Độc"
+    },
+    "4": {
+      "tank": "Dung Nham Khôi Lỗi",
+      "fast": "Địa Ngục Khuyển",
+      "mystic": "Hỏa Tiểu Quỷ",
+      "balanced": "Viêm Tích Dịch"
+    },
+    "5": {
+      "tank": "Tuyết Viên",
+      "fast": "Tuyết Lang",
+      "mystic": "Băng Linh",
+      "balanced": "Vong Linh Kỵ Sĩ"
+    }
+  }
+}

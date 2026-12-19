@@ -1,0 +1,117 @@
+{
+  "cam_pity_threshold": 80,
+  "mf_eligible_rarities": ["lam", "tim", "cam", "do"],
+  "mythic_min_level": 41,
+  "tables": {
+    "hunt": {
+      "pham": 62.0,
+      "luc": 28.0,
+      "lam": 9.0,
+      "tim": 0.95,
+      "cam": 0.05,
+      "do": 0.0
+    },
+    "sub_boss": {
+      "pham": 15.0,
+      "luc": 45.0,
+      "lam": 30.0,
+      "tim": 9.2,
+      "cam": 0.8,
+      "do": 0.0
+    },
+    "sub_boss_45": {
+      "pham": 15.0,
+      "luc": 45.0,
+      "lam": 30.0,
+      "tim": 9.2,
+      "cam": 0.75,
+      "do": 0.05
+    },
+    "zone_boss": {
+      "pham": 0.0,
+      "luc": 30.0,
+      "lam": 45.0,
+      "tim": 23.0,
+      "cam": 2.0,
+      "do": 0.0
+    },
+    "zone_boss_50": {
+      "pham": 0.0,
+      "luc": 30.0,
+      "lam": 45.0,
+      "tim": 23.0,
+      "cam": 1.9,
+      "do": 0.1
+    },
+    "chest_dong": {
+      "pham": 0.0,
+      "luc": 40.0,
+      "lam": 45.0,
+      "tim": 14.0,
+      "cam": 1.0,
+      "do": 0.0
+    },
+    "chest_ngan": {
+      "pham": 0.0,
+      "luc": 0.0,
+      "lam": 60.0,
+      "tim": 36.0,
+      "cam": 4.0,
+      "do": 0.0
+    },
+    "chest_kim_low": {
+      "pham": 0.0,
+      "luc": 0.0,
+      "lam": 30.0,
+      "tim": 60.0,
+      "cam": 10.0,
+      "do": 0.0
+    },
+    "chest_kim_high": {
+      "pham": 0.0,
+      "luc": 0.0,
+      "lam": 30.0,
+      "tim": 60.0,
+      "cam": 9.5,
+      "do": 0.5
+    }
+  },
+  "chests": {
+    "dong": {
+      "id": "dong",
+      "name": "Đồng Rương",
+      "sc_hunt_mult": 5.0,
+      "huyen_thiet": 2,
+      "rolls": [{ "table": "chest_dong", "count": 1 }],
+      "guaranteed_cam": 0,
+      "manh_thien_dao": 0
+    },
+    "ngan": {
+      "id": "ngan",
+      "name": "Ngân Rương",
+      "sc_hunt_mult": 10.0,
+      "huyen_thiet": 4,
+      "rolls": [{ "table": "chest_ngan", "count": 1 }],
+      "guaranteed_cam": 0,
+      "manh_thien_dao": 0
+    },
+    "kim": {
+      "id": "kim",
+      "name": "Kim Rương",
+      "sc_hunt_mult": 20.0,
+      "huyen_thiet": 8,
+      "rolls": [{ "table": "chest_kim", "count": 2 }],
+      "guaranteed_cam": 0,
+      "manh_thien_dao": 0
+    },
+    "thien_dao": {
+      "id": "thien_dao",
+      "name": "Thiên Đạo Bảo Rương",
+      "sc_hunt_mult": 40.0,
+      "huyen_thiet": 15,
+      "rolls": [{ "table": "chest_kim", "count": 1 }],
+      "guaranteed_cam": 1,
+      "manh_thien_dao": 1
+    }
+  }
+}
