@@ -35,7 +35,6 @@ class InitialSchoolSelectView(disnake.ui.View):
                 disnake.SelectOption(
                     label=f"{scfg['name']} — {sig['name']}"[:100],
                     value=sid,
-                    emoji=scfg["emoji"],
                     description=sig["description"][:100],
                 )
             )
@@ -68,7 +67,7 @@ class InitialSchoolSelectView(disnake.ui.View):
         for scfg in gd.schools.values():
             sig = scfg["signature"]
             pas = scfg["passive"]
-            lines.append(f"\n{scfg['emoji']} **{scfg['name']}** — Thần Thông: **{sig['name']}**\n• *{pas['name']}:* {pas['description']}")
+            lines.append(f"\n**{scfg['name']}** — Thần Thông: **{sig['name']}**\n• *{pas['name']}:* {pas['description']}")
 
         return make_embed(
             title="Nhập Môn Trấn Yêu Tháp — Chọn Lưu Phái",

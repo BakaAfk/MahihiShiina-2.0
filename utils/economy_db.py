@@ -48,8 +48,18 @@ from utils.pathway_data import (
     get_sequence_info,
     roll_pathway_potion_drop,
 )
+from utils.story_data import (
+    LIE_EATER_ELIGIBLE_GAMES,
+    STORY_TIERS,
+    compute_story_modifiers,
+    format_story_effect,
+    get_story_def,
+    get_tier_info,
+    resolve_story_tier,
+)
 
 VN_TZ = timezone(timedelta(hours=7))
+_EPOCH_UTC = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 REMINDER_COLUMNS = {
     "work": "last_work_ts",
@@ -76,22 +86,47 @@ def compute_effective_bank_cap(
     return abs_cap or pct_cap
 
 
-def compute_effective_cooldown(base_sec: int, reduce_pct: int = 0, *, min_sec: int = 60) -> int:
-    """Compute effective command cooldown after applying Khí Vận / Nghịch Thiên reduction %."""
+def compute_effective_cooldown(
+    base_sec: int,
+    reduce_pct: int = 0,
+    *,
+    flat_reduce_sec: int = 0,
+    min_sec: int = 60,
+) -> int:
+    """Compute effective command cooldown: apply flat Story reduction first, then Khí Vận %, clamped at min_sec."""
     floor = max(1, int(min_sec))
     base = max(floor, int(base_sec or floor))
+    flat = max(0, int(flat_reduce_sec or 0))
+    after_flat = max(0, base - flat)
     red = max(0, min(90, int(reduce_pct or 0)))
     if red <= 0:
-        return base
-    return max(floor, int(round(base * (1.0 - red / 100.0))))
+        return max(floor, after_flat)
+    return max(floor, int(round(after_flat * (1.0 - red / 100.0))))
 
 
-def command_cooldown_seconds(command: str, mods: dict[str, Any]) -> int:
+def command_cooldown_seconds(
+    command: str,
+    mods: dict[str, Any],
+    story_mods: dict[str, Any] | None = None,
+) -> int:
     if command == "id steal":
         return max(60, int(config.get_nested("CCCD_CONFIG.steal_cooldown_sec", 7200)))
     default = 1800 if command == "work" else 7200
     base = int(config.get_nested(f"ECONOMY_CONFIG.{command}_cooldown_sec", default))
-    return compute_effective_cooldown(base, int(mods.get(f"{command}_cd_reduce_pct", 0)))
+    flat_sec = 0
+    min_sec = 60
+    if command == "work" and story_mods:
+        flat_sec = max(0, int(story_mods.get("work_cd_reduce_sec", 0) or 0))
+        if flat_sec > 0:
+            default_floor = int(config.DEFAULT_SETTINGS["STORY_CONFIG"]["work_cd_min_sec"])
+            cfg_min = int(config.get_nested("STORY_CONFIG.work_cd_min_sec", default_floor) or default_floor)
+            min_sec = min(max(60, base), max(60, cfg_min))
+    return compute_effective_cooldown(
+        base,
+        int(mods.get(f"{command}_cd_reduce_pct", 0)),
+        flat_reduce_sec=flat_sec,
+        min_sec=min_sec,
+    )
 
 
 class EconomyError(Exception):
@@ -602,6 +637,36 @@ class EconomyDB:
                     updated_at INTEGER NOT NULL,
                     PRIMARY KEY (guild_id, owner_id)
                 );
+
+                CREATE TABLE IF NOT EXISTS user_stories (
+                    guild_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    story_id TEXT NOT NULL,
+                    tier INTEGER NOT NULL,
+                    unlocked_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (guild_id, user_id, story_id)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_stories_guild_user
+                    ON user_stories (guild_id, user_id);
+
+                CREATE TABLE IF NOT EXISTS user_story_progress (
+                    guild_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    daily_date TEXT NOT NULL DEFAULT '',
+                    daily_work_count INTEGER NOT NULL DEFAULT 0,
+                    daily_casino_bonus_used INTEGER NOT NULL DEFAULT 0,
+                    work_high_roll_streak INTEGER NOT NULL DEFAULT 0,
+                    best_work_high_roll_streak INTEGER NOT NULL DEFAULT 0,
+                    bj_nbj_streak INTEGER NOT NULL DEFAULT 0,
+                    best_bj_nbj_streak INTEGER NOT NULL DEFAULT 0,
+                    best_mines_k_eff INTEGER NOT NULL DEFAULT 0,
+                    lie_eater_window TEXT NOT NULL DEFAULT '',
+                    best_lie_eater_wr REAL NOT NULL DEFAULT 0.0,
+                    updated_at INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (guild_id, user_id)
+                );
                 """
             )
             # Safe schema migration for existing DBs
@@ -783,9 +848,13 @@ class EconomyDB:
             ).fetchone()
             last = int(row[column]) if row else 0
             mods = {}
-            if last and command != "id steal" and config.is_feature_enabled("cultivation", True):
-                mods = self._compute_modifiers_locked(conn, gid, uid, now)
-            seen = last if last + command_cooldown_seconds(command, mods) <= now else 0
+            story_mods = None
+            if last and command != "id steal":
+                if config.is_feature_enabled("cultivation", True):
+                    mods = self._compute_modifiers_locked(conn, gid, uid, now)
+                if command == "work" and config.is_feature_enabled("stories", True):
+                    story_mods = self._get_story_modifiers_locked(conn, gid, uid)
+            seen = last if last + command_cooldown_seconds(command, mods, story_mods=story_mods) <= now else 0
             conn.execute(
                 "INSERT OR IGNORE INTO cooldown_reminders (guild_id, user_id, command, notified_ts) VALUES (?, ?, ?, ?)",
                 (gid, uid, command, seen),
@@ -794,6 +863,7 @@ class EconomyDB:
     def due_reminders(self) -> list[tuple[int, int, str, int]]:
         now = int(time.time())
         cultivation = config.is_feature_enabled("cultivation", True)
+        stories_enabled = config.is_feature_enabled("stories", True)
         rob_enabled = config.get_nested("ECONOMY_CONFIG.rob_enabled", True)
         due = []
         with self._lock, self._connect() as conn:
@@ -811,9 +881,12 @@ class EconomyDB:
                 for row in rows:
                     gid, uid, last = row["guild_id"], row["user_id"], row["last_ts"]
                     mods = {}
+                    story_mods = None
                     if cultivation and command != "id steal":
                         mods = self._compute_modifiers_locked(conn, gid, uid, now)
-                    if last + command_cooldown_seconds(command, mods) <= now:
+                    if stories_enabled and command == "work":
+                        story_mods = self._get_story_modifiers_locked(conn, gid, uid)
+                    if last + command_cooldown_seconds(command, mods, story_mods=story_mods) <= now:
                         due.append((int(gid), int(uid), command, last))
         return due
 
@@ -1451,6 +1524,446 @@ class EconomyDB:
         )
         return refund, label
 
+    # --- Internal Locked ORV Story Helpers ---
+
+    @staticmethod
+    def _story_cfg() -> dict[str, Any]:
+        raw = config.get_setting("STORY_CONFIG", None)
+        if isinstance(raw, dict):
+            return raw
+        return dict(config.DEFAULT_SETTINGS["STORY_CONFIG"])
+
+    @staticmethod
+    def _story_cfg_int(cfg: dict[str, Any], key: str) -> int:
+        if key in cfg and cfg[key] is not None:
+            return int(cfg[key])
+        return int(config.DEFAULT_SETTINGS["STORY_CONFIG"][key])
+
+    @staticmethod
+    def _today_vn(now: int) -> str:
+        return (_EPOCH_UTC + timedelta(seconds=int(now))).astimezone(VN_TZ).strftime("%Y-%m-%d")
+
+    def _get_unlocked_story_tiers_locked(self, conn: sqlite3.Connection, gid: str, uid: str) -> dict[str, int]:
+        rows = conn.execute(
+            "SELECT story_id, tier FROM user_stories WHERE guild_id = ? AND user_id = ?",
+            (gid, uid),
+        ).fetchall()
+        return {str(r["story_id"]): int(r["tier"]) for r in rows}
+
+    def _get_story_modifiers_locked(
+        self,
+        conn: sqlite3.Connection,
+        gid: str,
+        uid: str,
+        cfg: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        tiers = self._get_unlocked_story_tiers_locked(conn, gid, uid)
+        return compute_story_modifiers(tiers, cfg or self._story_cfg())
+
+    def _ensure_story_progress_row_locked(
+        self,
+        conn: sqlite3.Connection,
+        gid: str,
+        uid: str,
+        now: int,
+    ) -> sqlite3.Row:
+        today_vn = self._today_vn(now)
+        row = conn.execute(
+            "SELECT * FROM user_story_progress WHERE guild_id = ? AND user_id = ?",
+            (gid, uid),
+        ).fetchone()
+        if row is None:
+            conn.execute(
+                """
+                INSERT INTO user_story_progress (guild_id, user_id, daily_date, updated_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (gid, uid, today_vn, now),
+            )
+            row = conn.execute(
+                "SELECT * FROM user_story_progress WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchone()
+        elif str(row["daily_date"] or "") != today_vn:
+            conn.execute(
+                """
+                UPDATE user_story_progress
+                SET daily_date = ?, daily_work_count = 0, daily_casino_bonus_used = 0, updated_at = ?
+                WHERE guild_id = ? AND user_id = ?
+                """,
+                (today_vn, now, gid, uid),
+            )
+            row = conn.execute(
+                "SELECT * FROM user_story_progress WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchone()
+        return row
+
+    def _try_unlock_story_locked(
+        self,
+        conn: sqlite3.Connection,
+        gid: str,
+        uid: str,
+        story_id: str,
+        candidate_tier: int,
+        cfg: dict[str, Any],
+        now: int,
+    ) -> dict[str, Any] | None:
+        tier = int(candidate_tier)
+        if tier <= 0:
+            return None
+        sdef = get_story_def(story_id)
+        t_info = get_tier_info(tier)
+        if sdef is None or t_info is None or tier not in sdef.available_tiers:
+            return None
+
+        row = conn.execute(
+            "SELECT tier FROM user_stories WHERE guild_id = ? AND user_id = ? AND story_id = ?",
+            (gid, uid, story_id),
+        ).fetchone()
+        old_tier = int(row["tier"]) if row is not None else 0
+        if tier <= old_tier:
+            return None
+
+        if row is None:
+            conn.execute(
+                """
+                INSERT INTO user_stories (guild_id, user_id, story_id, tier, unlocked_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (gid, uid, story_id, tier, now, now),
+            )
+        else:
+            conn.execute(
+                """
+                UPDATE user_stories
+                SET tier = ?, updated_at = ?
+                WHERE guild_id = ? AND user_id = ? AND story_id = ?
+                """,
+                (tier, now, gid, uid, story_id),
+            )
+
+        return {
+            "story_id": story_id,
+            "story_name": sdef.name,
+            "old_tier": old_tier,
+            "new_tier": tier,
+            "tier_label": t_info["label"],
+            "tier_tag": t_info["tag"],
+            "tier_color": t_info["color"],
+            "effect_text": format_story_effect(story_id, tier, cfg),
+            "is_upgrade": old_tier > 0,
+        }
+
+    def _apply_story_pve_effects_locked(
+        self,
+        conn: sqlite3.Connection,
+        gid: str,
+        uid: str,
+        *,
+        wager: int,
+        payout: int,
+        won: bool,
+        game_type: str,
+        surrendered: bool = False,
+        now: int,
+        rng: random.Random | None = None,
+    ) -> dict[str, Any]:
+        """Apply already-unlocked ORV Story PvE win/loss buffs under daily cap before tracking unlocks."""
+        empty = {
+            "story_win_bonus": 0,
+            "story_loss_save": 0,
+            "story_cashback": 0,
+            "story_daily_cap_hit": False,
+            "skip_insurance": False,
+        }
+        if not config.is_feature_enabled("stories", True) or wager <= 0:
+            return empty
+
+        story_cfg = self._story_cfg()
+        story_mods = self._get_story_modifiers_locked(conn, gid, uid, story_cfg)
+        if int(story_mods.get("unlocked_count", 0)) <= 0:
+            return empty
+
+        daily_cap = max(0, int(story_mods.get("daily_casino_bonus_cap", 0)))
+
+        # Win: Con Nguoi Cua Hien Gia (net profit bonus)
+        if won and payout > wager:
+            pct = max(0, int(story_mods.get("pve_win_profit_pct", 0)))
+            cap = max(0, int(story_mods.get("pve_win_cap", 0)))
+            if pct <= 0 or cap <= 0:
+                return empty
+            net_profit = payout - wager
+            raw_bonus = int(round(net_profit * pct / 100.0))
+            capped_bonus = min(raw_bonus, cap)
+            if capped_bonus <= 0:
+                return empty
+
+            p_row = self._ensure_story_progress_row_locked(conn, gid, uid, now)
+            daily_used = int(p_row["daily_casino_bonus_used"])
+            daily_remaining = max(0, daily_cap - daily_used)
+            bonus = min(capped_bonus, daily_remaining)
+            daily_cap_hit = (bonus < capped_bonus) or (daily_cap > 0 and daily_used + bonus >= daily_cap)
+
+            if bonus > 0:
+                wallet = self._ensure_wallet_row(conn, gid, uid, now)
+                new_bal = int(wallet["balance"]) + bonus
+                conn.execute(
+                    """
+                    UPDATE wallets
+                    SET balance = ?, total_won = total_won + ?, total_earned_games = total_earned_games + ?, updated_at = ?
+                    WHERE guild_id = ? AND user_id = ?
+                    """,
+                    (new_bal, bonus, bonus, now, gid, uid),
+                )
+                self._insert_tx(
+                    conn,
+                    gid=gid,
+                    uid=uid,
+                    delta=bonus,
+                    balance_after=new_bal,
+                    tx_type="story_win_bonus",
+                    source=game_type,
+                    meta={"wager": wager, "net_profit": net_profit, "pct": pct, "cap": cap},
+                    now=now,
+                )
+                conn.execute(
+                    """
+                    UPDATE user_story_progress
+                    SET daily_casino_bonus_used = ?, updated_at = ?
+                    WHERE guild_id = ? AND user_id = ?
+                    """,
+                    (daily_used + bonus, now, gid, uid),
+                )
+            return {
+                "story_win_bonus": bonus,
+                "story_loss_save": 0,
+                "story_cashback": 0,
+                "story_daily_cap_hit": daily_cap_hit,
+                "skip_insurance": False,
+            }
+
+        # Loss: Step 1 Lie Eater save -> Step 2 Thuc Luc Toi Thuong cashback
+        if not won and payout < wager and not surrendered:
+            save_pct = max(0, int(story_mods.get("pve_save_chance_pct", 0)))
+            save_cap = max(0, int(story_mods.get("pve_save_cap", 0)))
+            cb_pct = max(0, int(story_mods.get("pve_cashback_pct", 0)))
+            cb_cap = max(0, int(story_mods.get("pve_cashback_cap", 0)))
+            if (save_pct <= 0 or save_cap <= 0) and (cb_pct <= 0 or cb_cap <= 0):
+                return empty
+
+            loss = wager - payout
+            p_row = self._ensure_story_progress_row_locked(conn, gid, uid, now)
+            daily_used = int(p_row["daily_casino_bonus_used"])
+            daily_remaining = max(0, daily_cap - daily_used)
+            r = rng or random
+
+            save = 0
+            cb = 0
+            daily_cap_hit = False
+            skip_insurance = False
+
+            # Step 1: Lie Eater probabilistic loss nullification
+            if save_pct > 0 and save_cap > 0 and (r.random() * 100.0) < float(save_pct):
+                capped_save = min(loss, save_cap)
+                if capped_save > 0:
+                    save = min(capped_save, daily_remaining)
+                    if save < capped_save or (daily_cap > 0 and daily_used + save >= daily_cap):
+                        daily_cap_hit = True
+                    if save > 0:
+                        wallet = self._ensure_wallet_row(conn, gid, uid, now)
+                        new_bal = int(wallet["balance"]) + save
+                        conn.execute(
+                            "UPDATE wallets SET balance = ?, total_won = total_won + ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                            (new_bal, save, now, gid, uid),
+                        )
+                        self._insert_tx(
+                            conn,
+                            gid=gid,
+                            uid=uid,
+                            delta=save,
+                            balance_after=new_bal,
+                            tx_type="story_loss_save",
+                            source=game_type,
+                            meta={"loss": loss, "save_pct": save_pct, "save_cap": save_cap},
+                            now=now,
+                        )
+                        daily_used += save
+                        daily_remaining = max(0, daily_cap - daily_used)
+                        conn.execute(
+                            """
+                            UPDATE user_story_progress
+                            SET daily_casino_bonus_used = ?, updated_at = ?
+                            WHERE guild_id = ? AND user_id = ?
+                            """,
+                            (daily_used, now, gid, uid),
+                        )
+                    if save >= loss:
+                        skip_insurance = True
+                        return {
+                            "story_win_bonus": 0,
+                            "story_loss_save": save,
+                            "story_cashback": 0,
+                            "story_daily_cap_hit": daily_cap_hit,
+                            "skip_insurance": skip_insurance,
+                        }
+
+            # Step 2: Thuc Luc Toi Thuong cashback on remaining loss
+            rem_loss = loss - save
+            if rem_loss > 0 and cb_pct > 0 and cb_cap > 0:
+                raw_cb = max(1, (rem_loss * cb_pct) // 100)
+                capped_cb = min(rem_loss, raw_cb, cb_cap)
+                if capped_cb > 0:
+                    cb = min(capped_cb, daily_remaining)
+                    if cb < capped_cb or (daily_cap > 0 and daily_used + cb >= daily_cap):
+                        daily_cap_hit = True
+                    if cb > 0:
+                        wallet = self._ensure_wallet_row(conn, gid, uid, now)
+                        new_bal = int(wallet["balance"]) + cb
+                        conn.execute(
+                            "UPDATE wallets SET balance = ?, total_won = total_won + ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                            (new_bal, cb, now, gid, uid),
+                        )
+                        self._insert_tx(
+                            conn,
+                            gid=gid,
+                            uid=uid,
+                            delta=cb,
+                            balance_after=new_bal,
+                            tx_type="story_cashback",
+                            source=game_type,
+                            meta={"rem_loss": rem_loss, "cb_pct": cb_pct, "cb_cap": cb_cap},
+                            now=now,
+                        )
+                        daily_used += cb
+                        conn.execute(
+                            """
+                            UPDATE user_story_progress
+                            SET daily_casino_bonus_used = ?, updated_at = ?
+                            WHERE guild_id = ? AND user_id = ?
+                            """,
+                            (daily_used, now, gid, uid),
+                        )
+                    if save + cb >= loss:
+                        skip_insurance = True
+
+            return {
+                "story_win_bonus": 0,
+                "story_loss_save": save,
+                "story_cashback": cb,
+                "story_daily_cap_hit": daily_cap_hit,
+                "skip_insurance": skip_insurance,
+            }
+
+        return empty
+
+    def _track_story_pve_progress_locked(
+        self,
+        conn: sqlite3.Connection,
+        gid: str,
+        uid: str,
+        *,
+        game_type: str,
+        wager: int,
+        payout: int,
+        won: bool,
+        details: dict[str, Any] | None = None,
+        now: int,
+    ) -> list[dict[str, Any]]:
+        """Update Casino PvE Story progress and return any newly unlocked or upgraded Stories."""
+        if not config.is_feature_enabled("stories", True):
+            return []
+        gtype = str(game_type or "").lower()
+        if gtype != "mines" and gtype != "blackjack" and gtype not in LIE_EATER_ELIGIBLE_GAMES:
+            return []
+
+        story_cfg = self._story_cfg()
+        det = details or {}
+        unlocks: list[dict[str, Any]] = []
+
+        # 1. Con Nguoi Cua Hien Gia (Mines clear all safe cells)
+        if gtype == "mines":
+            min_bet_mines = self._story_cfg_int(story_cfg, "min_bet_mines")
+            cleared_all = bool(det.get("cleared_all"))
+            bombs = int(det.get("bombs") or 0)
+            if won and cleared_all and wager >= min_bet_mines and 1 <= bombs <= 15:
+                k_eff = min(bombs, 16 - bombs)
+                p_row = self._ensure_story_progress_row_locked(conn, gid, uid, now)
+                best_k = max(int(p_row["best_mines_k_eff"]), k_eff)
+                conn.execute(
+                    "UPDATE user_story_progress SET best_mines_k_eff = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (best_k, now, gid, uid),
+                )
+                cand_tier = resolve_story_tier("sages_eye", k_eff, story_cfg)
+                u = self._try_unlock_story_locked(conn, gid, uid, "sages_eye", cand_tier, story_cfg, now)
+                if u is not None:
+                    unlocks.append(u)
+            return unlocks
+
+        # 2. Thuc Luc Toi Thuong (Blackjack consecutive Natural Blackjack wins)
+        if gtype == "blackjack":
+            p_row = self._ensure_story_progress_row_locked(conn, gid, uid, now)
+            cur_streak = int(p_row["bj_nbj_streak"])
+            best_streak = int(p_row["best_bj_nbj_streak"])
+            min_bet_bj = self._story_cfg_int(story_cfg, "min_bet_bj")
+            if "is_push" in det:
+                bj_is_push = bool(det.get("is_push"))
+            else:
+                bj_is_push = not won and payout == wager and not bool(det.get("surrendered"))
+            if bj_is_push:
+                new_streak = cur_streak
+            elif bool(det.get("player_natural_bj")) and won and wager >= min_bet_bj:
+                new_streak = cur_streak + 1
+                best_streak = max(best_streak, new_streak)
+            else:
+                new_streak = 0
+            if new_streak != cur_streak or best_streak != int(p_row["best_bj_nbj_streak"]):
+                conn.execute(
+                    """
+                    UPDATE user_story_progress
+                    SET bj_nbj_streak = ?, best_bj_nbj_streak = ?, updated_at = ?
+                    WHERE guild_id = ? AND user_id = ?
+                    """,
+                    (new_streak, best_streak, now, gid, uid),
+                )
+            if new_streak > 0:
+                cand_tier = resolve_story_tier("absolute_strength", new_streak, story_cfg)
+                u = self._try_unlock_story_locked(conn, gid, uid, "absolute_strength", cand_tier, story_cfg, now)
+                if u is not None:
+                    unlocks.append(u)
+
+        # 3. Lie Eater (rolling window of eligible PvE games)
+        if gtype in LIE_EATER_ELIGIBLE_GAMES:
+            min_bet_le = self._story_cfg_int(story_cfg, "min_bet_lie_eater")
+            is_push = bool(det.get("is_push")) or (not won and payout == wager)
+            if wager >= min_bet_le and not is_push:
+                p_row = self._ensure_story_progress_row_locked(conn, gid, uid, now)
+                window_size = max(1, self._story_cfg_int(story_cfg, "lie_eater_window_size"))
+                cur_window = str(p_row["lie_eater_window"] or "")
+                ch = "W" if won else "L"
+                new_window = (cur_window + ch)[-window_size:]
+                best_wr = float(p_row["best_lie_eater_wr"] or 0.0)
+                cand_tier = 0
+                if len(new_window) >= window_size:
+                    wins = new_window.count("W")
+                    wr_pct = (wins * 100.0) / float(window_size)
+                    best_wr = max(best_wr, round(wr_pct, 2))
+                    cand_tier = resolve_story_tier("lie_eater", wr_pct, story_cfg)
+                conn.execute(
+                    """
+                    UPDATE user_story_progress
+                    SET lie_eater_window = ?, best_lie_eater_wr = ?, updated_at = ?
+                    WHERE guild_id = ? AND user_id = ?
+                    """,
+                    (new_window, best_wr, now, gid, uid),
+                )
+                if cand_tier > 0:
+                    u = self._try_unlock_story_locked(conn, gid, uid, "lie_eater", cand_tier, story_cfg, now)
+                    if u is not None:
+                        unlocks.append(u)
+
+        return unlocks
+
     # --- Daily / Work / Rob ---
 
     def claim_daily(
@@ -1546,6 +2059,7 @@ class EconomyDB:
         reward: int,
         cooldown_sec: int,
         job_title: str = "",
+        raw_reward: int | None = None,
     ) -> dict[str, Any]:
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
@@ -1558,6 +2072,7 @@ class EconomyDB:
                 raise CooldownError(cd - (now - last_ts))
 
             amt = max(1, int(reward))
+            eff_raw = int(raw_reward) if raw_reward is not None else amt
             new_bal = int(row["balance"]) + amt
             conn.execute(
                 """
@@ -1576,16 +2091,50 @@ class EconomyDB:
                 balance_after=new_bal,
                 tx_type="work",
                 source="work",
-                meta={"job": job_title},
+                meta={"job": job_title, "raw_reward": eff_raw},
                 now=now,
             )
             garnish = self._apply_cccd_garnish_locked(conn, gid, uid, amt, new_bal, now)
+
+            story_unlocks: list[dict[str, Any]] = []
+            daily_work_count = 0
+            work_high_roll_streak = 0
+            if config.is_feature_enabled("stories", True):
+                story_cfg = self._story_cfg()
+                p_row = self._ensure_story_progress_row_locked(conn, gid, uid, now)
+                daily_work_count = int(p_row["daily_work_count"]) + 1
+                hr_threshold = self._story_cfg_int(story_cfg, "work_high_roll_threshold")
+                if eff_raw >= hr_threshold:
+                    work_high_roll_streak = int(p_row["work_high_roll_streak"]) + 1
+                else:
+                    work_high_roll_streak = 0
+                best_hr_streak = max(int(p_row["best_work_high_roll_streak"]), work_high_roll_streak)
+                conn.execute(
+                    """
+                    UPDATE user_story_progress
+                    SET daily_work_count = ?, work_high_roll_streak = ?, best_work_high_roll_streak = ?, updated_at = ?
+                    WHERE guild_id = ? AND user_id = ?
+                    """,
+                    (daily_work_count, work_high_roll_streak, best_hr_streak, now, gid, uid),
+                )
+                ind_tier = resolve_story_tier("industrial_revolution", daily_work_count, story_cfg)
+                u_ind = self._try_unlock_story_locked(conn, gid, uid, "industrial_revolution", ind_tier, story_cfg, now)
+                if u_ind is not None:
+                    story_unlocks.append(u_ind)
+                punch_tier = resolve_story_tier("mystic_punch", work_high_roll_streak, story_cfg)
+                u_punch = self._try_unlock_story_locked(conn, gid, uid, "mystic_punch", punch_tier, story_cfg, now)
+                if u_punch is not None:
+                    story_unlocks.append(u_punch)
+
             return {
                 "reward": amt,
                 "balance": garnish["balance_after"],
                 "next_work_ts": now + cd,
                 "garnished": garnish["garnished"],
                 "debt_remaining": garnish["debt_remaining"],
+                "story_unlocks": story_unlocks,
+                "daily_work_count": daily_work_count,
+                "work_high_roll_streak": work_high_roll_streak,
             }
 
     def execute_rob(
@@ -1885,6 +2434,7 @@ class EconomyDB:
         payout: int,
         won: bool,
         details: dict[str, Any] | None = None,
+        rng: random.Random | None = None,
     ) -> dict[str, Any]:
         """Finalize a PvE match and credit any payout atomically (idempotent against double-settle)."""
         gid, uid = str(guild_id), str(user_id)
@@ -1898,7 +2448,25 @@ class EconomyDB:
                 (int(match_id), gid),
             ).fetchone()
             if m_row is None or m_row["status"] != "active":
-                return self.get_wallet(gid, uid)
+                cur_w = conn.execute(
+                    "SELECT * FROM wallets WHERE guild_id = ? AND user_id = ?",
+                    (gid, uid),
+                ).fetchone()
+                wallet_dict = self._row_to_wallet(cur_w, gid, uid)
+                wallet_dict.update(
+                    {
+                        "payout": 0,
+                        "insurance_refund": 0,
+                        "insurance_label": None,
+                        "bach_chien_bonus": False,
+                        "story_win_bonus": 0,
+                        "story_loss_save": 0,
+                        "story_cashback": 0,
+                        "story_daily_cap_hit": False,
+                        "story_unlocks": [],
+                    }
+                )
+                return wallet_dict
 
             row = self._ensure_wallet_row(conn, gid, uid, now)
             new_bal = int(row["balance"]) + pay
@@ -1947,18 +2515,51 @@ class EconomyDB:
                     meta={"match_id": int(match_id), "wager": wager, "won": won},
                     now=now,
                 )
+            surrendered = bool((details or {}).get("surrendered"))
+            story_fx = self._apply_story_pve_effects_locked(
+                conn,
+                gid,
+                uid,
+                wager=wager,
+                payout=pay,
+                won=won,
+                game_type=game_type,
+                surrendered=surrendered,
+                now=now,
+                rng=rng,
+            )
             ins_refund, ins_label = (0, None)
-            if not won and pay < wager:
-                ins_refund, ins_label = self._apply_pve_insurance_locked(conn, gid, uid, wager, pay, game_type, now)
+            payout_effective = pay + story_fx["story_loss_save"] + story_fx["story_cashback"]
+            if not won and not story_fx["skip_insurance"] and payout_effective < wager:
+                ins_refund, ins_label = self._apply_pve_insurance_locked(
+                    conn, gid, uid, wager, payout_effective, game_type, now
+                )
             bach_chien = self._track_pve_bach_chien_locked(conn, gid, uid, won=won, net_loss=(pay < wager), now=now)
+            story_unlocks = self._track_story_pve_progress_locked(
+                conn,
+                gid,
+                uid,
+                game_type=game_type,
+                wager=wager,
+                payout=pay,
+                won=won,
+                details=details,
+                now=now,
+            )
             updated = conn.execute(
                 "SELECT * FROM wallets WHERE guild_id = ? AND user_id = ?",
                 (gid, uid),
             ).fetchone()
             wallet_dict = self._row_to_wallet(updated, gid, uid)
+            wallet_dict["payout"] = pay + story_fx["story_win_bonus"]
             wallet_dict["insurance_refund"] = ins_refund
             wallet_dict["insurance_label"] = ins_label
             wallet_dict["bach_chien_bonus"] = bach_chien
+            wallet_dict["story_win_bonus"] = story_fx["story_win_bonus"]
+            wallet_dict["story_loss_save"] = story_fx["story_loss_save"]
+            wallet_dict["story_cashback"] = story_fx["story_cashback"]
+            wallet_dict["story_daily_cap_hit"] = story_fx["story_daily_cap_hit"]
+            wallet_dict["story_unlocks"] = story_unlocks
             return wallet_dict
 
     def play_instant_pve(
@@ -1971,6 +2572,7 @@ class EconomyDB:
         payout: int,
         won: bool,
         details: dict[str, Any] | None = None,
+        rng: random.Random | None = None,
     ) -> dict[str, Any]:
         """Single-transaction bet + settle for instant PvE games (Slots, Tài Xỉu, Coinflip, Dice)."""
         amt = int(bet)
@@ -2037,22 +2639,56 @@ class EconomyDB:
                 meta={"match_id": match_id, "bet": amt, "payout": pay},
                 now=now,
             )
+            surrendered = bool((details or {}).get("surrendered"))
+            story_fx = self._apply_story_pve_effects_locked(
+                conn,
+                gid,
+                uid,
+                wager=amt,
+                payout=pay,
+                won=won,
+                game_type=game_type,
+                surrendered=surrendered,
+                now=now,
+                rng=rng,
+            )
+            new_bal += story_fx["story_win_bonus"] + story_fx["story_loss_save"] + story_fx["story_cashback"]
             ins_refund, ins_label = (0, None)
-            if not won and pay < amt:
-                ins_refund, ins_label = self._apply_pve_insurance_locked(conn, gid, uid, amt, pay, game_type, now)
+            payout_effective = pay + story_fx["story_loss_save"] + story_fx["story_cashback"]
+            if not won and not story_fx["skip_insurance"] and payout_effective < amt:
+                ins_refund, ins_label = self._apply_pve_insurance_locked(
+                    conn, gid, uid, amt, payout_effective, game_type, now
+                )
                 new_bal += ins_refund
             bach_chien = self._track_pve_bach_chien_locked(conn, gid, uid, won=won, net_loss=(pay < amt), now=now)
             if bach_chien:
                 new_bal += 500
+            story_unlocks = self._track_story_pve_progress_locked(
+                conn,
+                gid,
+                uid,
+                game_type=game_type,
+                wager=amt,
+                payout=pay,
+                won=won,
+                details=details,
+                now=now,
+            )
+            total_payout = pay + story_fx["story_win_bonus"]
             return {
                 "match_id": match_id,
                 "bet": amt,
-                "payout": pay,
-                "net": net,
+                "payout": total_payout,
+                "net": total_payout - amt,
                 "balance": new_bal,
                 "insurance_refund": ins_refund,
                 "insurance_label": ins_label,
                 "bach_chien_bonus": bach_chien,
+                "story_win_bonus": story_fx["story_win_bonus"],
+                "story_loss_save": story_fx["story_loss_save"],
+                "story_cashback": story_fx["story_cashback"],
+                "story_daily_cap_hit": story_fx["story_daily_cap_hit"],
+                "story_unlocks": story_unlocks,
             }
 
     # --- Casino PvP Escrow ---
@@ -3129,8 +3765,9 @@ class EconomyDB:
         is_pve: bool,
         source: str,
         round_no: int,
+        rng: random.Random | None = None,
     ) -> dict[str, Any]:
-        """Settle a single user's bet on the 24/7 Tài Xỉu table (updates casino stats & auto-applies PvE insurance)."""
+        """Settle a single user's bet on the 24/7 Tài Xỉu table (updates casino stats & auto-applies PvE Story/insurance)."""
         gid, uid = str(guild_id), str(user_id)
         amt = max(0, int(stake))
         pay = max(0, int(payout))
@@ -3169,15 +3806,56 @@ class EconomyDB:
                     meta={"round_no": int(round_no), "stake": amt, "payout": pay},
                     now=now,
                 )
+            story_fx = {
+                "story_win_bonus": 0,
+                "story_loss_save": 0,
+                "story_cashback": 0,
+                "story_daily_cap_hit": False,
+                "skip_insurance": False,
+            }
+            story_unlocks: list[dict[str, Any]] = []
             ins_refund, ins_label = (0, None)
-            if is_pve and not won and pay < amt:
-                ins_refund, ins_label = self._apply_pve_insurance_locked(conn, gid, uid, amt, pay, source, now)
-                new_bal += ins_refund
+            if is_pve:
+                story_fx = self._apply_story_pve_effects_locked(
+                    conn,
+                    gid,
+                    uid,
+                    wager=amt,
+                    payout=pay,
+                    won=won,
+                    game_type="taixiu_pve",
+                    surrendered=False,
+                    now=now,
+                    rng=rng,
+                )
+                new_bal += story_fx["story_win_bonus"] + story_fx["story_loss_save"] + story_fx["story_cashback"]
+                payout_effective = pay + story_fx["story_loss_save"] + story_fx["story_cashback"]
+                if not won and not story_fx["skip_insurance"] and payout_effective < amt:
+                    ins_refund, ins_label = self._apply_pve_insurance_locked(
+                        conn, gid, uid, amt, payout_effective, source, now
+                    )
+                    new_bal += ins_refund
+                story_unlocks = self._track_story_pve_progress_locked(
+                    conn,
+                    gid,
+                    uid,
+                    game_type="taixiu_pve",
+                    wager=amt,
+                    payout=pay,
+                    won=won,
+                    details={"round_no": int(round_no), "source": source},
+                    now=now,
+                )
             return {
                 "balance": new_bal,
-                "payout": pay,
+                "payout": pay + story_fx["story_win_bonus"],
                 "insurance_refund": ins_refund,
                 "insurance_label": ins_label,
+                "story_win_bonus": story_fx["story_win_bonus"],
+                "story_loss_save": story_fx["story_loss_save"],
+                "story_cashback": story_fx["story_cashback"],
+                "story_daily_cap_hit": story_fx["story_daily_cap_hit"],
+                "story_unlocks": story_unlocks,
             }
 
     # --- Queries, Leaderboards & Summaries ---
@@ -5062,6 +5740,164 @@ class EconomyDB:
                 }
             )
         return out
+
+    # --- ORV Story System Public Queries ---
+
+    def get_story_modifiers(self, guild_id: int | str, user_id: int | str) -> dict[str, Any]:
+        """Return aggregated ORV Story modifiers for a user (computed dynamically from STORY_CONFIG)."""
+        gid, uid = str(guild_id), str(user_id)
+        with self._lock, self._connect(write=False) as conn:
+            return self._get_story_modifiers_locked(conn, gid, uid)
+
+    def get_user_story_profile(self, guild_id: int | str, user_id: int | str) -> dict[str, Any]:
+        """Return unlocked Stories, active modifiers, daily usage/cap, and progress stats for a user."""
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        today_vn = self._today_vn(now)
+        story_cfg = self._story_cfg()
+        window_size = max(1, self._story_cfg_int(story_cfg, "lie_eater_window_size"))
+
+        with self._lock, self._connect(write=False) as conn:
+            s_rows = conn.execute(
+                "SELECT story_id, tier, unlocked_at, updated_at FROM user_stories WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchall()
+            p_row = conn.execute(
+                "SELECT * FROM user_story_progress WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchone()
+
+        tiers_map: dict[str, int] = {}
+        unlocked: dict[str, dict[str, Any]] = {}
+        for r in s_rows:
+            sid = str(r["story_id"])
+            tier = int(r["tier"])
+            sdef = get_story_def(sid)
+            t_info = get_tier_info(tier)
+            if sdef is None or t_info is None or tier not in sdef.available_tiers:
+                continue
+            tiers_map[sid] = tier
+            unlocked[sid] = {
+                "story_id": sid,
+                "story_name": sdef.name,
+                "tier": tier,
+                "tier_label": t_info["label"],
+                "tier_tag": t_info["tag"],
+                "tier_color": t_info["color"],
+                "effect_text": format_story_effect(sid, tier, story_cfg),
+                "unlocked_at": int(r["unlocked_at"]),
+                "updated_at": int(r["updated_at"]),
+            }
+
+        modifiers = compute_story_modifiers(tiers_map, story_cfg)
+        daily_cap = max(0, int(modifiers.get("daily_casino_bonus_cap", 0)))
+
+        if p_row is None:
+            daily_work_count = 0
+            daily_casino_bonus_used = 0
+            work_high_roll_streak = 0
+            best_work_high_roll_streak = 0
+            bj_nbj_streak = 0
+            best_bj_nbj_streak = 0
+            best_mines_k_eff = 0
+            raw_window = ""
+            best_lie_eater_wr = 0.0
+        else:
+            same_day = str(p_row["daily_date"] or "") == today_vn
+            daily_work_count = int(p_row["daily_work_count"]) if same_day else 0
+            daily_casino_bonus_used = int(p_row["daily_casino_bonus_used"]) if same_day else 0
+            work_high_roll_streak = int(p_row["work_high_roll_streak"])
+            best_work_high_roll_streak = int(p_row["best_work_high_roll_streak"])
+            bj_nbj_streak = int(p_row["bj_nbj_streak"])
+            best_bj_nbj_streak = int(p_row["best_bj_nbj_streak"])
+            best_mines_k_eff = int(p_row["best_mines_k_eff"])
+            raw_window = str(p_row["lie_eater_window"] or "")
+            best_lie_eater_wr = float(p_row["best_lie_eater_wr"] or 0.0)
+
+        eff_window = raw_window[-window_size:] if raw_window else ""
+        games_in_window = len(eff_window)
+        wins_in_window = eff_window.count("W")
+        current_wr = round((wins_in_window * 100.0) / float(games_in_window), 2) if games_in_window > 0 else 0.0
+
+        return {
+            "unlocked": unlocked,
+            "modifiers": modifiers,
+            "daily_date": today_vn,
+            "daily_work_count": daily_work_count,
+            "daily_casino_bonus_used": daily_casino_bonus_used,
+            "daily_casino_bonus_remaining": max(0, daily_cap - daily_casino_bonus_used),
+            "work_high_roll_streak": work_high_roll_streak,
+            "best_work_high_roll_streak": best_work_high_roll_streak,
+            "bj_nbj_streak": bj_nbj_streak,
+            "best_bj_nbj_streak": best_bj_nbj_streak,
+            "best_mines_k_eff": best_mines_k_eff,
+            "lie_eater_games_in_window": games_in_window,
+            "lie_eater_window_size": window_size,
+            "lie_eater_current_wr": current_wr,
+            "best_lie_eater_wr": best_lie_eater_wr,
+        }
+
+    def get_story_leaderboard(self, guild_id: int | str, limit: int = 15) -> list[dict[str, Any]]:
+        """Return server Story leaderboard ranked by total_score, unlocked_count, and highest_tier."""
+        gid = str(guild_id)
+        lim = max(1, min(50, int(limit)))
+        with self._lock, self._connect(write=False) as conn:
+            rows = conn.execute(
+                """
+                SELECT user_id, story_id, tier, updated_at
+                FROM user_stories
+                WHERE guild_id = ?
+                """,
+                (gid,),
+            ).fetchall()
+
+        per_user: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            sid = str(r["story_id"])
+            tier = int(r["tier"])
+            sdef = get_story_def(sid)
+            t_info = STORY_TIERS.get(tier)
+            if sdef is None or t_info is None or tier not in sdef.available_tiers:
+                continue
+            uid = str(r["user_id"])
+            entry = per_user.setdefault(
+                uid,
+                {
+                    "user_id": uid,
+                    "unlocked_count": 0,
+                    "total_score": 0,
+                    "highest_tier": 0,
+                    "highest_tier_label": "",
+                    "_last_updated": 0,
+                },
+            )
+            entry["unlocked_count"] += 1
+            entry["total_score"] += int(t_info["score"])
+            if tier > entry["highest_tier"]:
+                entry["highest_tier"] = tier
+                entry["highest_tier_label"] = str(t_info["label"])
+            entry["_last_updated"] = max(entry["_last_updated"], int(r["updated_at"]))
+
+        ranked = sorted(
+            per_user.values(),
+            key=lambda item: (
+                -item["total_score"],
+                -item["unlocked_count"],
+                -item["highest_tier"],
+                item["_last_updated"],
+                item["user_id"],
+            ),
+        )[:lim]
+        return [
+            {
+                "user_id": item["user_id"],
+                "unlocked_count": item["unlocked_count"],
+                "total_score": item["total_score"],
+                "highest_tier": item["highest_tier"],
+                "highest_tier_label": item["highest_tier_label"],
+            }
+            for item in ranked
+        ]
 
 
 _ECON_DB_INSTANCE: EconomyDB | None = None

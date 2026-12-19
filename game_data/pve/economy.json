@@ -7,6 +7,8 @@
   "realm_level_caps": [7, 11, 17, 23, 30, 38, 47, 50],
   "max_level": 50,
   "loss_stamina_refund_pct": 0.50,
+  "hoi_linh_dan_stamina_gain": 50,
+  "hoi_linh_dan_shop_daily_limit": 1,
   "activities": {
     "hunt": {
       "sc_mult": 1.0,

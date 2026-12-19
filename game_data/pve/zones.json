@@ -6,7 +6,7 @@
     {
       "id": 1,
       "name": "Vạn Thú Sơn Lâm",
-      "emoji": "🌲",
+      "emoji": "",
       "floor_min": 1,
       "floor_max": 10,
       "recommended_realms": "Phàm Nhân → Luyện Khí",
@@ -17,7 +17,7 @@
     {
       "id": 2,
       "name": "Hắc Thạch Quặng Động",
-      "emoji": "⛏️",
+      "emoji": "",
       "floor_min": 11,
       "floor_max": 20,
       "recommended_realms": "Trúc Cơ → Kết Tinh",
@@ -28,7 +28,7 @@
     {
       "id": 3,
       "name": "Độc Chướng Đầm Lầy",
-      "emoji": "🐸",
+      "emoji": "",
       "floor_min": 21,
       "floor_max": 30,
       "recommended_realms": "Kết Tinh → Kim Đan",
@@ -39,7 +39,7 @@
     {
       "id": 4,
       "name": "Hỏa Diễm Sơn",
-      "emoji": "🌋",
+      "emoji": "",
       "floor_min": 31,
       "floor_max": 40,
       "recommended_realms": "Nguyên Anh → Hóa Thần",
@@ -50,7 +50,7 @@
     {
       "id": 5,
       "name": "Vạn Niên Băng Uyên",
-      "emoji": "❄️",
+      "emoji": "",
       "floor_min": 41,
       "floor_max": 50,
       "recommended_realms": "Hóa Thần → Đăng Tiên",

@@ -5,7 +5,7 @@
     "thu_linh": {
       "id": "thu_linh",
       "name": "Thụ Linh",
-      "emoji": "🌳",
+      "emoji": "",
       "zone": 1,
       "boss_floor": 10,
       "piece_names": {
@@ -28,7 +28,7 @@
     "thach_khoi": {
       "id": "thach_khoi",
       "name": "Thạch Khôi",
-      "emoji": "🪨",
+      "emoji": "",
       "zone": 2,
       "boss_floor": 20,
       "piece_names": {
@@ -53,7 +53,7 @@
     "doc_giao": {
       "id": "doc_giao",
       "name": "Độc Giao",
-      "emoji": "🐍",
+      "emoji": "",
       "zone": 3,
       "boss_floor": 30,
       "piece_names": {
@@ -78,7 +78,7 @@
     "viem_ma": {
       "id": "viem_ma",
       "name": "Viêm Ma",
-      "emoji": "🔥",
+      "emoji": "",
       "zone": 4,
       "boss_floor": 40,
       "piece_names": {
@@ -103,7 +103,7 @@
     "han_long": {
       "id": "han_long",
       "name": "Hàn Long",
-      "emoji": "❄️",
+      "emoji": "",
       "zone": 5,
       "boss_floor": 50,
       "piece_names": {

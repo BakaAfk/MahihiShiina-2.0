@@ -39,20 +39,20 @@ def build_boss_battle_embed(
         heads = 1 + int(b.mechanic_data.get("extra_heads", 0))
         boss_tags.append(f"{heads} đầu")
     if st.player_turn >= st.enrage_turn:
-        boss_tags.append("🔥 Cuồng Nộ!")
+        boss_tags.append("Cuồng Nộ!")
     for d in b.dots:
         lbl = "Bỏng" if d.kind == "burn" else "Độc"
         boss_tags.append(f"{lbl} ({d.turns})")
     boss_tag_str = (" • " + " • ".join(boss_tags)) if boss_tags else ""
 
     lines = [
-        f"{bcfg['emoji']} **{b.name}** {hp_bar(b.cur_hp, b.max_hp)} **{b.cur_hp:,} / {b.max_hp:,}**{boss_tag_str}",
+        f"**{b.name}** {hp_bar(b.cur_hp, b.max_hp)} **{b.cur_hp:,} / {b.max_hp:,}**{boss_tag_str}",
     ]
     if st.boss_charging and st.status == "active":
-        lines.append("⚠️ **Yêu Vương đang Tụ Lực! Đòn kế tiếp gây 200% sát thương.**")
+        lines.append("**[Cảnh báo] Yêu Vương đang Tụ Lực! Đòn kế tiếp gây 200% sát thương.**")
 
     sch = gd.schools.get(p.school_id) if p.school_id else None
-    sch_name = f"{sch['emoji']} {sch['name']}" if sch else "Tu Sĩ"
+    sch_name = sch["name"] if sch else "Tu Sĩ"
     w_txt = ""
     if p.weapon_id and p.weapon_id in gd.weapons:
         w = gd.weapons[p.weapon_id]
@@ -104,9 +104,9 @@ def build_boss_battle_embed(
     settlement = sess.get("settlement")
     if settlement:
         if settlement["won"]:
-            fc_badge = "🌟 **Thưởng Hạ Lần Đầu!**\n" if settlement["first_clear"] else ""
+            fc_badge = "**[Thưởng Hạ Lần Đầu]**\n" if settlement["first_clear"] else ""
             unlock_txt = (
-                f"\n🔓 Đã mở khóa **Tầng {settlement['new_tower_floor']}**!"
+                f"\n**[Phá Tầng]** Đã mở khóa **Tầng {settlement['new_tower_floor']}**!"
                 if settlement["unlocked_next_floor"]
                 else ""
             )
@@ -139,7 +139,7 @@ class BossBattleView(disnake.ui.View):
     """Bảng điều khiển trận đánh Yêu Vương theo lượt (custom_id gắn `session_id:turn:action`)."""
 
     def __init__(self, cog: "PveBoss", guild_id: int, author: disnake.abc.User, sess: dict[str, Any]):
-        super().__init__(timeout=240.0)
+        super().__init__(timeout=600.0)
         self.cog = cog
         self.guild_id = guild_id
         self.author = author
@@ -304,17 +304,20 @@ class BossBattleView(disnake.ui.View):
                 await interaction.response.send_message(embed=warning_embed("Không thể thực hiện", str(exc)), ephemeral=True)
                 return
 
-        self.sess.update(updated)
-        self._rebuild_components()
-        embed = build_boss_battle_embed(self.author.display_name, self.sess)
-        await interaction.response.edit_message(embed=embed, view=self if self.sess["status"] == "active" else None)
+            # Cập nhật state, UI và registry ngay trong lock để tránh race với AFK watchdog
+            self.sess.update(updated)
+            self._rebuild_components()
+            embed = build_boss_battle_embed(self.author.display_name, self.sess)
+            finished = self.sess["status"] != "active"
+            if finished:
+                self.cog._active_views.pop(self.sess["id"], None)
+                self.stop()
+            else:
+                self.cog._touch_active_view(self.sess["id"], self, user_action=True)
 
-        if self.sess["status"] != "active":
-            self.cog._active_views.pop(self.sess["id"], None)
-            self.stop()
+        await interaction.response.edit_message(embed=embed, view=None if finished else self)
+        if finished:
             await self.cog._log_mythic_if_any(self.guild_id, self.author, interaction.channel, self.sess)
-        else:
-            self.cog._touch_active_view(self.sess["id"], self)
 
 
 class PveBoss(commands.Cog):
@@ -323,6 +326,7 @@ class PveBoss(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.pve_db = get_pve_db()
+        # session_id -> (user_last_act_ts, last_step_ts, view, message)
         self._active_views: dict[str, tuple[float, float, BossBattleView, disnake.Message | None]] = {}
 
     async def cog_load(self):
@@ -336,26 +340,45 @@ class PveBoss(commands.Cog):
         session_id: str,
         view: BossBattleView,
         message: disnake.Message | None = None,
+        *,
+        user_action: bool = True,
     ) -> None:
         now = time.time()
         old = self._active_views.get(session_id)
-        started = old[0] if old else now
-        msg = message or (old[3] if old else None)
-        self._active_views[session_id] = (started, now, view, msg)
+        if old is not None and old[2] is not view:
+            old[2].stop()
+        user_last = now if (user_action or old is None) else old[0]
+        msg = message if message is not None else (old[3] if old else None)
+        self._active_views[session_id] = (user_last, now, view, msg)
+
+    def clear_user_active_view(self, guild_id: int, user_id: int) -> None:
+        """Dừng và gỡ mọi BossBattleView đang mở của người chơi (dùng khi admin reset nhân vật)."""
+        gid, uid = int(guild_id), int(user_id)
+        for sid, (_, _, view, _) in list(self._active_views.items()):
+            if int(view.guild_id) == gid and int(view.author.id) == uid:
+                self._active_views.pop(sid, None)
+                view.stop()
 
     @tasks.loop(seconds=20)
     async def afk_watchdog_loop(self):
-        """SPEC §9: Treo máy 60s -> AI đánh lượt hiện tại; treo máy 180s -> AI đánh hết trận."""
+        """SPEC §9: Treo máy 60s -> AI đánh lượt hiện tại; treo máy 180s không thao tác -> AI đánh hết trận."""
         if not self.bot.is_ready() or not self._active_views:
             return
         now = time.time()
-        for sid, (started_ts, last_act_ts, view, msg) in list(self._active_views.items()):
-            idle = now - last_act_ts
-            if idle < 60.0:
+        for sid, (user_last_ts, last_step_ts, view, msg) in list(self._active_views.items()):
+            if (now - last_step_ts) < 60.0:
                 continue
-            full_auto = (now - started_ts >= 180.0) and (idle >= 180.0)
+            full_auto = (now - user_last_ts) >= 180.0
             lock = get_pve_user_lock(view.guild_id, view.author.id)
+            finished = False
+            embed: disnake.Embed | None = None
             async with lock:
+                cur_entry = self._active_views.get(sid)
+                if cur_entry is None or cur_entry[2] is not view:
+                    continue
+                if (time.time() - cur_entry[1]) < 60.0:
+                    continue
+                full_auto = (time.time() - cur_entry[0]) >= 180.0
                 try:
                     if full_auto:
                         act, param = "auto", None
@@ -372,22 +395,28 @@ class PveBoss(commands.Cog):
                     )
                 except Exception:
                     self._active_views.pop(sid, None)
+                    view.stop()
                     continue
 
-            view.sess.update(updated)
-            view._rebuild_components()
-            if view.sess["status"] != "active":
-                self._active_views.pop(sid, None)
-                view.stop()
-            else:
-                self._active_views[sid] = (started_ts, now, view, msg)
+                view.sess.update(updated)
+                view._rebuild_components()
+                embed = build_boss_battle_embed(view.author.display_name, view.sess)
+                finished = view.sess["status"] != "active"
+                if finished:
+                    self._active_views.pop(sid, None)
+                    view.stop()
+                else:
+                    # Giữ nguyên user_last_ts để đạt mốc 180s sẽ chuyển sang đánh hết trận (full_auto)
+                    self._active_views[sid] = (cur_entry[0], time.time(), view, cur_entry[3])
+                    msg = cur_entry[3]
 
-            if msg is not None:
+            if msg is not None and embed is not None:
                 try:
-                    embed = build_boss_battle_embed(view.author.display_name, view.sess)
-                    await msg.edit(embed=embed, view=view if view.sess["status"] == "active" else None)
+                    await msg.edit(embed=embed, view=None if finished else view)
                 except disnake.HTTPException:
                     pass
+            if finished:
+                await self._log_mythic_if_any(view.guild_id, view.author, getattr(msg, "channel", None), view.sess)
 
     async def _log_mythic_if_any(self, guild_id: int, author: disnake.abc.User, channel: Any, sess: dict[str, Any]) -> None:
         settlement = sess.get("settlement") or {}
@@ -426,7 +455,7 @@ class PveBoss(commands.Cog):
 
         view = BossBattleView(self, inter.guild.id, inter.author, sess)
         embed = build_boss_battle_embed(inter.author.display_name, sess)
-        active_view = view if sess["status"] == "active" else None
+        active_view = view if sess["status"] == "active" else disnake.utils.MISSING
 
         if inter.response.is_done():
             msg = await inter.followup.send(embed=embed, view=active_view, wait=True)
@@ -440,8 +469,9 @@ class PveBoss(commands.Cog):
         if sess["status"] == "active":
             if msg is not None:
                 await asyncio.to_thread(self.pve_db.bind_boss_session_message, sess["id"], inter.channel.id, msg.id)
-            self._touch_active_view(sess["id"], view, msg)
+            self._touch_active_view(sess["id"], view, msg, user_action=True)
         else:
+            view.stop()
             await self._log_mythic_if_any(inter.guild.id, inter.author, inter.channel, sess)
 
     @commands.slash_command(name="khieuchien", description="Khiêu Chiến Tiểu Yêu Vương / Yêu Vương theo lượt (tầng 5, 10, ..., 50)")

@@ -55,6 +55,34 @@ STAT_LABELS: dict[str, str] = {
 }
 
 
+def parse_realm_color(raw: Any, fallback: int = Theme.PRIMARY) -> int:
+    """Chuyển đổi màu Cảnh Giới từ chuỗi hex (`#9CA3AF`) hoặc số nguyên sang mã màu int cho disnake.Embed."""
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, str):
+        cleaned = raw.strip()
+        if cleaned.startswith("#"):
+            cleaned = cleaned[1:]
+        elif cleaned.lower().startswith("0x"):
+            cleaned = cleaned[2:]
+        try:
+            return int(cleaned, 16)
+        except ValueError:
+            return fallback
+    return fallback
+
+
+def _pve_cfg_int(key: str, default: int) -> int:
+    pve_cfg = config.get_setting("PVE_CONFIG", {}) or {}
+    val = pve_cfg.get(key)
+    if val is None:
+        return int(default)
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return int(default)
+
+
 def get_pve_user_lock(guild_id: int, user_id: int) -> asyncio.Lock:
     key = (int(guild_id), int(user_id))
     lock = _USER_LOCKS.get(key)
@@ -120,13 +148,13 @@ async def ensure_pve_access(
             return False
 
         pve_db = get_pve_db()
-        char_state = await asyncio.to_thread(pve_db.get_character_state, inter.guild.id, inter.author.id)
+        jail_until = await asyncio.to_thread(pve_db.get_jail_until, inter.guild.id, inter.author.id)
         now = int(time.time())
-        if char_state["jail_until"] > now:
-            rem = format_duration(char_state["jail_until"] - now)
+        if jail_until > now:
+            rem = format_duration(jail_until - now)
             await send_error(
                 inter,
-                f"Bạn đang rơi vào trạng thái **Tẩu Hỏa Nhập Ma**, cần tĩnh tâm thêm **{rem}** (<t:{char_state['jail_until']}:R>).",
+                f"Bạn đang rơi vào trạng thái **Tẩu Hỏa Nhập Ma**, cần tĩnh tâm thêm **{rem}** (<t:{jail_until}:R>).",
                 title="Tẩu Hỏa Nhập Ma",
             )
             return False
@@ -144,12 +172,13 @@ class TamMaCaptchaView(disnake.ui.View):
         self.attempts = 0
         self.passed: bool | None = None
         self.done_event = asyncio.Event()
+        self.message: disnake.Message | None = None
 
         for idx, (opt_id, opt_label) in enumerate(challenge.options):
             btn = disnake.ui.Button(
                 label=opt_label,
                 style=disnake.ButtonStyle.secondary,
-                custom_id=f"pve:captcha:{author_id}:{idx}:{opt_id}",
+                custom_id=f"pve:captcha:{author_id}:{idx}",
                 row=0 if idx < 3 else 1,
             )
             btn.callback = self._make_cb(opt_id)
@@ -207,6 +236,18 @@ class TamMaCaptchaView(disnake.ui.View):
     async def on_timeout(self) -> None:
         if self.passed is None:
             self.passed = False
+            disable_all_buttons(self)
+            if self.message is not None:
+                try:
+                    await self.message.edit(
+                        embed=warning_embed(
+                            "Hết Thời Gian Tâm Ma!",
+                            "Bạn đã không hoàn thành Tâm Ma Khảo Nghiệm trong 60 giây và rơi vào trạng thái Tẩu Hỏa Nhập Ma.",
+                        ),
+                        view=self,
+                    )
+                except disnake.HTTPException:
+                    pass
             self.done_event.set()
 
 
@@ -215,6 +256,7 @@ async def record_and_gate_captcha(
     bot: disnake.Client,
     *,
     is_hunt: bool = False,
+    ephemeral: bool = False,
 ) -> bool:
     """Ghi nhận nhịp lệnh PvE và kích hoạt Tâm Ma Khảo Nghiệm nếu phát hiện dấu hiệu auto/macro.
 
@@ -230,15 +272,14 @@ async def record_and_gate_captcha(
     while len(hist) > 25 and hist[0] < cutoff:
         hist.pop(0)
 
-    pve_cfg = config.get_setting("PVE_CONFIG", {}) or {}
     rng = random.Random(random.SystemRandom().getrandbits(64))
     triggered, reason = should_trigger_captcha(
         hist,
         now,
         rng,
         is_hunt=is_hunt,
-        actions_per_hour_limit=int(pve_cfg.get("captcha_actions_per_hour", 60) or 60),
-        random_one_in=int(pve_cfg.get("captcha_random_one_in", 150) or 0),
+        actions_per_hour_limit=_pve_cfg_int("captcha_actions_per_hour", 60),
+        random_one_in=_pve_cfg_int("captcha_random_one_in", 150),
     )
     if not triggered:
         return True
@@ -251,9 +292,16 @@ async def record_and_gate_captcha(
     try:
         embed = warning_embed("Tâm Ma Khảo Nghiệm", challenge.prompt, requester=inter.author)
         if inter.response.is_done():
-            await inter.followup.send(embed=embed, view=view)
+            try:
+                view.message = await inter.followup.send(embed=embed, view=view, ephemeral=ephemeral, wait=True)
+            except TypeError:
+                await inter.followup.send(embed=embed, view=view, ephemeral=ephemeral)
         else:
-            await inter.response.send_message(embed=embed, view=view)
+            await inter.response.send_message(embed=embed, view=view, ephemeral=ephemeral)
+            try:
+                view.message = await inter.original_response()
+            except (disnake.HTTPException, AttributeError):
+                view.message = None
 
         await view.done_event.wait()
         pve_db = get_pve_db()
@@ -314,7 +362,7 @@ def format_item_detail_embed(
         fam_sch = gd.schools[w["family"]]
         two_txt = " • **Song Thủ (+12% Công)**" if w.get("two_handed") else ""
         aff_txt = " • **Sở trường (+8% Công)**" if school_id == w["family"] else ""
-        type_line = f"Chủ Khí — {w['name']} ({fam_sch['emoji']} {fam_sch['name']}){two_txt}{aff_txt}"
+        type_line = f"Chủ Khí — {w['name']} ({fam_sch['name']}){two_txt}{aff_txt}"
         sk_cfg = w["skill"]
         eff_cd = max(1, int(sk_cfg["cd"]) - (1 if w.get("two_handed") else 0))
         skill_block = f"**{sk_cfg['name']}** *(Hồi {eff_cd} lượt)* — {sk_cfg['description']}"
@@ -372,7 +420,7 @@ def format_item_detail_embed(
     if sid and sid in gd.sets:
         scfg = gd.sets[sid]
         embed.add_field(
-            name=f"Bộ Trang Phục: {scfg['emoji']} {scfg['name']}",
+            name=f"Bộ Trang Phục: {scfg['name']}",
             value=f"• **2 món:** {scfg['bonus_2']['description']}\n• **4 món:** {scfg['bonus_4']['description']}",
             inline=False,
         )
@@ -398,7 +446,7 @@ def build_character_profile_embed(
     stats = char_state["stats"]
     sch_id = char_state["school_id"]
     sch = gd.schools.get(sch_id) if sch_id else None
-    sch_txt = f"{sch['emoji']} {sch['name']}" if sch else "Chưa nhập môn"
+    sch_txt = sch["name"] if sch else "Chưa nhập môn"
 
     stamina = char_state["stamina"]
     st_max = char_state["stamina_max"]
@@ -420,8 +468,10 @@ def build_character_profile_embed(
             active_titles.append(f"「{label}」")
     title_str = (" • " + " ".join(active_titles)) if active_titles else ""
 
+    realm_badge = str(realm.get("badge") or "").strip()
+    realm_prefix = f"{realm_badge} " if realm_badge else ""
     header_lines = [
-        f"Cảnh giới: {realm['emoji']} **{realm['name']}** • Lưu Phái: **{sch_txt}**{title_str}",
+        f"Cảnh giới: {realm_prefix}**{realm['name']}** • Lưu Phái: **{sch_txt}**{title_str}",
         f"Cấp **{prog.level}** / {prog.realm_cap} {cap_note}",
         f"{bar} {next_note}",
         f"Linh Lực: **{stamina}/{st_max}** *({full_note})*",
@@ -430,7 +480,7 @@ def build_character_profile_embed(
     embed = make_embed(
         title=f"Hồ Sơ Tu Sĩ — {member.display_name}",
         description="\n".join(header_lines),
-        color=int(realm.get("color", Theme.PRIMARY)),
+        color=parse_realm_color(realm.get("color")),
         thumbnail=member.display_avatar.url,
         footer=f"Bảo hiểm Cam: {char_state['cam_pity']}/80 • Ví: {fmt_coins(char_state['wallet_balance'])}",
         requester=requester,
@@ -471,7 +521,7 @@ def build_character_profile_embed(
     z_id = ((char_state["tower_floor"] - 1) // 10) + 1
     z_cfg = gd.zones[z_id]
     res_lines = [
-        f"{z_cfg['emoji']} **{z_cfg['name']}** — Tầng **{char_state['tower_floor']}/50** (Thắng tầng: {char_state['floor_wins']}/3)",
+        f"**{z_cfg['name']}** — Tầng **{char_state['tower_floor']}/50** (Thắng tầng: {char_state['floor_wins']}/3)",
         f"Huyền Thiết: **{char_state['huyen_thiet']:,}** • Linh Trần: **{char_state['linh_tran']:,}** • Cống Hiến: **{char_state['cong_hien']:,}**",
         f"Mảnh Thiên Đạo: **{char_state['manh_thien_dao']}/15** • Hồi Linh Đan: **{char_state['hoi_linh_dan']}** • Hộ Phù: **{char_state['ho_phu']}**",
     ]

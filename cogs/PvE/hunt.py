@@ -47,9 +47,9 @@ def _build_hunt_result_embed(
 
     unlock_note = ""
     if res["unlocked_next_floor"]:
-        unlock_note = f"\n\n🔓 **Phá Tầng!** Bạn đã mở khóa **Tầng {res['new_tower_floor']}** của Trấn Yêu Tháp!"
+        unlock_note = f"\n\n**[Phá Tầng]** Bạn đã mở khóa **Tầng {res['new_tower_floor']}** của Trấn Yêu Tháp!"
     elif res["boss_gate_pending"]:
-        unlock_note = f"\n\n⚔️ **Cổng Yêu Vương:** Dùng `/khieuchien tang:{res['floor']}` hạ boss tầng {res['floor']} để mở tầng tiếp theo!"
+        unlock_note = f"\n\n**[Cổng Yêu Vương]** Dùng `/khieuchien tang:{res['floor']}` hạ boss tầng {res['floor']} để mở tầng tiếp theo!"
 
     header = (
         f"Thắng **{wins}/{runs}** • Sinh Lực còn **{res['last_hp_pct']:.0f}%** • "
@@ -59,7 +59,7 @@ def _build_hunt_result_embed(
     )
 
     embed = make_embed(
-        title=f"Săn Yêu — {f_info['zone_emoji']} {f_info['zone_name']}, Tầng {res['floor']} (x{runs})",
+        title=f"Săn Yêu — {f_info['zone_name']}, Tầng {res['floor']} (x{runs})",
         description=header,
         color=Theme.GAME if wins > 0 else Theme.WARNING,
         footer=f"Ví: {fmt_coins(res['balance_after'])} • Cấp chiến đấu: {res['level_after']} • Kỳ Ngộ có thể xuất hiện khi săn",

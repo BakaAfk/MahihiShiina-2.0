@@ -3,7 +3,7 @@
     "kiem_tu": {
       "id": "kiem_tu",
       "name": "Kiếm Tu",
-      "emoji": "⚔️",
+      "emoji": "",
       "quote": "Phi kiếm ôn dưỡng trong khiếu huyệt, một tiếng 'Kiếm lai', ngoài trăm dặm lấy đầu người.",
       "stats": {
         "crit": 5,
@@ -31,7 +31,7 @@
     "vo_phu": {
       "id": "vo_phu",
       "name": "Thuần Túy Võ Phu",
-      "emoji": "👊",
+      "emoji": "",
       "quote": "Quyền pháp có thể thua, nhưng quyền ý không thể lui.",
       "stats": {
         "hp_pct": 8
@@ -58,7 +58,7 @@
     "phu_luc": {
       "id": "phu_luc",
       "name": "Phù Lục Sư",
-      "emoji": "📜",
+      "emoji": "",
       "quote": "Vẽ bùa mà biết lý, kinh quỷ lại kinh thần.",
       "stats": {
         "atk_pct": 6
@@ -106,7 +106,7 @@
     "nho_gia": {
       "id": "nho_gia",
       "name": "Nho Gia",
-      "emoji": "📖",
+      "emoji": "",
       "quote": "Ngôn xuất pháp tùy.",
       "stats": {},
       "passive": {
@@ -129,7 +129,7 @@
     "binh_gia": {
       "id": "binh_gia",
       "name": "Binh Gia",
-      "emoji": "🛡️",
+      "emoji": "",
       "quote": "Luyện hóa giáp hoàn, một thân chiến giáp; dĩ chiến dưỡng chiến.",
       "stats": {
         "def_pct": 8,
@@ -156,7 +156,7 @@
     "mac_gia": {
       "id": "mac_gia",
       "name": "Mặc Gia",
-      "emoji": "⚙️",
+      "emoji": "",
       "quote": "Phi công, thủ ngự.",
       "stats": {},
       "passive": {

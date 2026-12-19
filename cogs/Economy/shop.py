@@ -753,7 +753,10 @@ class ShopCommands(commands.Cog):
             mods = {}
             if config.is_feature_enabled("cultivation", True):
                 mods = await asyncio.to_thread(self.db.get_destiny_modifiers, gid, uid)
-            work_cd = command_cooldown_seconds("work", mods)
+            story_mods = None
+            if config.is_feature_enabled("stories", True):
+                story_mods = await asyncio.to_thread(self.db.get_story_modifiers, gid, uid)
+            work_cd = command_cooldown_seconds("work", mods, story_mods=story_mods)
             now_ts = int(time.time())
             if wallet["last_work_ts"] <= 0 or (now_ts - wallet["last_work_ts"]) >= work_cd:
                 await send_error(inter, "Lệnh `/work` của bạn hiện đang **sẵn sàng** rồi, không cần tốn Cà Phê Tăng Ca!")
@@ -1069,11 +1072,14 @@ class ShopCommands(commands.Cog):
                     except EconomyError as exc:
                         await send_error(inter, str(exc))
                         return
-                st_max = int(config.get_nested("PVE_CONFIG.stamina_max", 120) or 120)
+                raw_st_max = config.get_nested("PVE_CONFIG.stamina_max", 120)
+                st_max = 120 if raw_st_max is None else int(raw_st_max)
+                gain = int(get_game_data().economy.get("hoi_linh_dan_stamina_gain", 50))
+                daily_lim = int(get_game_data().economy.get("hoi_linh_dan_shop_daily_limit", 1))
                 await inter.response.send_message(
                     embed=success_embed(
                         "Đã Dùng Hồi Linh Đan!",
-                        f"Linh Lực tăng thêm **+50** → Hiện có **{new_stamina}/{st_max}** *(lượt dùng Shop hôm nay: 1/1)*.",
+                        f"Linh Lực tăng thêm **+{gain}** → Hiện có **{new_stamina}/{st_max}** *(giới hạn Shop: {daily_lim}/ngày)*.",
                         requester=inter.author,
                     )
                 )
@@ -1096,7 +1102,6 @@ class ShopCommands(commands.Cog):
                             disnake.SelectOption(
                                 label=f"{scfg['name']} — {scfg['signature']['name']}"[:100],
                                 value=sid,
-                                emoji=scfg["emoji"],
                                 description=scfg["signature"]["description"][:100],
                             )
                             for sid, scfg in gd.schools.items()
@@ -1131,7 +1136,7 @@ class ShopCommands(commands.Cog):
                         await interaction.response.edit_message(
                             embed=success_embed(
                                 "Chuyển Tu Thành Công!",
-                                f"Bạn đã chuyển sang Lưu Phái **{new_sch['emoji']} {new_sch['name']}** "
+                                f"Bạn đã chuyển sang Lưu Phái **{new_sch['name']}** "
                                 f"(Thần Thông: **{new_sch['signature']['name']}**) • Chiến Lực hiện tại: **{updated_st['stats'].combat_power:,}**.",
                                 requester=self.author_user,
                             ),
@@ -1144,7 +1149,7 @@ class ShopCommands(commands.Cog):
                     embed=make_embed(
                         title="Chuyển Tu Đan — Đổi Lưu Phái Trấn Yêu Tháp",
                         description=(
-                            f"Lưu Phái hiện tại: **{cur_info['emoji']} {cur_info['name']}**.\n"
+                            f"Lưu Phái hiện tại: **{cur_info['name']}**.\n"
                             "Chọn Lưu Phái mới bên dưới *(Chuyển Tu Đan chỉ bị tiêu hao sau khi bạn chọn)*:"
                         ),
                         color=Theme.GOLD,

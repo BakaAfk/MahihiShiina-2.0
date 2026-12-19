@@ -34,7 +34,7 @@
     "bac_minh_con": {
       "id": "bac_minh_con",
       "name": "Bắc Minh Côn",
-      "emoji": "🐋",
+      "emoji": "",
       "phases": [
         {
           "phase": 1,
@@ -63,7 +63,7 @@
     "co_thach_cu_than": {
       "id": "co_thach_cu_than",
       "name": "Cổ Thạch Cự Thần",
-      "emoji": "🗿",
+      "emoji": "",
       "phases": [
         {
           "phase": 1,
@@ -86,7 +86,7 @@
     "hac_diem_ma_long": {
       "id": "hac_diem_ma_long",
       "name": "Hắc Diệm Ma Long",
-      "emoji": "🐉",
+      "emoji": "",
       "phases": [
         {
           "phase": 1,

@@ -19,6 +19,7 @@ CHANNEL_SETTINGS = {
     "dm_dump_channel": "DM_DUMP_CHANNEL_ID",
     "hex_channel": "HEX_CHANNEL_ID",
     "poketwo_channel": "POKETWO_CHANNEL_ID",
+    "pve_raid_channel": "PVE_CONFIG.raid_channel_id",
     "online_channel": "MEMBER_COUNTER_CHANNEL_IDS.online",
     "offline_channel": "MEMBER_COUNTER_CHANNEL_IDS.offline",
     "idle_channel": "MEMBER_COUNTER_CHANNEL_IDS.idle",
@@ -90,6 +91,28 @@ CASINO_SETTING_CHOICES = [
     "games.duel",
     "games.russian_roulette",
 ]
+
+PVE_SETTING_CHOICES = [
+    "coin_multiplier",
+    "exp_multiplier",
+    "stamina_max",
+    "stamina_regen_sec",
+    "hunt_cost",
+    "boss_cost",
+    "raid_spawn_hour",
+    "raid_duration_hours",
+    "raid_tickets",
+    "raid_min_account_age_days",
+    "captcha_actions_per_hour",
+    "captcha_random_one_in",
+    "hunt_event_chance",
+]
+
+
+async def _autocomplete_pve_setting(inter: disnake.ApplicationCommandInteraction, user_input: str) -> list[str]:
+    q = (user_input or "").strip().lower()
+    matches = [k for k in PVE_SETTING_CHOICES if q in k.lower()]
+    return matches[:25]
 
 
 class ServerConfig(commands.Cog):
@@ -168,7 +191,8 @@ class ServerConfig(commands.Cog):
                 f"**Economy Log:** {self._fmt_channel(guild, log_cfg.get('economy_log_channel_id', 0))}\n"
                 f"**Modmail:** {self._fmt_channel(guild, config.DM_DUMP_CHANNEL_ID)}\n"
                 f"**Hex Decode:** {self._fmt_channel(guild, config.HEX_CHANNEL_ID)} • "
-                f"**Poketwo:** {self._fmt_channel(guild, config.POKETWO_CHANNEL_ID)}"
+                f"**Poketwo:** {self._fmt_channel(guild, config.POKETWO_CHANNEL_ID)}\n"
+                f"**Hung Thú (PvE):** {self._fmt_channel(guild, config.get_nested('PVE_CONFIG.raid_channel_id', 0))}"
             ),
             inline=False,
         )
@@ -481,6 +505,41 @@ class ServerConfig(commands.Cog):
             ephemeral=True,
         )
 
+    @config_command.sub_command(name="pve", description="Chỉnh thông số Trấn Yêu Tháp (PVE_CONFIG & tỉ lệ Kỳ Ngộ khi Săn Yêu)")
+    @commands.has_permissions(administrator=True)
+    async def config_pve(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        setting: str = commands.Param(autocomplete=_autocomplete_pve_setting, description="Tham số PvE Trấn Yêu Tháp"),
+        value: str = commands.Param(description="Giá trị mới"),
+    ):
+        if setting not in PVE_SETTING_CHOICES:
+            await send_error(
+                inter,
+                f"Tham số `{setting}` không hợp lệ. Hãy chọn từ gợi ý autocomplete của lệnh.",
+                title="Tham số không hợp lệ",
+            )
+            return
+        dotted = (
+            "CULTIVATION_CONFIG.hunt_event_chance"
+            if setting == "hunt_event_chance"
+            else f"PVE_CONFIG.{setting}"
+        )
+        try:
+            old_val, new_val = config.set_nested(dotted, value)
+        except ValueError as exc:
+            await send_error(inter, str(exc), title="Giá trị không hợp lệ")
+            return
+        await self._log_config_change(inter, dotted, old_val, new_val)
+        await inter.response.send_message(
+            embed=success_embed(
+                "Đã cập nhật PvE Config",
+                f"**`{dotted}`**: `{old_val}` -> **`{new_val}`**",
+                requester=inter.author,
+            ),
+            ephemeral=True,
+        )
+
     @config_command.sub_command(name="logging", description="Bật/tắt một danh mục Log (message, member, moderation, voice, ...)")
     @commands.has_permissions(administrator=True)
     async def config_logging(
@@ -588,7 +647,16 @@ class ServerConfig(commands.Cog):
         inter: disnake.ApplicationCommandInteraction,
         section: str = commands.Param(
             default="all",
-            choices=["all", "ECONOMY_CONFIG", "CASINO_CONFIG", "LOGGING_CONFIG", "FEATURE_FLAGS"],
+            choices=[
+                "all",
+                "ECONOMY_CONFIG",
+                "CULTIVATION_CONFIG",
+                "PVE_CONFIG",
+                "CASINO_CONFIG",
+                "STORY_CONFIG",
+                "LOGGING_CONFIG",
+                "FEATURE_FLAGS",
+            ],
             description="Nhóm cấu hình muốn đặt lại",
         ),
     ):
@@ -623,6 +691,7 @@ class ServerConfig(commands.Cog):
     @config_economy.error
     @config_economy_channel.error
     @config_casino.error
+    @config_pve.error
     @config_logging.error
     @config_log_ignore.error
     @config_admin_role.error

@@ -48,6 +48,7 @@ class EnhanceOutcome:
     stone_cost: int
     effective_rate: float
     item: dict[str, Any]
+    ho_phu_consumed: bool = False
 
 
 def enhance_step_cost(target_level: int, ilv: int) -> tuple[int, int]:
@@ -90,7 +91,8 @@ def preview_enhance(
 
     sc_cost, stone_cost = enhance_step_cost(target, int(item["ilv"]))
     downgrade_from = int(gd.enhance["downgrade_from_target"])
-    can_downgrade = (target >= downgrade_from) and not use_ho_phu
+    eff_ho_phu = bool(use_ho_phu) and (target >= downgrade_from)
+    can_downgrade = (target >= downgrade_from) and not eff_ho_phu
 
     return EnhancePreview(
         current_level=cur,
@@ -123,6 +125,7 @@ def attempt_enhance(
 
     roll = rng.uniform(0.0, 100.0)
     downgrade_from = int(gd.enhance["downgrade_from_target"])
+    eff_ho_phu = bool(use_ho_phu) and (prev.target_level >= downgrade_from)
     pity_frac = float(gd.enhance["pity_bonus_fraction"])
 
     if roll < prev.effective_rate:
@@ -139,11 +142,12 @@ def attempt_enhance(
             stone_cost=prev.stone_cost,
             effective_rate=prev.effective_rate,
             item=updated,
+            ho_phu_consumed=eff_ho_phu,
         )
 
     # Thất bại: kiểm tra tụt cấp từ +13 trở lên
     if prev.target_level >= downgrade_from:
-        if use_ho_phu:
+        if eff_ho_phu:
             # Hộ Phù giữ nguyên cấp hiện tại, nên tiếp tục cộng dồn Thiên Công Tích Lũy ở cấp target
             new_lv = prev.current_level
             updated["enhance"] = new_lv
@@ -159,6 +163,7 @@ def attempt_enhance(
                 stone_cost=prev.stone_cost,
                 effective_rate=prev.effective_rate,
                 item=updated,
+                ho_phu_consumed=True,
             )
 
         # Tụt 1 cấp -> cấp thử tiếp theo đổi nên reset Thiên Công Tích Lũy theo SPEC §5
@@ -176,9 +181,10 @@ def attempt_enhance(
             stone_cost=prev.stone_cost,
             effective_rate=prev.effective_rate,
             item=updated,
+            ho_phu_consumed=False,
         )
 
-    # Thất bại ở +1..+12: giữ nguyên cấp và cộng +50% tỉ lệ gốc vào Thiên Công Tích Lũy
+    # Thất bại ở +1..+12: giữ nguyên cấp và cộng +50% tỉ lệ gốc vào Thiên Công Tích Lũy (KHÔNG tiêu Hộ Phù)
     updated["pity_level"] = prev.target_level
     updated["pity_bonus"] = round(prev.pity_bonus + prev.base_rate * pity_frac, 2)
     return EnhanceOutcome(
@@ -191,6 +197,7 @@ def attempt_enhance(
         stone_cost=prev.stone_cost,
         effective_rate=prev.effective_rate,
         item=updated,
+        ho_phu_consumed=False,
     )
 
 

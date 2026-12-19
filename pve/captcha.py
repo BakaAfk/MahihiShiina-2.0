@@ -56,27 +56,36 @@ def should_trigger_captcha(
 
 
 def create_captcha_challenge(rng: random.Random) -> CaptchaChallenge:
-    """Sinh câu hỏi nhận diện 1 trong 5 loại binh khí xáo trộn vị trí."""
+    """Sinh câu hỏi nhận diện 1 trong 5 loại binh khí thuộc 5 nhóm khác nhau (chống khớp chuỗi trực tiếp)."""
     gd = get_game_data()
-    pool: list[tuple[str, str, str]] = []
+    # Nhóm theo Lưu Phái của Chủ Khí và nhóm Phụ Khí để 5 lựa chọn luôn đến từ 5 nhóm phân biệt
+    grouped: dict[str, list[tuple[str, str, str, str]]] = {}
     for wid, w in gd.weapons.items():
-        sch_emoji = gd.schools[w["family"]]["emoji"]
-        pool.append((wid, str(w["name"]), f"{sch_emoji} {w['name']}"))
+        fam = str(w["family"])
+        fam_name = str(gd.schools[fam]["name"])
+        sk_name = str(w["skill"]["name"])
+        grouped.setdefault(f"weapon:{fam}", []).append(
+            (wid, str(w["name"]), f"Chủ Khí — {fam_name}", sk_name)
+        )
     for oid, o in gd.offhands.items():
-        pool.append((oid, str(o["name"]), f"🛡️ {o['name']}"))
+        sk_name = str(o["skill"]["name"])
+        grouped.setdefault("offhand", []).append(
+            (oid, str(o["name"]), "Phụ Khí", sk_name)
+        )
 
-    picked = rng.sample(pool, 5)
+    chosen_groups = rng.sample(list(grouped.keys()), 5)
+    picked = [rng.choice(grouped[g]) for g in chosen_groups]
     target = rng.choice(picked)
     rng.shuffle(picked)
 
     return CaptchaChallenge(
         prompt=(
-            f"Tâm ma hiện hình giữa tầng tháp! Hãy tỉnh táo chỉ ra đâu là **{target[1]}** "
-            "trong vòng 60 giây để tránh Tẩu Hỏa Nhập Ma:"
+            f"Tâm ma hiện hình giữa tầng tháp! Trong vòng 60 giây, hãy chọn đúng binh khí thuộc nhóm "
+            f"**{target[2]}** *(kỹ năng: {target[3]})* để tránh Tẩu Hỏa Nhập Ma:"
         ),
         correct_id=target[0],
-        correct_label=target[2],
-        options=[(item[0], item[2]) for item in picked],
+        correct_label=target[1],
+        options=[(item[0], item[1]) for item in picked],
     )
 
 

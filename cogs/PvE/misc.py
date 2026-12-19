@@ -278,11 +278,11 @@ class PveMisc(commands.Cog):
             z = gd.zones[z_id]
             sub_b = gd.bosses_by_floor[z["sub_boss_floor"]]
             main_b = gd.bosses_by_floor[z["boss_floor"]]
-            sub_mark = "✅" if z["sub_boss_floor"] in cleared else ("⚔️" if cur_f >= z["sub_boss_floor"] else "🔒")
-            main_mark = "✅" if z["boss_floor"] in cleared else ("⚔️" if cur_f >= z["boss_floor"] else "🔒")
-            active_tag = " ◀ *Đang chinh phục*" if z["floor_min"] <= cur_f <= z["floor_max"] else ""
+            sub_mark = "[Đã hạ]" if z["sub_boss_floor"] in cleared else ("[Mở]" if cur_f >= z["sub_boss_floor"] else "[Khóa]")
+            main_mark = "[Đã hạ]" if z["boss_floor"] in cleared else ("[Mở]" if cur_f >= z["boss_floor"] else "[Khóa]")
+            active_tag = " — *Đang chinh phục*" if z["floor_min"] <= cur_f <= z["floor_max"] else ""
             lines.append(
-                f"{z['emoji']} **Khu {z_id}: {z['name']}** *(Tầng {z['floor_min']}–{z['floor_max']} • {z['recommended_realms']})*{active_tag}\n"
+                f"**Khu {z_id}: {z['name']}** *(Tầng {z['floor_min']}–{z['floor_max']} • {z['recommended_realms']})*{active_tag}\n"
                 f"  • Tầng {z['sub_boss_floor']}: {sub_mark} {sub_b['name']} | Tầng {z['boss_floor']}: {main_mark} **{main_b['name']}**"
             )
 
@@ -313,11 +313,13 @@ class PveMisc(commands.Cog):
         for idx, entry in enumerate(board, start=1):
             uname = await resolve_user_display_name(self.bot, inter.guild, entry["user_id"])
             sch = gd.schools.get(entry["school_id"], {})
-            sch_txt = f"{sch.get('emoji', '')} {sch.get('name', '')}".strip()
+            sch_txt = str(sch.get("name", "")).strip() or "Chưa nhập môn"
             realm = entry["realm"]
+            realm_badge = str(realm.get("badge") or "").strip()
+            realm_prefix = f"{realm_badge} " if realm_badge else ""
             lines.append(
                 f"`#{idx:02d}` **{uname}** — Chiến Lực **{entry['combat_power']:,}** • "
-                f"{realm['emoji']} Cấp {entry['level']} ({sch_txt}) • Tầng {entry['tower_floor']}"
+                f"{realm_prefix}Cấp {entry['level']} ({sch_txt}) • Tầng {entry['tower_floor']}"
             )
 
         await inter.response.send_message(
@@ -341,16 +343,16 @@ class PveMisc(commands.Cog):
             prog = int(q["progress"])
             target = int(q["target"])
             pct = (prog / max(1, target)) * 100.0
-            done_mark = "✅" if prog >= target else "▫️"
+            done_mark = "[Xong]" if prog >= target else "[Đang làm]"
             q_lines.append(
                 f"{done_mark} **{q['name']}** — {q['description']}\n"
                 f"  `{progress_bar(pct, 12)}` **{prog}/{target}**"
             )
 
         status_line = (
-            "✅ **Đã nhận thưởng hôm nay!**"
+            "**Đã nhận thưởng hôm nay!**"
             if q_state["claimed"]
-            else ("🌟 **Đã hoàn thành 3/3 — bấm nút bên dưới để nhận thưởng!**" if q_state["all_completed"] else "Hoàn thành đủ 3/3 nhiệm vụ để nhận thưởng Tông Môn:")
+            else ("**Đã hoàn thành 3/3 — bấm nút bên dưới để nhận thưởng!**" if q_state["all_completed"] else "Hoàn thành đủ 3/3 nhiệm vụ để nhận thưởng Tông Môn:")
         )
         reward_txt = (
             f"Phần thưởng gốc (nhân thêm hệ số & Tụ Bảo): **~{fmt_coins(rw['raw_sc'])}** • **~{rw['raw_tuvi']:,} Tu Vi** • "
@@ -364,7 +366,7 @@ class PveMisc(commands.Cog):
             requester=inter.author,
         )
         can_claim = q_state["all_completed"] and (not q_state["claimed"])
-        view = DailyQuestClaimView(inter.guild.id, inter.author, can_claim) if not q_state["claimed"] else None
+        view = DailyQuestClaimView(inter.guild.id, inter.author, can_claim) if not q_state["claimed"] else disnake.utils.MISSING
         await inter.response.send_message(embed=embed, view=view)
 
     @pve.sub_command(name="conghien", description="Mở Shop Cống Hiến đổi Hộ Phù, Cam Bảo Rương chọn ô, Mảnh Thiên Đạo, Danh hiệu")
@@ -490,14 +492,20 @@ class PveMisc(commands.Cog):
     async def admin_spawnraid(self, inter: disnake.ApplicationCommandInteraction):
         if not await self._ensure_admin(inter):
             return
+        # Defer trước để tránh quá hạn 3 giây (404 Unknown Interaction) khi gửi tin nhắn công khai lên kênh raid
+        await inter.response.defer(ephemeral=True)
         ch_id = int(config.get_nested("PVE_CONFIG.raid_channel_id", 0) or 0) or inter.channel.id
         target_ch = inter.guild.get_channel(ch_id) or inter.channel
-        spawned = await asyncio.to_thread(
-            self.pve_db.spawn_daily_raid_if_needed,
-            inter.guild.id,
-            channel_id=target_ch.id,
-            force=True,
-        )
+        try:
+            spawned = await asyncio.to_thread(
+                self.pve_db.spawn_daily_raid_if_needed,
+                inter.guild.id,
+                channel_id=target_ch.id,
+                force=True,
+            )
+        except EconomyError as exc:
+            await send_error(inter, str(exc))
+            return
         if spawned is None:
             await send_error(inter, "Không thể triệu hồi Hung Thú mới.")
             return
@@ -506,7 +514,7 @@ class PveMisc(commands.Cog):
         if raid_cog is not None and hasattr(raid_cog, "announce_spawned_raid"):
             await raid_cog.announce_spawned_raid(inter.guild, target_ch, spawned["id"])
 
-        await inter.response.send_message(
+        await inter.followup.send(
             embed=success_embed(
                 "Đã Triệu Hồi Hung Thú",
                 f"Đã triệu hồi Hung Thú kỳ `#{spawned['id']}` (Cấp {spawned['level']}, `{spawned['max_hp']:,}` SL) tại <#{target_ch.id}>.",
@@ -565,6 +573,9 @@ class PveMisc(commands.Cog):
     ):
         if not await self._ensure_admin(inter):
             return
+        boss_cog = self.bot.get_cog("PveBoss")
+        if boss_cog is not None and hasattr(boss_cog, "clear_user_active_view"):
+            boss_cog.clear_user_active_view(inter.guild.id, member.id)
         await asyncio.to_thread(self.pve_db.admin_reset_character, inter.guild.id, member.id)
         await inter.response.send_message(
             embed=success_embed(

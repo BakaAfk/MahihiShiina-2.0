@@ -97,6 +97,16 @@ def _pve_cfg() -> dict[str, Any]:
     return config.get_setting("PVE_CONFIG", {}) or {}
 
 
+def _cfg_int(key: str, default: int) -> int:
+    val = _pve_cfg().get(key)
+    return default if val is None else int(val)
+
+
+def _cfg_float(key: str, default: float) -> float:
+    val = _pve_cfg().get(key)
+    return default if val is None else float(val)
+
+
 class PveDB:
     def __init__(self, economy_db: EconomyDB | None = None):
         self.eco_db = economy_db or get_economy_db()
@@ -105,7 +115,7 @@ class PveDB:
     def _init_schema(self) -> None:
         gd = get_game_data()
         base_cap = int(gd.economy["inventory"]["base_capacity"])
-        default_stamina = int(_pve_cfg().get("stamina_max", 120) or 120)
+        default_stamina = _cfg_int("stamina_max", 120)
 
         with self.eco_db._lock, self.eco_db._connect(write=False) as conn:
             conn.executescript(
@@ -264,7 +274,7 @@ class PveDB:
             (gid, uid),
         ).fetchone()
         if row is None:
-            st_max = int(_pve_cfg().get("stamina_max", 120) or 120)
+            st_max = _cfg_int("stamina_max", 120)
             base_cap = int(get_game_data().economy["inventory"]["base_capacity"])
             conn.execute(
                 """
@@ -347,9 +357,8 @@ class PveDB:
         char_row: sqlite3.Row,
         now: int,
     ) -> tuple[int, int, int]:
-        pcfg = _pve_cfg()
-        st_max = int(pcfg.get("stamina_max", 120) or 120)
-        regen_sec = int(pcfg.get("stamina_regen_sec", 360) or 360)
+        st_max = _cfg_int("stamina_max", 120)
+        regen_sec = _cfg_int("stamina_regen_sec", 360)
         cur, new_ts, sec_full = compute_stamina(
             int(char_row["stamina"]),
             int(char_row["stamina_ts"]),
@@ -384,7 +393,7 @@ class PveDB:
         if raw_sc <= 0:
             return 0, bal_before
 
-        coin_mult = float(_pve_cfg().get("coin_multiplier", 1.0) or 1.0)
+        coin_mult = _cfg_float("coin_multiplier", 1.0)
         pct_mult = max(0.0, 1.0 + (float(reward_pct) + float(sc_bonus_pct)) / 100.0)
         final_sc = max(1, round(int(raw_sc) * coin_mult * pct_mult))
         bal_after = bal_before + final_sc
@@ -466,8 +475,9 @@ class PveDB:
         if raw_tuvi <= 0:
             return 0, cur_exp, realm_idx
 
-        cult_mult = float(config.get_nested("CULTIVATION_CONFIG.exp_multiplier", 1.0) or 1.0)
-        pve_mult = float(_pve_cfg().get("exp_multiplier", 1.0) or 1.0)
+        raw_cult_mult = config.get_nested("CULTIVATION_CONFIG.exp_multiplier", 1.0)
+        cult_mult = 1.0 if raw_cult_mult is None else float(raw_cult_mult)
+        pve_mult = _cfg_float("exp_multiplier", 1.0)
         mods = self.eco_db._compute_modifiers_locked(conn, gid, uid, now)
         exp_pct = float(mods.get("exp_pct", 0))
         rw_mult = max(0.0, 1.0 + float(reward_pct) / 100.0)
@@ -624,8 +634,13 @@ class PveDB:
         now: int,
         *,
         respect_auto_setting: bool = True,
+        allow_rare_overcap: bool = False,
     ) -> tuple[list[dict[str, Any]], list[tuple[dict[str, Any], int, str]], int]:
-        """Lưu Pháp Bảo vào kho; nếu trúng cài đặt tự Luyện Hóa hoặc kho đầy thì tự chuyển thành Linh Trần."""
+        """Lưu Pháp Bảo vào kho; nếu trúng cài đặt tự Luyện Hóa hoặc kho đầy thì tự chuyển thành Linh Trần.
+
+        Khi `allow_rare_overcap=True` (chốt thưởng rương Hung Thú lúc người chơi offline),
+        Pháp Bảo phẩm Cam/Đỏ, Unique hoặc Set được phép vượt trần mềm (soft-overcap) để không bao giờ bị xóa oan.
+        """
         if not items:
             return [], [], 0
 
@@ -651,11 +666,12 @@ class PveDB:
         for it in items:
             r_idx = RARITY_INDEX[str(it["rarity"])]
             is_special = bool(it.get("unique_id") or it.get("set_id"))
+            is_high_rare = is_special or str(it["rarity"]) in ("cam", "do")
             if not is_special and auto_max_idx >= 0 and r_idx <= auto_max_idx:
                 dust, _ = dismantle_yield(it, refund_stones=False)
                 total_dust += dust
                 dismantled.append((it, dust, "auto_setting"))
-            elif cur_count >= inv_cap:
+            elif cur_count >= inv_cap and not (allow_rare_overcap and is_high_rare):
                 dust, _ = dismantle_yield(it, refund_stones=False)
                 total_dust += dust
                 dismantled.append((it, dust, "inventory_full"))
@@ -705,6 +721,16 @@ class PveDB:
     # CHARACTER & PROFILE
     # =========================================================================
 
+    def get_jail_until(self, guild_id: int | str, user_id: int | str) -> int:
+        """Truy vấn read-only nhẹ kiểm tra mốc Tẩu Hỏa Nhập Ma mà không mở write transaction."""
+        gid, uid = str(guild_id), str(user_id)
+        with self.eco_db._lock, self.eco_db._connect(write=False) as conn:
+            row = conn.execute(
+                "SELECT jail_until FROM pve_characters WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchone()
+            return int(row["jail_until"]) if row else 0
+
     def get_character_state(self, guild_id: int | str, user_id: int | str) -> dict[str, Any]:
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
@@ -747,7 +773,7 @@ class PveDB:
             "stats": stats,
             "equipped": equipped,
             "stamina": stamina,
-            "stamina_max": int(_pve_cfg().get("stamina_max", 120) or 120),
+            "stamina_max": _cfg_int("stamina_max", 120),
             "stamina_ts": stamina_ts,
             "seconds_to_full": sec_to_full,
             "wallet_balance": int(w_row["balance"]),
@@ -817,15 +843,16 @@ class PveDB:
         return self.get_character_state(guild_id, user_id)
 
     def use_pve_resource_hoi_linh_dan(self, guild_id: int | str, user_id: int | str) -> int:
-        """Dùng 1 Hồi Linh Đan (tài nguyên Tông Môn / Nhiệm Vụ trong `/nhanvat`) cộng +50 Linh Lực."""
+        """Dùng 1 Hồi Linh Đan (tài nguyên Tông Môn / Nhiệm Vụ trong `/nhanvat`) cộng Linh Lực theo `economy.json`."""
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
+        gain = int(get_game_data().economy.get("hoi_linh_dan_stamina_gain", 50))
         with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
             char_row = self._ensure_character_locked(conn, gid, uid, now)
             if int(char_row["hoi_linh_dan"]) <= 0:
                 raise PveError("Bạn không có Hồi Linh Đan trong túi tài nguyên Tông Môn.")
             cur, new_ts, _ = self._sync_stamina_locked(conn, gid, uid, char_row, now)
-            new_stamina = cur + 50
+            new_stamina = cur + gain
             conn.execute(
                 """
                 UPDATE pve_characters
@@ -837,24 +864,28 @@ class PveDB:
             return new_stamina
 
     def use_shop_hoi_linh_dan(self, guild_id: int | str, user_id: int | str) -> int:
-        """Dùng Hồi Linh Đan mua từ `/shop` qua `/use` (+50 Linh Lực, tối đa 1 lần/ngày)."""
+        """Dùng Hồi Linh Đan mua từ `/shop` qua `/use` (cộng Linh Lực & giới hạn ngày theo `economy.json`)."""
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
         today = _vn_date_str(now)
+        eco_cfg = get_game_data().economy
+        gain = int(eco_cfg.get("hoi_linh_dan_stamina_gain", 50))
+        daily_lim = int(eco_cfg.get("hoi_linh_dan_shop_daily_limit", 1))
         with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
             char_row = self._ensure_character_locked(conn, gid, uid, now)
-            if char_row["daily_shop_date"] == today and int(char_row["daily_shop_hoi_linh"]) >= 1:
-                raise PveError("Bạn đã dùng Hồi Linh Đan (Shop) hôm nay rồi (tối đa 1 viên/ngày).")
+            used_today = int(char_row["daily_shop_hoi_linh"]) if char_row["daily_shop_date"] == today else 0
+            if used_today >= daily_lim:
+                raise PveError(f"Bạn đã dùng Hồi Linh Đan (Shop) tối đa **{daily_lim} viên/ngày** hôm nay rồi.")
             self._consume_shop_item_locked(conn, gid, uid, "pve_hoi_linh_dan")
             cur, new_ts, _ = self._sync_stamina_locked(conn, gid, uid, char_row, now)
-            new_stamina = cur + 50
+            new_stamina = cur + gain
             conn.execute(
                 """
                 UPDATE pve_characters
-                SET stamina = ?, stamina_ts = ?, daily_shop_date = ?, daily_shop_hoi_linh = 1, updated_at = ?
+                SET stamina = ?, stamina_ts = ?, daily_shop_date = ?, daily_shop_hoi_linh = ?, updated_at = ?
                 WHERE guild_id = ? AND user_id = ?
                 """,
-                (new_stamina, new_ts, today, now, gid, uid),
+                (new_stamina, new_ts, today, used_today + 1, now, gid, uid),
             )
             return new_stamina
 
@@ -916,37 +947,43 @@ class PveDB:
             return jail_until, strikes, alert_admin
 
     def get_combat_power_leaderboard(self, guild_id: int | str, limit: int = 10) -> list[dict[str, Any]]:
+        """Truy vấn read-only theo index `idx_pve_chars_power` (không giữ write lock & không N+1)."""
         gid = str(guild_id)
         lim = max(1, min(25, int(limit)))
-        now = int(time.time())
-        with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
+        with self.eco_db._lock, self.eco_db._connect(write=False) as conn:
             rows = conn.execute(
-                "SELECT * FROM pve_characters WHERE guild_id = ? AND school_id IS NOT NULL",
-                (gid,),
+                """
+                SELECT pc.user_id, pc.school_id, pc.tower_floor, pc.combat_power,
+                       COALESCE(uc.exp, 0) AS exp, COALESCE(uc.realm_idx, 0) AS realm_idx
+                FROM pve_characters pc
+                LEFT JOIN user_cultivation uc ON uc.guild_id = pc.guild_id AND uc.user_id = pc.user_id
+                WHERE pc.guild_id = ? AND pc.school_id IS NOT NULL
+                ORDER BY pc.combat_power DESC, pc.tower_floor DESC
+                LIMIT ?
+                """,
+                (gid, lim),
             ).fetchall()
-            board: list[dict[str, Any]] = []
-            for r in rows:
-                uid = str(r["user_id"])
-                stats, prog, realm_info, _ = self._compute_stats_and_sync_power_locked(conn, gid, uid, r, now)
-                board.append(
-                    {
-                        "user_id": uid,
-                        "school_id": r["school_id"],
-                        "level": prog.level,
-                        "realm": realm_info,
-                        "tower_floor": int(r["tower_floor"]),
-                        "combat_power": stats.combat_power,
-                    }
-                )
-        board.sort(key=lambda x: (x["combat_power"], x["tower_floor"], x["level"]), reverse=True)
-        return board[:lim]
+        board: list[dict[str, Any]] = []
+        for r in rows:
+            realm_idx = int(r["realm_idx"])
+            prog = compute_level_progress(int(r["exp"]), realm_idx)
+            board.append(
+                {
+                    "user_id": str(r["user_id"]),
+                    "school_id": r["school_id"],
+                    "level": prog.level,
+                    "realm": get_realm_info(realm_idx),
+                    "tower_floor": int(r["tower_floor"]),
+                    "combat_power": int(r["combat_power"]),
+                }
+            )
+        return board
 
     def get_cooldown_summary(self, guild_id: int | str, user_id: int | str) -> dict[str, Any] | None:
-        """Trả về thông tin Linh Lực & vé Hung Thú để hiển thị trong `/cooldowns`."""
+        """Trả về thông tin Linh Lực & vé Hung Thú để hiển thị trong `/cooldowns` (hỗ trợ raid qua 00:00 VN & force-spawn)."""
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
-        today = _vn_date_str(now)
-        base_tickets = int(_pve_cfg().get("raid_tickets", 3) or 3)
+        base_tickets = _cfg_int("raid_tickets", 3)
         with self.eco_db._lock, self.eco_db._connect(write=False) as conn:
             char_row = conn.execute(
                 "SELECT * FROM pve_characters WHERE guild_id = ? AND user_id = ?",
@@ -954,8 +991,8 @@ class PveDB:
             ).fetchone()
             if char_row is None or not char_row["school_id"]:
                 return None
-            st_max = int(_pve_cfg().get("stamina_max", 120) or 120)
-            regen_sec = int(_pve_cfg().get("stamina_regen_sec", 360) or 360)
+            st_max = _cfg_int("stamina_max", 120)
+            regen_sec = _cfg_int("stamina_regen_sec", 360)
             cur, _, sec_full = compute_stamina(
                 int(char_row["stamina"]),
                 int(char_row["stamina_ts"]),
@@ -964,11 +1001,15 @@ class PveDB:
                 regen_sec=regen_sec,
             )
             raid_row = conn.execute(
-                "SELECT id, status, ends_at FROM pve_raids WHERE guild_id = ? AND raid_date = ?",
-                (gid, today),
+                """
+                SELECT id, status, ends_at FROM pve_raids
+                WHERE guild_id = ? AND status = 'active' AND hp > 0 AND ends_at > ?
+                ORDER BY id DESC LIMIT 1
+                """,
+                (gid, now),
             ).fetchone()
             raid_tickets_left: int | None = None
-            if raid_row is not None and raid_row["status"] == "active" and int(raid_row["ends_at"]) > now:
+            if raid_row is not None:
                 hit_row = conn.execute(
                     "SELECT tickets_used, tickets_bought FROM pve_raid_hits WHERE raid_id = ? AND user_id = ?",
                     (int(raid_row["id"]), uid),
@@ -1126,7 +1167,7 @@ class PveDB:
                 raise PveError(
                     f"Không đủ Huyền Thiết: cần **{outcome.stone_cost}**, hiện có **{char_row['huyen_thiet']}**."
                 )
-            if use_ho_phu and int(char_row["ho_phu"]) <= 0:
+            if outcome.ho_phu_consumed and int(char_row["ho_phu"]) <= 0:
                 raise PveError("Bạn không có **Hộ Phù** (đổi bằng Điểm Cống Hiến ở `/pve conghien`).")
             if use_thien_cong_phu:
                 self._consume_shop_item_locked(conn, gid, uid, "pve_thien_cong_phu")
@@ -1142,7 +1183,7 @@ class PveDB:
                 now=now,
             )
 
-            ho_phu_delta = 1 if use_ho_phu else 0
+            ho_phu_delta = 1 if outcome.ho_phu_consumed else 0
             conn.execute(
                 """
                 UPDATE pve_characters
@@ -1467,8 +1508,9 @@ class PveDB:
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
         req_runs = max(1, min(5, int(runs)))
-        hunt_cost = int(_pve_cfg().get("hunt_cost", 5) or 5)
-        loss_refund = hunt_cost // 2
+        hunt_cost = _cfg_int("hunt_cost", 5)
+        refund_pct = float(get_game_data().economy.get("loss_stamina_refund_pct", 0.50))
+        loss_refund = int(round(hunt_cost * refund_pct))
         rng = random.Random(seed if seed is not None else random.SystemRandom().getrandbits(64))
 
         with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
@@ -1540,7 +1582,7 @@ class PveDB:
                 )
 
             new_stamina = max(0, stamina - stamina_spent)
-            st_max = int(_pve_cfg().get("stamina_max", 120) or 120)
+            st_max = _cfg_int("stamina_max", 120)
             new_stamina_ts = now if (stamina >= st_max and new_stamina < st_max) else stamina_ts
 
             new_floor, new_floor_wins, unlocked_next = compute_tower_progress_after_hunt(
@@ -1660,7 +1702,7 @@ class PveDB:
     ) -> dict[str, Any]:
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
-        boss_cost = int(_pve_cfg().get("boss_cost", 20) or 20)
+        boss_cost = _cfg_int("boss_cost", 20)
         gd = get_game_data()
 
         with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
@@ -1702,7 +1744,7 @@ class PveDB:
             if stamina < boss_cost:
                 raise PveError(f"Không đủ Linh Lực để Khiêu Chiến (cần **{boss_cost}**, hiện có **{stamina}**).")
 
-            st_max = int(_pve_cfg().get("stamina_max", 120) or 120)
+            st_max = _cfg_int("stamina_max", 120)
             new_stamina = stamina - boss_cost
             new_ts = now if (stamina >= st_max and new_stamina < st_max) else stamina_ts
             conn.execute(
@@ -1779,10 +1821,11 @@ class PveDB:
     ) -> dict[str, Any]:
         """Chốt phần thưởng hoặc hoàn 50% Linh Lực idempotent khi trận boss kết thúc."""
         char_row = self._ensure_character_locked(conn, gid, uid, now)
-        boss_cost = int(_pve_cfg().get("boss_cost", 20) or 20)
+        boss_cost = _cfg_int("boss_cost", 20)
+        refund_pct = float(get_game_data().economy.get("loss_stamina_refund_pct", 0.50))
 
         if state.status != "won":
-            refund = boss_cost // 2
+            refund = int(round(boss_cost * refund_pct))
             cur_st, new_ts, _ = self._sync_stamina_locked(conn, gid, uid, char_row, now)
             conn.execute(
                 "UPDATE pve_characters SET stamina = ?, stamina_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
@@ -2003,24 +2046,34 @@ class PveDB:
         gid = str(guild_id)
         now = int(now_ts if now_ts is not None else time.time())
         vn_dt = _vn_now(now)
-        pcfg = _pve_cfg()
-        spawn_hour = int(pcfg.get("raid_spawn_hour", 12) or 12)
-        duration_hours = int(pcfg.get("raid_duration_hours", 22) or 22)
+        spawn_hour = _cfg_int("raid_spawn_hour", 12)
+        duration_hours = _cfg_int("raid_duration_hours", 22)
 
         if not force and vn_dt.hour < spawn_hour:
             return None
 
         r_date = vn_dt.strftime("%Y-%m-%d")
         if force:
-            # Cho phép admin force spawn thêm kỳ raid mới nếu kỳ hôm nay đã chốt
+            # Nếu đang có Hung Thú hoạt động thì báo rõ thay vì nhân bản tin nhắn raid
             with self.eco_db._lock, self.eco_db._connect(write=False) as conn:
-                existing = conn.execute(
-                    "SELECT * FROM pve_raids WHERE guild_id = ? AND raid_date = ?",
+                active_any = conn.execute(
+                    """
+                    SELECT * FROM pve_raids
+                    WHERE guild_id = ? AND settled = 0 AND status = 'active' AND hp > 0 AND ends_at > ?
+                    ORDER BY id DESC LIMIT 1
+                    """,
+                    (gid, now),
+                ).fetchone()
+                if active_any is not None:
+                    raise PveError(
+                        f"Hung Thú kỳ `#{active_any['id']}` hiện vẫn đang hoạt động (`{int(active_any['hp']):,}` SL). "
+                        "Hãy dùng `/hungthu` để xem bảng hiện tại."
+                    )
+                existing_today = conn.execute(
+                    "SELECT 1 FROM pve_raids WHERE guild_id = ? AND raid_date = ?",
                     (gid, r_date),
                 ).fetchone()
-                if existing is not None and not int(existing["settled"]) and existing["status"] == "active":
-                    return self._row_to_raid(existing)
-                if existing is not None:
+                if existing_today is not None:
                     r_date = f"{r_date}-force-{now}"
 
         rng = random.Random(seed if seed is not None else (int(gid) ^ now))
@@ -2089,9 +2142,18 @@ class PveDB:
                 (str(channel_id), str(message_id), int(raid_id)),
             )
 
+    def get_raid_participant_ids(self, raid_id: int) -> list[str]:
+        """Lấy danh sách user_id tham gia một kỳ Hung Thú (read-only, gọi qua `asyncio.to_thread`)."""
+        with self.eco_db._lock, self.eco_db._connect(write=False) as conn:
+            rows = conn.execute(
+                "SELECT user_id FROM pve_raid_hits WHERE raid_id = ? AND damage > 0",
+                (int(raid_id),),
+            ).fetchall()
+            return [str(r["user_id"]) for r in rows]
+
     def get_current_raid_overview(self, guild_id: int | str, user_id: int | str | None = None) -> dict[str, Any] | None:
         gid = str(guild_id)
-        base_tickets = int(_pve_cfg().get("raid_tickets", 3) or 3)
+        base_tickets = _cfg_int("raid_tickets", 3)
         with self.eco_db._lock, self.eco_db._connect(write=False) as conn:
             row = conn.execute(
                 "SELECT * FROM pve_raids WHERE guild_id = ? ORDER BY id DESC LIMIT 1",
@@ -2149,7 +2211,7 @@ class PveDB:
     def buy_extra_raid_ticket(self, guild_id: int | str, user_id: int | str, raid_id: int | None = None) -> dict[str, Any]:
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
-        base_tickets = int(_pve_cfg().get("raid_tickets", 3) or 3)
+        base_tickets = _cfg_int("raid_tickets", 3)
 
         with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
             char_row = self._ensure_character_locked(conn, gid, uid, now)
@@ -2225,7 +2287,7 @@ class PveDB:
         """
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
-        base_tickets = int(_pve_cfg().get("raid_tickets", 3) or 3)
+        base_tickets = _cfg_int("raid_tickets", 3)
         rng = random.Random(seed if seed is not None else random.SystemRandom().getrandbits(64))
 
         with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
@@ -2360,7 +2422,7 @@ class PveDB:
     ) -> dict[str, Any] | None:
         """Chốt và phát thưởng Hung Thú idempotent (`settled = 0 -> 1`)."""
         now = int(now_ts if now_ts is not None else time.time())
-        min_age = int(_pve_cfg().get("raid_min_account_age_days", 14) or 14)
+        min_age = _cfg_int("raid_min_account_age_days", 14)
         gd = get_game_data()
 
         with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
@@ -2470,7 +2532,7 @@ class PveDB:
                     now=now,
                 )
                 kept_items, dismantled_items, _ = self._store_or_autodismantle_items_locked(
-                    conn, gid, uid, char_row, all_items, now
+                    conn, gid, uid, char_row, all_items, now, allow_rare_overcap=True
                 )
 
                 try:
@@ -2772,11 +2834,21 @@ class PveDB:
         now = int(time.time())
         with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
             char_row = self._ensure_character_locked(conn, gid, uid, now)
-            new_val = max(0, int(char_row[resource]) + int(amount))
-            conn.execute(
-                f"UPDATE pve_characters SET {resource} = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
-                (new_val, now, gid, uid),
-            )
+            if resource == "stamina":
+                cur, new_ts, _ = self._sync_stamina_locked(conn, gid, uid, char_row, now)
+                st_max = _cfg_int("stamina_max", 120)
+                new_val = max(0, cur + int(amount))
+                final_ts = now if (cur >= st_max and new_val < st_max) or new_val >= st_max else new_ts
+                conn.execute(
+                    "UPDATE pve_characters SET stamina = ?, stamina_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (new_val, final_ts, now, gid, uid),
+                )
+            else:
+                new_val = max(0, int(char_row[resource]) + int(amount))
+                conn.execute(
+                    f"UPDATE pve_characters SET {resource} = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (new_val, now, gid, uid),
+                )
         return self.get_character_state(guild_id, user_id)
 
     def admin_reset_character(self, guild_id: int | str, user_id: int | str) -> None:

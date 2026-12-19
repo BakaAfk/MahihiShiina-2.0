@@ -21,6 +21,16 @@ GUIDE_TABS: list[tuple[str, str, str]] = [
 GUIDE_TAB_CHOICES: dict[str, str] = {label: key for key, label, _ in GUIDE_TABS}
 
 
+def _cfg_int(pve_cfg: dict, key: str, default: int) -> int:
+    val = pve_cfg.get(key)
+    if val is None:
+        return int(default)
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return int(default)
+
+
 def build_pve_guide_embed(
     tab_key: str = "tong_quan",
     *,
@@ -29,11 +39,11 @@ def build_pve_guide_embed(
     """Tạo Embed nội dung chi tiết cho từng Tab trong Cẩm Nang Trấn Yêu Tháp."""
     gd = get_game_data()
     pve_cfg = config.get_setting("PVE_CONFIG", {}) or {}
-    st_max = int(pve_cfg.get("stamina_max", 120) or 120)
-    regen_min = max(1, round(int(pve_cfg.get("stamina_regen_sec", 360) or 360) / 60))
-    hunt_cost = int(pve_cfg.get("hunt_cost", 5) or 5)
-    boss_cost = int(pve_cfg.get("boss_cost", 20) or 20)
-    spawn_h = int(pve_cfg.get("raid_spawn_hour", 12) or 12)
+    st_max = _cfg_int(pve_cfg, "stamina_max", 120)
+    regen_min = max(1, round(_cfg_int(pve_cfg, "stamina_regen_sec", 360) / 60))
+    hunt_cost = _cfg_int(pve_cfg, "hunt_cost", 5)
+    boss_cost = _cfg_int(pve_cfg, "boss_cost", 20)
+    spawn_h = _cfg_int(pve_cfg, "raid_spawn_hour", 12)
 
     tab_keys = [k for k, _, _ in GUIDE_TABS]
     if tab_key not in tab_keys:
@@ -95,7 +105,7 @@ def build_pve_guide_embed(
                 stat_parts.append(f"+{sv}% {lbl}")
             tilt_txt = f" *({', '.join(stat_parts)})*" if stat_parts else ""
             lines.append(
-                f"{scfg['emoji']} **{scfg['name']}**{tilt_txt}\n"
+                f"**{scfg['name']}**{tilt_txt}\n"
                 f"• *Nội tại — {pas['name']}:* {pas['description']}\n"
                 f"• *Thần Thông — {sig['name']}:* {sig['description']}"
             )
@@ -119,12 +129,12 @@ def build_pve_guide_embed(
             two = " **[Song Thủ]**" if w.get("two_handed") else ""
             sk = w["skill"]
             eff_cd = max(1, int(sk["cd"]) - (1 if w.get("two_handed") else 0))
-            w_lines.append(f"• {sch['emoji']} **{w['name']}**{two}: *{sk['name']}* (CD {eff_cd}) — {sk['description']}")
+            w_lines.append(f"• [{sch['name']}] **{w['name']}**{two}: *{sk['name']}* (CD {eff_cd}) — {sk['description']}")
 
         o_lines: list[str] = []
         for o in gd.offhands.values():
             sk = o["skill"]
-            o_lines.append(f"• 🛡️ **{o['name']}**: *{sk['name']}* (CD {sk['cd']}) — {sk['description']}")
+            o_lines.append(f"• **{o['name']}**: *{sk['name']}* (CD {sk['cd']}) — {sk['description']}")
 
         embed = make_embed(
             title="Cẩm Nang Trấn Yêu Tháp — 3. Hệ Thống Binh Khí (16 Chủ Khí & 8 Phụ Khí)",
@@ -148,7 +158,7 @@ def build_pve_guide_embed(
             for rcfg in (gd.rarities[rid] for rid in gd.items_base["rarity_order"])
         ]
         s_lines = [
-            f"• {scfg['emoji']} **Bộ {scfg['name']}** *(Boss Tầng {scfg['boss_floor']})*: **2 món** {scfg['bonus_2']['description']} | **4 món** {scfg['bonus_4']['description']}"
+            f"• **Bộ {scfg['name']}** *(Boss Tầng {scfg['boss_floor']})*: **2 món** {scfg['bonus_2']['description']} | **4 món** {scfg['bonus_4']['description']}"
             for scfg in gd.sets.values()
         ]
         embed = make_embed(
@@ -211,7 +221,7 @@ def build_pve_guide_embed(
             sb = gd.bosses_by_floor[z["sub_boss_floor"]]
             mb = gd.bosses_by_floor[z["boss_floor"]]
             z_lines.append(
-                f"{z['emoji']} **Khu {zid} — {z['name']}** *(Tầng {z['floor_min']}–{z['floor_max']})*: "
+                f"**Khu {zid} — {z['name']}** *(Tầng {z['floor_min']}–{z['floor_max']})*: "
                 f"Tầng {sb['floor']} *{sb['name']}* • Tầng {mb['floor']} **{mb['name']}**"
             )
         embed = make_embed(
@@ -227,7 +237,7 @@ def build_pve_guide_embed(
         embed.add_field(
             name="4 Mẹo sống còn khi Khiêu Chiến Yêu Vương (`/khieuchien`)",
             value=(
-                "1. **Đọc cảnh báo ⚠️ Tụ Lực:** cứ mỗi hành động thứ `4, 8, 12...`, Boss tung đòn **200% sát thương** (có cảnh báo trước 1 lượt). "
+                "1. **Đọc cảnh báo [Tụ Lực]:** cứ mỗi hành động thứ `4, 8, 12...`, Boss tung đòn **200% sát thương** (có cảnh báo trước 1 lượt). "
                 "Lúc đó hãy bật **Phụ Khí phòng thủ** (Hộ Thuẫn, Hồ Lô, Bát Quái Kính), Thần Thông tạo khiên, hoặc bấm **Thủ Thế** (−50% sát thương nhận + hồi 5% SL)!\n"
                 "2. **Tận dụng 3 viên Hồi Huyết Đan miễn phí:** mỗi trận Boss luôn cấp sẵn **3 viên miễn phí** (+30% SL/viên). Nếu gặp Boss khó có thể mua thêm **Đại Hoàn Đan** (+50% SL, 1 viên/trận) ở `/shop`.\n"
                 "3. **Khắc chế cơ chế Boss:** ví dụ *Thụ Yêu Ngàn Năm* & *Tam Đầu Độc Giao* rất sợ hiệu ứng **Bỏng / Cấm hồi máu** (Phù Hạp, Sơn Thủy Cấm Chế Phù); *Cổ Thạch Khôi Lỗi* Thủ cực dày nên ưu tiên vũ khí có **Phá Giáp** (Trường Thương, Trọng Kiếm, Phù Bút, Cổ Cầm).\n"

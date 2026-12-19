@@ -91,6 +91,9 @@ class EnhanceConfirmView(disnake.ui.View):
         return True
 
     def build_preview_embed(self, item: dict[str, Any], char_state: dict[str, Any], note: str | None = None) -> disnake.Embed:
+        # Không giữ trạng thái Hộ Phù khi mục tiêu cường hóa dưới +13 (chưa có nguy cơ tụt cấp)
+        if int(item.get("enhance", 0)) + 1 < 13:
+            self.use_ho_phu = False
         try:
             prev = preview_enhance(
                 item,
@@ -163,17 +166,6 @@ class EnhanceConfirmView(disnake.ui.View):
 
         if out.success:
             note = f"**Thành công!** Pháp Bảo thăng lên **+{out.new_level}**."
-            if out.new_level >= 13:
-                await emit_log(
-                    self.bot,
-                    guild_id=self.guild_id,
-                    category="economy",
-                    action="pve_enhance_high",
-                    actor=self.author,
-                    channel=interaction.channel,
-                    title=f"Thần Binh Xuất Thế (+{out.new_level})!",
-                    summary=f"{self.author.display_name} đã Cường Hóa thành công {format_item_label(out.item)} lên **+{out.new_level}**!",
-                )
         elif out.ho_phu_saved:
             note = f"**Thất bại** (tỉ lệ {out.effective_rate:.1f}%), nhưng **Hộ Phù** đã giữ nguyên **+{out.new_level}**!"
         elif out.downgraded:
@@ -184,20 +176,47 @@ class EnhanceConfirmView(disnake.ui.View):
         embed = self.build_preview_embed(out.item, char_state, note=note)
         await interaction.response.edit_message(embed=embed, view=self)
 
+        # Gửi Audit Log sau khi đã phản hồi Interaction để tránh quá hạn 3 giây (404 Unknown Interaction)
+        if out.success and out.new_level >= 13:
+            await emit_log(
+                self.bot,
+                guild_id=self.guild_id,
+                category="economy",
+                action="pve_enhance_high",
+                actor=self.author,
+                channel=interaction.channel,
+                title=f"Thần Binh Xuất Thế (+{out.new_level})!",
+                summary=f"{self.author.display_name} đã Cường Hóa thành công {format_item_label(out.item)} lên **+{out.new_level}**!",
+            )
+
     @disnake.ui.button(label="Thiên Công Phù: TẮT", style=disnake.ButtonStyle.secondary)
     async def toggle_tcp_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
         self.use_thien_cong_phu = not self.use_thien_cong_phu
         pve_db = get_pve_db()
-        item = await asyncio.to_thread(pve_db.get_item, self.guild_id, self.author.id, self.item_id)
-        char_state = await asyncio.to_thread(pve_db.get_character_state, self.guild_id, self.author.id)
+        try:
+            item = await asyncio.to_thread(pve_db.get_item, self.guild_id, self.author.id, self.item_id)
+            char_state = await asyncio.to_thread(pve_db.get_character_state, self.guild_id, self.author.id)
+        except EconomyError as exc:
+            disable_all_buttons(self)
+            await interaction.response.edit_message(view=self)
+            await interaction.followup.send(embed=warning_embed("Pháp Bảo không còn khả dụng", str(exc)), ephemeral=True)
+            self.stop()
+            return
         await interaction.response.edit_message(embed=self.build_preview_embed(item, char_state), view=self)
 
     @disnake.ui.button(label="Hộ Phù: TẮT", style=disnake.ButtonStyle.secondary)
     async def toggle_hp_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
         self.use_ho_phu = not self.use_ho_phu
         pve_db = get_pve_db()
-        item = await asyncio.to_thread(pve_db.get_item, self.guild_id, self.author.id, self.item_id)
-        char_state = await asyncio.to_thread(pve_db.get_character_state, self.guild_id, self.author.id)
+        try:
+            item = await asyncio.to_thread(pve_db.get_item, self.guild_id, self.author.id, self.item_id)
+            char_state = await asyncio.to_thread(pve_db.get_character_state, self.guild_id, self.author.id)
+        except EconomyError as exc:
+            disable_all_buttons(self)
+            await interaction.response.edit_message(view=self)
+            await interaction.followup.send(embed=warning_embed("Pháp Bảo không còn khả dụng", str(exc)), ephemeral=True)
+            self.stop()
+            return
         await interaction.response.edit_message(embed=self.build_preview_embed(item, char_state), view=self)
 
     @disnake.ui.button(label="Đóng", style=disnake.ButtonStyle.danger)
@@ -403,7 +422,7 @@ class PvePhapBao(commands.Cog):
         stats = res["stats"]
         extra = ""
         if off_un is not None:
-            extra = f"\n⚠️ Vũ khí **Song Thủ** đã tự động tháo Phụ Khí {format_item_label(off_un, include_short_id=True)} về kho."
+            extra = f"\nLưu ý: Vũ khí **Song Thủ** đã tự động tháo Phụ Khí {format_item_label(off_un, include_short_id=True)} về kho."
         await inter.response.send_message(
             embed=success_embed(
                 "Đã Trang Bị Pháp Bảo",
@@ -622,7 +641,7 @@ class PvePhapBao(commands.Cog):
 
         off_note = ""
         if res["unequipped_offhand"] is not None:
-            off_note = f"\n⚠️ Đổi sang vũ khí **Song Thủ** nên đã tự tháo Phụ Khí {format_item_label(res['unequipped_offhand'])} về kho."
+            off_note = f"\nLưu ý: Đổi sang vũ khí **Song Thủ** nên đã tự tháo Phụ Khí {format_item_label(res['unequipped_offhand'])} về kho."
 
         await inter.response.send_message(
             embed=success_embed(
