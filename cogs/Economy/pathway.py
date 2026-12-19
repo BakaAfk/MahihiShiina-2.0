@@ -198,23 +198,31 @@ class AdvanceConfirmView(disnake.ui.View):
         s_info = prof["seq_info"]
         pdef = get_pathway_def(res["pathway_id"])
         if res["success"]:
+            unl = res.get("unlocked_story")
+            story_note = (
+                f"\n\n**[KÊNH TINH LƯU]** Khai sinh Câu Chuyện: **{unl['grade_tag']} {unl['story_name']} — {unl['grade_title']}**\n"
+                f"*{unl['lore_quote']}*"
+                if unl
+                else ""
+            )
             embed = success_embed(
                 "Đột phá Danh Sách thành công",
                 (
                     f"Bạn đã vượt qua tiếng thì thầm điên loạn (tỉ lệ `{res['chance_pct']:.1f}%`) và tấn thăng.\n\n"
                     f"- **Con Đường:** **{pdef.name}**\n"
                     f"- **Danh Sách mới:** {s_info['sequence_label']} — **{s_info['sequence_name']}** (*{s_info['tier_label']}*)\n"
-                    f"- **Thưởng `/work` mới:** `+{s_info['work_bonus_pct']}%`"
+                    f"- **Thưởng `/work` mới:** `+{s_info['work_bonus_pct']}%`{story_note}"
                 ),
                 requester=interaction.author,
             )
         else:
+            eff_pen = int(res.get("effective_penalty", self.lose_control_penalty))
             embed = warning_embed(
                 "Mất Kiểm Soát — Đột phá thất bại",
                 (
                     f"Tiếng thì thầm quá dữ dội khiến nghi thức thất bại (tỉ lệ `{res['chance_pct']:.1f}%`).\n\n"
                     f"- Bạn giữ nguyên **{s_info['sequence_label']} — {s_info['sequence_name']}**\n"
-                    f"- Hao tổn **1** nguyên liệu và giảm **{self.lose_control_penalty}%** độ tiêu hóa (còn `{prof['digestion']}%`).\n"
+                    f"- Hao tổn **1** nguyên liệu và giảm **{eff_pen}%** độ tiêu hóa (còn `{prof['digestion']}%`).\n"
                     f"- Hãy tiếp tục `/work` để tiêu hóa đủ 100% trước khi thử lại."
                 ),
                 requester=interaction.author,
@@ -327,14 +335,18 @@ class PathwayCommands(commands.Cog):
                 inline=False,
             )
             if s_info["next_sequence"] is not None:
-                bt_chance = compute_breakthrough_chance(s_info["next_sequence"], prof["digestion"])
+                sp_bonuses = await asyncio.to_thread(self.db.get_story_pet_bonuses, inter.guild.id, inter.author.id)
+                base_bt = compute_breakthrough_chance(s_info["next_sequence"], prof["digestion"])
+                adv_bonus = float(sp_bonuses.get("advance_bonus_pct", 0.0))
+                bt_chance = min(99.0, base_bt + adv_bonus) if base_bt < 100.0 else 100.0
+                bonus_txt = f" *(đã cộng `+{adv_bonus:.0f}%` từ Câu Chuyện/Linh Thú)*" if adv_bonus > 0 and base_bt < 100.0 else ""
                 embed.add_field(
                     name="Tiến độ tiêu hóa & Đột phá",
                     value=(
                         f"Tiêu hóa: `{make_digestion_bar(prof['digestion'])}`\n"
                         f"Nguyên liệu ({pdef.characteristic_name}): **{prof['materials']}/{s_info['materials_for_next']}**\n"
-                        f"Tỉ lệ đột phá Danh Sách {s_info['next_sequence']} hiện tại: **`{bt_chance:.1f}%`** "
-                        f"*(tối đa `{s_info['max_breakthrough_pct']}%` khi tiêu hóa 100%)*"
+                        f"Tỉ lệ đột phá Danh Sách {s_info['next_sequence']} hiện tại: **`{bt_chance:.1f}%`**{bonus_txt} "
+                        f"*(tối đa cơ bản `{s_info['max_breakthrough_pct']}%` khi tiêu hóa 100%)*"
                     ),
                     inline=False,
                 )
@@ -424,7 +436,11 @@ class PathwayCommands(commands.Cog):
             )
             return
 
-        chance_pct = compute_breakthrough_chance(s_info["next_sequence"], prof["digestion"])
+        sp_bonuses = await asyncio.to_thread(self.db.get_story_pet_bonuses, inter.guild.id, inter.author.id)
+        base_chance = compute_breakthrough_chance(s_info["next_sequence"], prof["digestion"])
+        adv_bonus = float(sp_bonuses.get("advance_bonus_pct", 0.0))
+        chance_pct = min(99.0, base_chance + adv_bonus) if base_chance < 100.0 else 100.0
+        bonus_txt = f" *(đã cộng `+{adv_bonus:.0f}%` từ Câu Chuyện/Linh Thú)*" if adv_bonus > 0 and base_chance < 100.0 else ""
         warn_line = (
             "\n*Độ tiêu hóa chưa đạt 100% — tỉ lệ thành công đang bị giảm và có nguy cơ Mất Kiểm Soát.*"
             if prof["digestion"] < 100
@@ -437,7 +453,7 @@ class PathwayCommands(commands.Cog):
                 f"- **Hiện tại:** {s_info['sequence_label']} — **{s_info['sequence_name']}**\n"
                 f"- **Độ tiêu hóa:** `{make_digestion_bar(prof['digestion'])}`\n"
                 f"- **Nguyên liệu tiêu hao:** `{needed}x {pdef.characteristic_name}`\n"
-                f"- **Tỉ lệ thành công:** **`{chance_pct:.1f}%`** *(tối đa `{s_info['max_breakthrough_pct']}%`)*"
+                f"- **Tỉ lệ thành công:** **`{chance_pct:.1f}%`**{bonus_txt} *(tối đa cơ bản `{s_info['max_breakthrough_pct']}%`)*"
                 f"{warn_line}"
             ),
             color=Theme.WARNING,
