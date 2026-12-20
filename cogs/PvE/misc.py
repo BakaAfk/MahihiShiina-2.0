@@ -44,6 +44,88 @@ SLOT_SELECT_CHOICES: dict[str, str] = {
     "Dây Chuyền": "necklace",
 }
 
+ADMIN_RESOURCE_CHOICES: dict[str, str] = {
+    "Huyền Thiết": "huyen_thiet",
+    "Linh Trần": "linh_tran",
+    "Điểm Cống Hiến": "cong_hien",
+    "Mảnh Thiên Đạo": "manh_thien_dao",
+    "Hồi Linh Đan (Tông Môn)": "hoi_linh_dan",
+    "Hộ Phù": "ho_phu",
+    "Linh Lực": "stamina",
+    "Shiina Coin (SC)": "sc",
+    "Tu Vi (EXP)": "tu_vi",
+    "Bảo Hiểm Cam (Pity)": "cam_pity",
+    "Sức Chứa Kho (+Ô)": "inv_cap",
+    "Tầng Tháp (+/- Tầng)": "tower_floor",
+    "Đại Hoàn Đan (Đánh Boss)": "pve_dai_hoan_dan",
+    "Thiên Công Phù (+5% Cường Hóa)": "pve_thien_cong_phu",
+    "Hồi Linh Đan (Shop)": "pve_hoi_linh_dan",
+    "Chuyển Tu Đan (Đổi Lưu Phái)": "pve_chuyen_tu_dan",
+}
+
+ADMIN_RESOURCE_LABELS: dict[str, str] = {v: k for k, v in ADMIN_RESOURCE_CHOICES.items()}
+
+ADMIN_RARITY_CHOICES: dict[str, str] = {
+    "⬜ Phàm": "pham",
+    "🟩 Lục": "luc",
+    "🟦 Lam": "lam",
+    "🟪 Tím": "tim",
+    "🟧 Cam": "cam",
+    "🟥 Đỏ": "do",
+}
+
+ADMIN_SET_CHOICES: dict[str, str] = {
+    "Bộ Thụ Linh (Khu 1 • Tầng 10)": "thu_linh",
+    "Bộ Thạch Khôi (Khu 2 • Tầng 20)": "thach_khoi",
+    "Bộ Độc Giao (Khu 3 • Tầng 30)": "doc_giao",
+    "Bộ Viêm Ma (Khu 4 • Tầng 40)": "viem_ma",
+    "Bộ Hàn Long (Khu 5 • Tầng 50)": "han_long",
+}
+
+ADMIN_CHEST_CHOICES: dict[str, str] = {
+    "Đồng Rương": "dong",
+    "Ngân Rương": "ngan",
+    "Kim Rương": "kim",
+    "Thiên Đạo Bảo Rương": "thien_dao",
+}
+
+ADMIN_TITLE_CHOICES: dict[str, str] = {
+    "Đồ Long Giả (Vĩnh viễn)": "do_long_gia:0",
+    "Trảm Yêu Giả (24 giờ)": "tram_yeu_gia:86400",
+    "Trảm Yêu Giả (Vĩnh viễn)": "tram_yeu_gia:0",
+}
+
+
+async def _ac_admin_uniques(inter: disnake.ApplicationCommandInteraction, user_input: str) -> dict[str, str]:
+    gd = get_game_data()
+    q = (user_input or "").strip().lower()
+    out: dict[str, str] = {}
+    for uid, u in gd.uniques.items():
+        rcfg = gd.rarities[u["rarity"]]
+        s_name = gd.slots[u["slot"]]["name"]
+        label = f"{rcfg['emoji']} {u['name']} ({s_name})"[:100]
+        if not q or q in uid.lower() or q in label.lower():
+            out[label] = uid
+        if len(out) >= 25:
+            break
+    return out
+
+
+async def _ac_admin_weapon_types(inter: disnake.ApplicationCommandInteraction, user_input: str) -> dict[str, str]:
+    gd = get_game_data()
+    q = (user_input or "").strip().lower()
+    out: dict[str, str] = {}
+    for wid, w in gd.weapons.items():
+        two_note = " (Song Thủ)" if w.get("two_handed") else ""
+        label = f"[Vũ Khí Chính] {w['name']}{two_note}"[:100]
+        if not q or q in wid.lower() or q in label.lower():
+            out[label] = wid
+    for oid, o in gd.offhands.items():
+        label = f"[Vũ Khí Phụ] {o['name']}"[:100]
+        if not q or q in oid.lower() or q in label.lower():
+            out[label] = oid
+    return dict(list(out.items())[:25])
+
 
 def _mythic_choices() -> dict[str, str]:
     gd = get_game_data()
@@ -579,32 +661,31 @@ class PveMisc(commands.Cog):
             },
         )
 
-    @admin_group.sub_command(name="give", description="Cấp tài nguyên Trấn Yêu Tháp cho thành viên (Admin)")
+    @admin_group.sub_command(name="give", description="Cấp/trừ tài nguyên, SC, Tu Vi, tầng tháp, vật phẩm Shop PvE cho thành viên (Admin)")
     async def admin_give(
         self,
         inter: disnake.ApplicationCommandInteraction,
         member: disnake.Member = commands.Param(description="Thành viên nhận tài nguyên"),
         resource: str = commands.Param(
-            choices={
-                "Huyền Thiết": "huyen_thiet",
-                "Linh Trần": "linh_tran",
-                "Điểm Cống Hiến": "cong_hien",
-                "Mảnh Thiên Đạo": "manh_thien_dao",
-                "Hồi Linh Đan (Tông Môn)": "hoi_linh_dan",
-                "Hộ Phù": "ho_phu",
-                "Linh Lực": "stamina",
-            },
-            description="Loại tài nguyên PvE",
+            choices=ADMIN_RESOURCE_CHOICES,
+            description="Loại tài nguyên / chỉ số / vật phẩm PvE",
         ),
         amount: int = commands.Param(description="Số lượng cộng (hoặc số âm để trừ)"),
     ):
         if not await self._ensure_admin(inter):
             return
-        st = await asyncio.to_thread(self.pve_db.admin_give_resource, inter.guild.id, member.id, resource, amount)
+        try:
+            st = await asyncio.to_thread(self.pve_db.admin_give_resource, inter.guild.id, member.id, resource, amount)
+        except EconomyError as exc:
+            await send_error(inter, str(exc))
+            return
+        res_label = ADMIN_RESOURCE_LABELS.get(resource, resource)
+        val_after = st.get("value_after", st.get(resource, 0))
+        val_txt = fmt_coins(val_after) if resource == "sc" else f"**{val_after:,}**"
         await inter.response.send_message(
             embed=success_embed(
                 "Đã Điều Chỉnh Tài Nguyên PvE",
-                f"Thành viên: {member.mention} • `{resource}` thay đổi `{amount:+d}` → hiện có **{st[resource]:,}**.",
+                f"Thành viên: {member.mention} • **{res_label}** (`{resource}`) thay đổi `{amount:+d}` → hiện có {val_txt}.",
                 requester=inter.author,
             ),
             ephemeral=True,
@@ -618,7 +699,226 @@ class PveMisc(commands.Cog):
             target=member,
             channel=inter.channel,
             title="Admin điều chỉnh tài nguyên PvE",
-            summary=f"{inter.author.display_name} điều chỉnh `{resource}` ({amount:+d}) cho {member.display_name}.",
+            summary=f"{inter.author.display_name} điều chỉnh `{resource}` ({amount:+d}) cho {member.display_name} → {val_after}.",
+            details={"resource": resource, "amount": amount, "value_after": val_after},
+        )
+
+    @admin_group.sub_command(name="giveitem", description="Tạo & tặng Pháp Bảo tùy chỉnh (thường, Set hoặc Unique Cam/Đỏ) cho thành viên (Admin)")
+    async def admin_giveitem(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        member: disnake.Member = commands.Param(description="Thành viên nhận Pháp Bảo"),
+        pham: str = commands.Param(default="cam", choices=ADMIN_RARITY_CHOICES, description="Phẩm màu (mặc định: Cam)"),
+        o: str = commands.Param(default=None, choices=SLOT_SELECT_CHOICES, description="Vị trí trang bị (bỏ trống = ngẫu nhiên)"),
+        ilv: int = commands.Param(default=None, ge=1, le=50, description="Cấp vật phẩm iLv 1–50 (mặc định: theo cấp thành viên)"),
+        cuong_hoa: int = commands.Param(default=0, ge=0, le=15, description="Cấp Cường Hóa ban đầu (+0 đến +15)"),
+        so_luong: int = commands.Param(default=1, ge=1, le=10, description="Số lượng món tạo (1–10)"),
+        unique: str = commands.Param(default=None, autocomplete=_ac_admin_uniques, description="Chọn Pháp Bảo Cam/Đỏ có tên cụ thể (Unique)"),
+        bo_set: str = commands.Param(default=None, choices=ADMIN_SET_CHOICES, description="Hoặc chọn Bộ Trang Phục (Set Tím)"),
+        loai_vu_khi: str = commands.Param(default=None, autocomplete=_ac_admin_weapon_types, description="Chỉ định loại Vũ Khí Chính / Vũ Khí Phụ cụ thể"),
+    ):
+        if not await self._ensure_admin(inter):
+            return
+        try:
+            items = await asyncio.to_thread(
+                self.pve_db.admin_give_items,
+                inter.guild.id,
+                member.id,
+                rarity=pham,
+                slot=o,
+                base_type=loai_vu_khi,
+                ilv=ilv,
+                enhance=cuong_hoa,
+                count=so_luong,
+                unique_id=unique,
+                set_id=bo_set,
+            )
+        except EconomyError as exc:
+            await send_error(inter, str(exc))
+            return
+
+        gd = get_game_data()
+        lines = [
+            f"• {format_item_label(it, include_short_id=True)} — `{gd.slots[it['slot']]['name']}` • iLv **{it['ilv']}**"
+            for it in items
+        ]
+        await inter.response.send_message(
+            embed=success_embed(
+                f"Đã Tặng {len(items)} Pháp Bảo",
+                f"Người nhận: {member.mention}\n\n" + "\n".join(lines),
+                requester=inter.author,
+            ),
+            ephemeral=True,
+        )
+        await emit_log(
+            self.bot,
+            guild_id=inter.guild.id,
+            category="economy",
+            action="pve_admin_giveitem",
+            actor=inter.author,
+            target=member,
+            channel=inter.channel,
+            title="Admin tặng Pháp Bảo PvE",
+            summary=f"{inter.author.display_name} đã tặng {len(items)} Pháp Bảo cho {member.display_name}.",
+            details={
+                "count": len(items),
+                "item_ids": [it["id"] for it in items],
+                "rarity": pham,
+                "unique_id": unique,
+                "set_id": bo_set,
+            },
+        )
+
+    @admin_group.sub_command(name="giveset", description="Tặng trọn bộ 4 mảnh Set Tím (Mũ, Quần Áo, Giày, Dây Chuyền) cho thành viên (Admin)")
+    async def admin_giveset(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        member: disnake.Member = commands.Param(description="Thành viên nhận bộ Set"),
+        bo_set: str = commands.Param(choices=ADMIN_SET_CHOICES, description="Chọn Bộ Trang Phục (4 mảnh)"),
+        ilv: int = commands.Param(default=None, ge=1, le=50, description="iLv của bộ Set (mặc định: tầng boss của bộ)"),
+        cuong_hoa: int = commands.Param(default=0, ge=0, le=12, description="Cấp Cường Hóa cho cả 4 mảnh (+0 đến +12)"),
+    ):
+        if not await self._ensure_admin(inter):
+            return
+        try:
+            items = await asyncio.to_thread(
+                self.pve_db.admin_give_set,
+                inter.guild.id,
+                member.id,
+                bo_set,
+                ilv=ilv,
+                enhance=cuong_hoa,
+            )
+        except EconomyError as exc:
+            await send_error(inter, str(exc))
+            return
+
+        gd = get_game_data()
+        set_name = gd.sets[bo_set]["name"]
+        lines = [
+            f"• {format_item_label(it, include_short_id=True)} — `{gd.slots[it['slot']]['name']}` • iLv **{it['ilv']}**"
+            for it in items
+        ]
+        await inter.response.send_message(
+            embed=success_embed(
+                f"Đã Tặng Trọn Bộ {set_name}",
+                f"Người nhận: {member.mention}\n\n" + "\n".join(lines),
+                requester=inter.author,
+            ),
+            ephemeral=True,
+        )
+        await emit_log(
+            self.bot,
+            guild_id=inter.guild.id,
+            category="economy",
+            action="pve_admin_giveset",
+            actor=inter.author,
+            target=member,
+            channel=inter.channel,
+            title=f"Admin tặng trọn bộ Set {set_name}",
+            summary=f"{inter.author.display_name} đã tặng trọn bộ 4 mảnh **{set_name}** cho {member.display_name}.",
+            details={"set_id": bo_set, "ilv": items[0]["ilv"] if items else ilv, "enhance": cuong_hoa},
+        )
+
+    @admin_group.sub_command(name="givechest", description="Mở và trao thẳng 1–10 Bảo Rương Hung Thú cho thành viên (Admin)")
+    async def admin_givechest(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        member: disnake.Member = commands.Param(description="Thành viên nhận rương"),
+        ruong: str = commands.Param(choices=ADMIN_CHEST_CHOICES, description="Loại Bảo Rương Hung Thú"),
+        so_luong: int = commands.Param(default=1, ge=1, le=10, description="Số lượng rương mở (1–10)"),
+        cap_ruong: int = commands.Param(default=None, ge=10, le=50, description="Cấp rương 10–50 (mặc định: theo cấp thành viên)"),
+    ):
+        if not await self._ensure_admin(inter):
+            return
+        try:
+            res = await asyncio.to_thread(
+                self.pve_db.admin_give_raid_chests,
+                inter.guild.id,
+                member.id,
+                ruong,
+                count=so_luong,
+                raid_level=cap_ruong,
+            )
+        except EconomyError as exc:
+            await send_error(inter, str(exc))
+            return
+
+        item_lines = [f"• {format_item_label(it, include_short_id=True)} *(iLv {it['ilv']})*" for it in res["items"][:12]]
+        if len(res["items"]) > 12:
+            item_lines.append(f"*...và {len(res['items']) - 12} Pháp Bảo khác trong kho.*")
+        shard_txt = f" • **+{res['manh_thien_dao']} Mảnh Thiên Đạo**" if res["manh_thien_dao"] else ""
+        await inter.response.send_message(
+            embed=success_embed(
+                f"Đã Trao {res['count']}× {res['chest_name']}",
+                f"Người nhận: {member.mention} *(Cấp rương {res['raid_level']})*\n"
+                f"Thu hoạch: **+{fmt_coins(res['sc_gained'])}** • **+{res['huyen_thiet']} Huyền Thiết**{shard_txt}\n\n"
+                + ("\n".join(item_lines) or "*(Không có trang bị rơi ra)*"),
+                requester=inter.author,
+            ),
+            ephemeral=True,
+        )
+        await emit_log(
+            self.bot,
+            guild_id=inter.guild.id,
+            category="economy",
+            action="pve_admin_givechest",
+            actor=inter.author,
+            target=member,
+            channel=inter.channel,
+            title=f"Admin trao {res['count']}× {res['chest_name']}",
+            summary=f"{inter.author.display_name} đã trao {res['count']}× **{res['chest_name']}** cho {member.display_name} (+{res['sc_gained']:,} SC, {len(res['items'])} món).",
+            details={"chest_id": ruong, "count": res["count"], "sc_gained": res["sc_gained"], "items": len(res["items"])},
+        )
+
+    @admin_group.sub_command(name="givetitle", description="Trao hoặc gỡ Danh Hiệu Trấn Yêu Tháp cho thành viên (Admin)")
+    async def admin_givetitle(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        member: disnake.Member = commands.Param(description="Thành viên áp dụng"),
+        danh_hieu: str = commands.Param(choices=ADMIN_TITLE_CHOICES, description="Chọn danh hiệu PvE"),
+        thao_tac: str = commands.Param(default="grant", choices={"Trao danh hiệu": "grant", "Gỡ danh hiệu": "revoke"}, description="Trao hoặc gỡ"),
+    ):
+        if not await self._ensure_admin(inter):
+            return
+        tid, dur_raw = danh_hieu.split(":", 1)
+        dur = int(dur_raw)
+        try:
+            await asyncio.to_thread(
+                self.pve_db.admin_manage_title,
+                inter.guild.id,
+                member.id,
+                tid,
+                action=thao_tac,
+                duration_sec=dur,
+            )
+        except EconomyError as exc:
+            await send_error(inter, str(exc))
+            return
+
+        label_map = {"do_long_gia": "Đồ Long Giả", "tram_yeu_gia": "Trảm Yêu Giả"}
+        t_name = label_map.get(tid, tid)
+        verb = "Đã trao" if thao_tac == "grant" else "Đã gỡ"
+        dur_txt = "" if thao_tac == "revoke" else (" *(vĩnh viễn)*" if dur == 0 else " *(24 giờ)*")
+        await inter.response.send_message(
+            embed=success_embed(
+                f"{verb} Danh Hiệu PvE",
+                f"{verb} danh hiệu **「{t_name}」**{dur_txt} cho {member.mention}.",
+                requester=inter.author,
+            ),
+            ephemeral=True,
+        )
+        await emit_log(
+            self.bot,
+            guild_id=inter.guild.id,
+            category="economy",
+            action="pve_admin_givetitle",
+            actor=inter.author,
+            target=member,
+            channel=inter.channel,
+            title=f"Admin {thao_tac} danh hiệu PvE",
+            summary=f"{inter.author.display_name} {verb.lower()} danh hiệu 「{t_name}」 cho {member.display_name}.",
+            details={"title_id": tid, "action": thao_tac, "duration_sec": dur},
         )
 
     @admin_group.sub_command(name="resetchar", description="Xóa và đặt lại dữ liệu nhân vật Trấn Yêu Tháp của thành viên (Admin)")

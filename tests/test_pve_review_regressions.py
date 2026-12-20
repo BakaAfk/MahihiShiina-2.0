@@ -955,3 +955,133 @@ class TestPveReviewRegressions(unittest.TestCase):
                     name.startswith(("Mũ ", "Áo ", "Giày ", "Dây Chuyền ")),
                     f"Tên mảnh Set chưa thuần Việt: {name}",
                 )
+
+    def test_admin_adjusts_shared_shop_effect_across_stacks(self):
+        code = "pve_dai_hoan_dan"
+        self.pve_db.admin_give_resource(self.gid, self.uid, code, 2)
+        with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
+            duplicate = conn.execute(
+                "INSERT INTO shop_items (guild_id, name, price, effect_code, created_at) VALUES (?, 'Extra', 1, ?, 0)",
+                (self.gid, code),
+            )
+            conn.execute(
+                "INSERT INTO user_inventory (guild_id, user_id, item_id, quantity, acquired_at) VALUES (?, ?, ?, 3, 0)",
+                (self.gid, self.uid, duplicate.lastrowid),
+            )
+        for delta, expected in ((1, 6), (-4, 2), (-9, 0)):
+            state = self.pve_db.admin_give_resource(self.gid, self.uid, code, delta)
+            self.assertEqual(state["value_after"], expected)
+            self.assertEqual(state["shop_dai_hoan_dan"], expected)
+
+    def test_expanded_pve_admin_give_commands_and_audit_logs(self):
+        """Mở rộng /pve admin give (SC, Tu Vi, shop items, tầng, pity, kho) + giveitem/giveset/givechest/givetitle."""
+        from cogs.PvE.misc import PveMisc
+
+        async def _run():
+            self.pve_db.choose_initial_school(self.gid, self.uid, "kiem_tu")
+            target = _make_fake_member(self.uid, "AdminTarget")
+            bot = MagicMock()
+            misc_cog = PveMisc(bot)
+            misc_cog.pve_db = self.pve_db
+
+            with patch("cogs.PvE.misc.emit_log", new_callable=AsyncMock) as mock_log:
+                # 1. /pve admin give cho SC, Tu Vi, tầng tháp, sức chứa kho, bảo hiểm Cam và vật phẩm Shop PvE
+                for res_key, amt, expected_val in (
+                    ("sc", 5000, 5000),
+                    ("tu_vi", 12000, 12000),
+                    ("tower_floor", 9, 10),
+                    ("cam_pity", 55, 55),
+                    ("inv_cap", 20, 80),
+                    ("pve_dai_hoan_dan", 3, 3),
+                    ("pve_thien_cong_phu", 4, 4),
+                    ("pve_hoi_linh_dan", 2, 2),
+                    ("pve_chuyen_tu_dan", 1, 1),
+                ):
+                    inter = _make_strict_disnake_interaction(self.gid, self.uid)
+                    inter.author.guild_permissions = MagicMock(administrator=True)
+                    await misc_cog.admin_give.callback(misc_cog, inter, member=target, resource=res_key, amount=amt)
+                    inter.response.send_message.assert_awaited_once()
+                    st = self.pve_db.get_character_state(self.gid, self.uid)
+                    if res_key == "sc":
+                        self.assertEqual(st["wallet_balance"], expected_val)
+                    elif res_key == "tu_vi":
+                        self.assertEqual(st["level_progress"].current_exp, expected_val)
+                    elif res_key == "pve_dai_hoan_dan":
+                        self.assertEqual(st["shop_dai_hoan_dan"], expected_val)
+                    elif res_key == "pve_thien_cong_phu":
+                        self.assertEqual(st["shop_thien_cong_phu"], expected_val)
+                    elif res_key in ("pve_hoi_linh_dan", "pve_chuyen_tu_dan"):
+                        self.assertEqual(self.eco_db.count_inventory_by_effect(self.gid, self.uid, res_key), expected_val)
+                    else:
+                        self.assertEqual(st[res_key], expected_val)
+
+                # 2. /pve admin giveitem (Unique Đỏ +15)
+                inter_gi = _make_strict_disnake_interaction(self.gid, self.uid)
+                inter_gi.author.guild_permissions = MagicMock(administrator=True)
+                await misc_cog.admin_giveitem.callback(
+                    misc_cog,
+                    inter_gi,
+                    member=target,
+                    pham="do",
+                    o=None,
+                    ilv=50,
+                    cuong_hoa=15,
+                    so_luong=1,
+                    unique="khai_thien_dao",
+                    bo_set=None,
+                    loai_vu_khi=None,
+                )
+                items_now = self.pve_db.list_items(self.gid, self.uid)
+                mythics = [it for it in items_now if it.get("unique_id") == "khai_thien_dao"]
+                self.assertEqual(len(mythics), 1)
+                self.assertEqual(mythics[0]["enhance"], 15)
+                self.assertEqual(mythics[0]["ilv"], 50)
+
+                # 3. /pve admin giveset (trọn bộ 4 mảnh Viêm Ma +8)
+                inter_gs = _make_strict_disnake_interaction(self.gid, self.uid)
+                inter_gs.author.guild_permissions = MagicMock(administrator=True)
+                await misc_cog.admin_giveset.callback(
+                    misc_cog, inter_gs, member=target, bo_set="viem_ma", ilv=40, cuong_hoa=8
+                )
+                set_items = [it for it in self.pve_db.list_items(self.gid, self.uid) if it.get("set_id") == "viem_ma"]
+                self.assertEqual(len(set_items), 4)
+                self.assertEqual({it["slot"] for it in set_items}, {"helmet", "armor", "boots", "necklace"})
+                self.assertTrue(all(it["enhance"] == 8 for it in set_items))
+
+                # 4. /pve admin givechest (Thiên Đạo Bảo Rương x2)
+                bal_before_ch = self.pve_db.get_character_state(self.gid, self.uid)["wallet_balance"]
+                inter_gc = _make_strict_disnake_interaction(self.gid, self.uid)
+                inter_gc.author.guild_permissions = MagicMock(administrator=True)
+                await misc_cog.admin_givechest.callback(
+                    misc_cog, inter_gc, member=target, ruong="thien_dao", so_luong=2, cap_ruong=45
+                )
+                st_after_ch = self.pve_db.get_character_state(self.gid, self.uid)
+                self.assertGreater(st_after_ch["wallet_balance"], bal_before_ch)
+                self.assertGreaterEqual(st_after_ch["manh_thien_dao"], 2)
+
+                # 5. /pve admin givetitle (Trao & Gỡ Đồ Long Giả)
+                inter_gt = _make_strict_disnake_interaction(self.gid, self.uid)
+                inter_gt.author.guild_permissions = MagicMock(administrator=True)
+                await misc_cog.admin_givetitle.callback(
+                    misc_cog, inter_gt, member=target, danh_hieu="do_long_gia:0", thao_tac="grant"
+                )
+                self.assertIn("do_long_gia", self.pve_db.get_character_state(self.gid, self.uid)["titles"])
+
+                inter_gt2 = _make_strict_disnake_interaction(self.gid, self.uid)
+                inter_gt2.author.guild_permissions = MagicMock(administrator=True)
+                await misc_cog.admin_givetitle.callback(
+                    misc_cog, inter_gt2, member=target, danh_hieu="do_long_gia:0", thao_tac="revoke"
+                )
+                self.assertNotIn("do_long_gia", self.pve_db.get_character_state(self.gid, self.uid)["titles"])
+
+                actions_logged = {c.kwargs.get("action") for c in mock_log.await_args_list}
+                for act in (
+                    "pve_admin_give",
+                    "pve_admin_giveitem",
+                    "pve_admin_giveset",
+                    "pve_admin_givechest",
+                    "pve_admin_givetitle",
+                ):
+                    self.assertIn(act, actions_logged)
+
+        asyncio.run(_run())
