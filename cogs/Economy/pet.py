@@ -643,8 +643,8 @@ class PetCommands(commands.Cog):
             except ValueError:
                 await send_error(inter, f"Giá trị tỉ lệ `{value}` không hợp lệ.")
                 return
-            if not math.isfinite(parsed_rate):
-                await send_error(inter, f"Giá trị tỉ lệ `{value}` phải là số hữu hạn hợp lệ.")
+            if not math.isfinite(parsed_rate) or parsed_rate < 0.0 or parsed_rate > 100.0:
+                await send_error(inter, f"Giá trị tỉ lệ `{value}` phải là số hữu hạn trong khoảng `0` đến `100`.")
                 return
             cur_cfg = config.get_setting("PET_CONFIG", {}) or {}
             others = {
@@ -653,8 +653,8 @@ class PetCommands(commands.Cog):
                 "rate_legendary": float(_cfg_val(cur_cfg, "rate_legendary", 1.0)),
                 "rate_mythic": float(_cfg_val(cur_cfg, "rate_mythic", 0.1)),
             }
-            others[setting] = parsed_rate
-            rem_common = round(100.0 - sum(others.values()), 2)
+            others[setting] = round(parsed_rate, 4)
+            rem_common = round(100.0 - sum(others.values()), 4)
             if rem_common < 0.0:
                 await send_error(
                     inter,

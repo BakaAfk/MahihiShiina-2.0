@@ -633,6 +633,10 @@ class WorkSubScenarioView(disnake.ui.View):
 
     async def _resolve(self, interaction: disnake.MessageInteraction, *, rebelled: bool) -> None:
         if self.resolved:
+            await interaction.response.send_message(
+                "Kịch Bản Phụ này đã được xử lý rồi.",
+                ephemeral=True,
+            )
             return
         self.resolved = True
         self.stop()
@@ -671,6 +675,7 @@ class WorkSubScenarioView(disnake.ui.View):
                     (
                         f"{self.author.mention} đã nhận ngay **+{fmt_coins(res['coin_delta'])}** và ký giấy đi làm đúng khuôn mẫu.{garnish_txt}\n"
                         f"*(Các Chòm Sao thở dài tiếc nuối rồi chuyển kênh...)*"
+                        f"{unlock_txt}"
                     ),
                     requester=interaction.author,
                 )
@@ -689,6 +694,7 @@ class WorkSubScenarioView(disnake.ui.View):
                 (
                     f"{self.author.mention} chọn phương án an toàn và nhận thêm tiền bo **+{fmt_coins(res['coin_delta'])}** "
                     f"(Ví: **{fmt_coins(res['balance_after'])}**).{garnish_txt}"
+                    f"{unlock_txt}"
                 ),
                 requester=interaction.author,
             )

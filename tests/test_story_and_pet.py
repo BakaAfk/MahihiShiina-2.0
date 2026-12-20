@@ -84,6 +84,20 @@ class _LowRng:
         return seq[0]
 
 
+class _FixedRng:
+    def __init__(self, val: float):
+        self._val = val
+
+    def random(self):
+        return self._val
+
+    def randint(self, a, b):
+        return a
+
+    def choice(self, seq):
+        return seq[0]
+
+
 class TestStoryAndPetSystem(unittest.TestCase):
     def setUp(self):
         self._tmpdir = tempfile.TemporaryDirectory()
@@ -627,6 +641,80 @@ class TestStoryAndPetSystem(unittest.TestCase):
         alt_res = self.db.claim_work(self.gid, alt, reward=100, cooldown_sec=60, job_title="tiny")
         self.assertIsNone(alt_res["unlocked_story"])
         self.assertNotIn("underworld_breaker", self.db.get_story_profile(self.gid, alt)["owned_map"])
+
+    def test_merge_main_and_edge_case_hardening(self):
+        from cogs.Economy.economy import WorkSubScenarioView
+        from cogs.Economy.story import StoryCodexView
+
+        # 1. Config coexistence after merging main (AUTO_REPLY_CONFIG + STORY_CONFIG + PET_CONFIG)
+        self.assertIn("AUTO_REPLY_CONFIG", config.DEFAULT_SETTINGS)
+        self.assertIn("auto_reply", config.DEFAULT_SETTINGS["FEATURE_FLAGS"])
+        self.assertIn("pets", config.DEFAULT_SETTINGS["FEATURE_FLAGS"])
+        self.assertIn("STORY_CONFIG", config.DEFAULT_SETTINGS)
+        self.assertIn("PET_CONFIG", config.DEFAULT_SETTINGS)
+
+        # 2. settle_taixiu_user_bet (PvE) tracks broke & comeback story (underworld_breaker Grade 1)
+        tx_uid = 5001
+        self.db.credit(self.gid, tx_uid, 50)
+        self.db.debit(self.gid, tx_uid, 50)
+        self.db.settle_taixiu_user_bet(
+            self.gid, tx_uid, stake=50, payout=0, won=False, is_pve=True, source="taixiu_pve", round_no=1
+        )
+        tx_win = self.db.settle_taixiu_user_bet(
+            self.gid, tx_uid, stake=500, payout=16_000, won=True, is_pve=True, source="taixiu_pve", round_no=2
+        )
+        self.assertIsNotNone(tx_win["unlocked_story"])
+        self.assertEqual(tx_win["unlocked_story"]["story_id"], "underworld_breaker")
+
+        # 3. resolve_work_sub_scenario safe/bribe comeback & fail broke tracking
+        sc_uid = 5002
+        self.db.credit(self.gid, sc_uid, 50)
+        # Force rebel fail (rng >= 0.70) -> penalty drops balance < 100 -> marks broke
+        self.db.resolve_work_sub_scenario(
+            self.gid, sc_uid, "dunggay", rebelled=True, base_wage=100, rng=_FixedRng(0.95)
+        )
+        # Earn near 15k then safe tip pushes over 15k -> unlocks comeback
+        self.db.credit(self.gid, sc_uid, 14_990)
+        safe_res = self.db.resolve_work_sub_scenario(
+            self.gid, sc_uid, "dunggay", rebelled=False, base_wage=200
+        )
+        self.assertIsNotNone(safe_res["unlocked_story"])
+        self.assertEqual(safe_res["unlocked_story"]["story_id"], "underworld_breaker")
+
+        # 4. WorkSubScenarioView double-click responds cleanly instead of silent interaction fail
+        bot = types.SimpleNamespace(user=None, get_cog=lambda _: None)
+        async def _check_views():
+            author = _fake_inter(self.gid, 5003).author
+            sc_view = WorkSubScenarioView(bot, self.db, self.gid, author, job_id="dunggay", base_wage=100)
+            sc_view.resolved = True
+            dup_inter = _fake_inter(self.gid, 5003)
+            await sc_view._resolve(dup_inter, rebelled=False)
+            self.assertTrue(dup_inter.response.send_message.called)
+            self.assertTrue(dup_inter.response.send_message.call_args.kwargs.get("ephemeral"))
+
+            # StoryCodexView disables select on timeout
+            codex_view = StoryCodexView(5003)
+            codex_view.message = types.SimpleNamespace(edit=AsyncMock())
+            await codex_view.on_timeout()
+            self.assertTrue(codex_view.select.disabled)
+            self.assertTrue(codex_view.message.edit.called)
+
+        asyncio.run(_check_views())
+
+        # 5. /pet config exact 4-decimal rate rebalance & negative rate rejection
+        with patch("cogs.Economy.pet.get_economy_db", return_value=self.db):
+            pet_cog = PetCommands(bot)
+            inter_neg = _fake_inter(self.gid, self.uid, is_admin=True)
+            asyncio.run(pet_cog.pet_config.callback(pet_cog, inter_neg, setting="rate_mythic", value="-5"))
+            self.assertAlmostEqual(config.get_nested("PET_CONFIG.rate_mythic"), 0.1)
+
+            inter_prec = _fake_inter(self.gid, self.uid, is_admin=True)
+            asyncio.run(pet_cog.pet_config.callback(pet_cog, inter_prec, setting="rate_mythic", value="0.125"))
+            total = sum(
+                float(config.get_nested(f"PET_CONFIG.rate_{t}"))
+                for t in ("common", "rare", "epic", "legendary", "mythic")
+            )
+            self.assertAlmostEqual(total, 100.0, places=4)
 
 
 if __name__ == "__main__":

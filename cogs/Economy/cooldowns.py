@@ -146,7 +146,8 @@ class CooldownCommands(commands.Cog):
                 tags.append(f"Khí Vận -{red}%")
             if story_red > 0:
                 tags.append(f"Câu Chuyện -{story_red}%")
-            tag_str = f" • {' + '.join(tags)}" if tags else ""
+            cap_note = f", trần -{effective}%" if (red + story_red) > effective and effective > 0 else ""
+            tag_str = f" • {' + '.join(tags)}{cap_note}" if tags else ""
             next_ts = last_ts + cd
             if last_ts > 0 and next_ts > now:
                 return f"Hồi lại <t:{next_ts}:R> *(còn **{format_duration(next_ts - now)}**{tag_str})*"

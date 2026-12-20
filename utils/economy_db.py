@@ -763,9 +763,27 @@ class EconomyDB:
             # Clean up any legacy 'calamity_ender' records if present from earlier dev snapshots
             conn.execute("UPDATE OR IGNORE user_stories SET story_id = 'dao_heart' WHERE story_id = 'calamity_ender'")
             conn.execute("DELETE FROM user_stories WHERE story_id = 'calamity_ender'")
-            conn.execute("UPDATE user_story_profile SET slot_1 = 'dao_heart' WHERE slot_1 = 'calamity_ender'")
-            conn.execute("UPDATE user_story_profile SET slot_2 = 'dao_heart' WHERE slot_2 = 'calamity_ender'")
-            conn.execute("UPDATE user_story_profile SET slot_giant = 'dao_heart' WHERE slot_giant = 'calamity_ender'")
+            conn.execute(
+                """
+                UPDATE user_story_profile
+                SET slot_1 = CASE WHEN slot_2 = 'dao_heart' OR slot_giant = 'dao_heart' THEN NULL ELSE 'dao_heart' END
+                WHERE slot_1 = 'calamity_ender'
+                """
+            )
+            conn.execute(
+                """
+                UPDATE user_story_profile
+                SET slot_2 = CASE WHEN slot_1 = 'dao_heart' OR slot_giant = 'dao_heart' THEN NULL ELSE 'dao_heart' END
+                WHERE slot_2 = 'calamity_ender'
+                """
+            )
+            conn.execute(
+                """
+                UPDATE user_story_profile
+                SET slot_giant = CASE WHEN slot_1 = 'dao_heart' OR slot_2 = 'dao_heart' THEN NULL ELSE 'dao_heart' END
+                WHERE slot_giant = 'calamity_ender'
+                """
+            )
             # One-time rename/price sync for previously seeded mute_special_30m item
             conn.execute(
                 """
@@ -3522,6 +3540,13 @@ class EconomyDB:
                     now=now,
                 )
                 new_bal += story_fx["story_bonus"] + story_fx["story_refund"]
+            unlocked_list = list(story_fx.get("unlocked_stories") or [])
+            if is_pve:
+                net_worth_after = new_bal + int(row["bank"])
+                self._mark_broke_if_needed_locked(conn, gid, uid, net_worth_after, now)
+                comeback = self._check_comeback_story_locked(conn, gid, uid, net_worth_after, now)
+                if comeback:
+                    unlocked_list.append(comeback)
             return {
                 "balance": new_bal,
                 "payout": pay,
@@ -3530,8 +3555,8 @@ class EconomyDB:
                 "story_bonus": story_fx["story_bonus"],
                 "story_refund": story_fx["story_refund"],
                 "story_note": story_fx["story_note"],
-                "unlocked_story": story_fx["unlocked_story"],
-                "unlocked_stories": list(story_fx.get("unlocked_stories") or []),
+                "unlocked_story": unlocked_list[0] if unlocked_list else None,
+                "unlocked_stories": unlocked_list,
             }
 
     # --- Queries, Leaderboards & Summaries ---
@@ -6540,6 +6565,10 @@ class EconomyDB:
                             now=now,
                         )
                     garnish = self._apply_cccd_garnish_locked(conn, gid, uid, bribe_amt, new_bal, now)
+                    comeback = self._check_comeback_story_locked(
+                        conn, gid, uid, garnish["balance_after"] + int(w_row["bank"]), now
+                    )
+                    unlocked_list = [comeback] if comeback else []
                     return {
                         "rebelled": False,
                         "rebel_won": False,
@@ -6549,8 +6578,8 @@ class EconomyDB:
                         "garnished": garnish["garnished"],
                         "debt_remaining": garnish["debt_remaining"],
                         "rebel_jobs_count": len(rebel_jobs),
-                        "unlocked_story": None,
-                        "unlocked_stories": [],
+                        "unlocked_story": unlocked_list[0] if unlocked_list else None,
+                        "unlocked_stories": unlocked_list,
                     }
 
                 conn.execute(
@@ -6591,6 +6620,10 @@ class EconomyDB:
                     now=now,
                 )
                 garnish = self._apply_cccd_garnish_locked(conn, gid, uid, safe_tip, new_bal, now)
+                comeback = self._check_comeback_story_locked(
+                    conn, gid, uid, garnish["balance_after"] + int(w_row["bank"]), now
+                )
+                unlocked_list = [comeback] if comeback else []
                 return {
                     "rebelled": False,
                     "rebel_won": False,
@@ -6600,8 +6633,8 @@ class EconomyDB:
                     "garnished": garnish["garnished"],
                     "debt_remaining": garnish["debt_remaining"],
                     "rebel_jobs_count": len(rebel_jobs),
-                    "unlocked_story": None,
-                    "unlocked_stories": [],
+                    "unlocked_story": unlocked_list[0] if unlocked_list else None,
+                    "unlocked_stories": unlocked_list,
                 }
 
             rebel_won = r.random() < 0.70
@@ -6676,6 +6709,7 @@ class EconomyDB:
                     meta={"job_id": eff_job},
                     now=now,
                 )
+            self._mark_broke_if_needed_locked(conn, gid, uid, new_bal + int(w_row["bank"]), now)
             return {
                 "rebelled": True,
                 "rebel_won": False,

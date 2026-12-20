@@ -65,6 +65,7 @@ class StoryCodexView(disnake.ui.View):
     def __init__(self, author_id: int):
         super().__init__(timeout=180.0)
         self.author_id = author_id
+        self.message: disnake.Message | None = None
 
         options = [
             disnake.SelectOption(
@@ -160,6 +161,14 @@ class StoryCodexView(disnake.ui.View):
         else:
             embed = self.build_story_embed(chosen, interaction.author)
         await interaction.response.edit_message(embed=embed, view=self)
+
+    async def on_timeout(self) -> None:
+        self.select.disabled = True
+        if self.message is not None:
+            try:
+                await self.message.edit(view=self)
+            except (disnake.Forbidden, disnake.HTTPException):
+                pass
 
 
 class StoryCommands(commands.Cog):
@@ -366,6 +375,10 @@ class StoryCommands(commands.Cog):
         view = StoryCodexView(inter.author.id)
         embed = view.build_overview_embed(inter.author)
         await inter.response.send_message(embed=embed, view=view)
+        try:
+            view.message = await inter.original_message()
+        except Exception:
+            view.message = None
 
     @story_group.sub_command(
         name="config",
