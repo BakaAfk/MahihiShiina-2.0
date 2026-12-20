@@ -362,7 +362,7 @@ class PveDB:
         now: int,
     ) -> tuple[int, int, int]:
         st_max = _cfg_int("stamina_max", 120)
-        regen_sec = _cfg_int("stamina_regen_sec", 360)
+        regen_sec = _cfg_int("stamina_regen_sec", 180)
         cur, new_ts, sec_full = compute_stamina(
             int(char_row["stamina"]),
             int(char_row["stamina_ts"]),
@@ -999,7 +999,7 @@ class PveDB:
             if char_row is None or not char_row["school_id"]:
                 return None
             st_max = _cfg_int("stamina_max", 120)
-            regen_sec = _cfg_int("stamina_regen_sec", 360)
+            regen_sec = _cfg_int("stamina_regen_sec", 180)
             cur, _, sec_full = compute_stamina(
                 int(char_row["stamina"]),
                 int(char_row["stamina_ts"]),

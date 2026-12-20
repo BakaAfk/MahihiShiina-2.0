@@ -123,7 +123,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "coin_multiplier": 1.0,
         "exp_multiplier": 1.0,
         "stamina_max": 120,
-        "stamina_regen_sec": 360,
+        "stamina_regen_sec": 180,
         "hunt_cost": 5,
         "boss_cost": 20,
         "loss_stamina_refund_pct": 50,

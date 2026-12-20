@@ -6,7 +6,7 @@ import disnake
 
 import config
 from pve.data import get_game_data
-from utils.ui import Theme, make_embed, warning_embed
+from utils.ui import Theme, format_duration, make_embed, warning_embed
 
 GUIDE_TABS: list[tuple[str, str, str]] = [
     ("tong_quan", "1. Tổng Quan & Tân Thủ", "Lộ trình 5 bước bắt đầu, Linh Lực và trần Cấp theo Cảnh Giới"),
@@ -40,7 +40,9 @@ def build_pve_guide_embed(
     gd = get_game_data()
     pve_cfg = config.get_setting("PVE_CONFIG", {}) or {}
     st_max = _cfg_int(pve_cfg, "stamina_max", 120)
-    regen_min = max(1, round(_cfg_int(pve_cfg, "stamina_regen_sec", 360) / 60))
+    regen_sec = _cfg_int(pve_cfg, "stamina_regen_sec", 180)
+    regen_min = max(1, round(regen_sec / 60))
+    full_refill_txt = format_duration(st_max * regen_sec)
     hunt_cost = _cfg_int(pve_cfg, "hunt_cost", 5)
     boss_cost = _cfg_int(pve_cfg, "boss_cost", 20)
     refund_pct = _cfg_int(pve_cfg, "loss_stamina_refund_pct", 50)
@@ -80,7 +82,7 @@ def build_pve_guide_embed(
         embed.add_field(
             name="Linh Lực & Cấp độ liên thông Tu Luyện",
             value=(
-                f"• **Linh Lực:** tối đa **{st_max}**, tự hồi **1 điểm mỗi {regen_min} phút**. Săn Yêu tốn `{hunt_cost}`, Khiêu Chiến tốn `{boss_cost}` *(thua hoặc rút lui được hoàn lại {refund_pct}%)*.\n"
+                f"• **Linh Lực:** tối đa **{st_max}**, tự hồi **1 điểm mỗi {regen_min} phút** *(đầy bình sau {full_refill_txt})*. Săn Yêu tốn `{hunt_cost}`, Khiêu Chiến tốn `{boss_cost}` *(thua hoặc rút lui được hoàn lại {refund_pct}%)*.\n"
                 "• **Cấp (1–50):** tính thẳng từ tổng **Tu Vi** (nhận từ cả PvE lẫn Chat/Voice). Các dòng Khí Vận tăng `% Tu Vi` đều có tác dụng trong tháp!\n"
                 "• **Trần Cấp theo Cảnh Giới:** Phàm Nhân `7` → Luyện Khí `11` → Trúc Cơ `17` → Kết Tinh `23` → Kim Đan `30` → Nguyên Anh `38` → Hóa Thần `47` → Đăng Tiên `50`. "
                 "Khi chạm trần, Tu Vi vẫn tích lũy bình thường — hãy gõ `/dotpha` để mở giới hạn cấp!"

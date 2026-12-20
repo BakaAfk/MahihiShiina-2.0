@@ -105,7 +105,7 @@ def compute_stamina(
     now_ts: int,
     *,
     stamina_max: int = 120,
-    regen_sec: int = 360,
+    regen_sec: int = 180,
 ) -> tuple[int, int, int]:
     """Tính lười (lazy evaluation) Linh Lực hồi theo thời gian.
 
@@ -140,7 +140,7 @@ def compute_stamina(
 
 
 def sc_hunt_base(level: int) -> float:
-    """Giá trị thực chưa làm tròn `5 + 0.9*L` (dùng trong nhân chi phí Lò Rèn / nhiều suất săn)."""
+    """Giá trị thực chưa làm tròn `22 + 2.0*L` (dùng trong thưởng PvE & chi phí Lò Rèn)."""
     f = get_game_data().economy["formulas"]["sc_hunt"]
     lv = max(1, int(level))
     return float(f["const"]) + float(f["per_lv"]) * lv

@@ -882,3 +882,45 @@ class TestPveReviewRegressions(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_stamina_6h_and_rebalanced_sc_rewards_table(self):
+        """Linh Lực hồi đầy 120 trong 6 tiếng (180s/LL); thưởng SC khớp chính xác bảng Lv 1/10/25/50 & Yêu Vương ×8."""
+        from pve.loot import roll_boss_loot, roll_hunt_loot
+        from pve.progression import compute_stamina, sc_hunt_base
+
+        # 1. Linh Lực mặc định: 120 * 180s = 21,600s = 6 giờ
+        self.assertEqual(config.DEFAULT_SETTINGS["PVE_CONFIG"]["stamina_regen_sec"], 180)
+        cur, ts, sec_full = compute_stamina(0, 1000, 1000)
+        self.assertEqual(cur, 0)
+        self.assertEqual(sec_full, 6 * 3600)
+        cur_after, _, sec_after = compute_stamina(0, 1000, 1000 + 6 * 3600)
+        self.assertEqual(cur_after, 120)
+        self.assertEqual(sec_after, 0)
+
+        # 2. Bảng SC 1 lượt /pve sanyeu: Lv1=24, Lv10=42, Lv25=72, Lv50=122
+        gd = get_game_data()
+        self.assertEqual(round(sc_hunt_base(1)), 24)
+        self.assertEqual(round(sc_hunt_base(10)), 42)
+        self.assertEqual(round(sc_hunt_base(25)), 72)
+        self.assertEqual(round(sc_hunt_base(50)), 122)
+
+        rng = random.Random(101)
+        for lv, expected_sc in ((1, 24), (10, 42), (25, 72), (50, 122)):
+            out = roll_hunt_loot(lv, rng, is_elite=False)
+            self.assertEqual(out.raw_sc, expected_sc)
+
+        # 3. Tỉ lệ Tinh Anh 8% (×3) -> EV mỗi lượt = 1.16× => 8 lượt ~223 / ~390 / ~668 / ~1132
+        elite_p = float(gd.monsters_cfg["elite"]["spawn_chance"])
+        elite_m = float(gd.economy["activities"]["hunt_elite"]["sc_mult"])
+        ev_mult = (1.0 - elite_p) * 1.0 + elite_p * elite_m
+        self.assertAlmostEqual(ev_mult, 1.16, places=4)
+        self.assertEqual(round(sc_hunt_base(1) * 8 * ev_mult), 223)
+        self.assertEqual(round(sc_hunt_base(10) * 8 * ev_mult), 390)
+        self.assertEqual(round(sc_hunt_base(25) * 8 * ev_mult), 668)
+
+        # 4. Đánh Yêu Vương khu (20 LL, ×8): Lv10=336, Lv50=976 (và Lv25 công thức 72*8=576)
+        b10 = roll_boss_loot(10, random.Random(202), first_clear=False)
+        b50 = roll_boss_loot(50, random.Random(202), first_clear=False)
+        self.assertEqual(b10.raw_sc, 336)
+        self.assertEqual(b50.raw_sc, 976)
+        self.assertEqual(round(sc_hunt_base(25) * float(gd.economy["activities"]["zone_boss"]["sc_mult"])), 576)
