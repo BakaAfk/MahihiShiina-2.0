@@ -2,28 +2,28 @@
   "slots": {
     "weapon": {
       "id": "weapon",
-      "name": "Chủ Khí",
+      "name": "Vũ Khí Chính",
       "main_stats": {
         "atk": { "base": 5.0, "per_ilv": 1.5, "use_weapon_mult": true }
       }
     },
     "offhand": {
       "id": "offhand",
-      "name": "Phụ Khí",
+      "name": "Vũ Khí Phụ",
       "main_stats": {
         "def": { "base": 2.0, "per_ilv": 0.6 }
       }
     },
     "helmet": {
       "id": "helmet",
-      "name": "Đạo Quan",
+      "name": "Mũ",
       "main_stats": {
         "hp": { "base": 20.0, "per_ilv": 6.0 }
       }
     },
     "armor": {
       "id": "armor",
-      "name": "Đạo Bào",
+      "name": "Quần Áo",
       "main_stats": {
         "def": { "base": 3.0, "per_ilv": 1.2 },
         "hp": { "base": 10.0, "per_ilv": 3.0 }
@@ -31,7 +31,7 @@
     },
     "boots": {
       "id": "boots",
-      "name": "Vân Hài",
+      "name": "Giày",
       "main_stats": {
         "spd": { "base": 4.0, "per_ilv": 0.2 },
         "def": { "base": 1.0, "per_ilv": 0.4 }
@@ -39,7 +39,7 @@
     },
     "ring": {
       "id": "ring",
-      "name": "Giới Chỉ",
+      "name": "Nhẫn",
       "main_stats": {
         "atk": { "base": 2.0, "per_ilv": 0.5 },
         "crit": { "base": 2.0, "per_ilv": 0.06 }
@@ -47,7 +47,7 @@
     },
     "necklace": {
       "id": "necklace",
-      "name": "Ngọc Bội",
+      "name": "Dây Chuyền",
       "main_stats": {
         "hp": { "base": 15.0, "per_ilv": 4.0 },
         "cdmg": { "base": 5.0, "per_ilv": 0.3 }
@@ -127,39 +127,39 @@
   "rarity_order": ["pham", "luc", "lam", "tim", "cam", "do"],
   "zone_armor_names": {
     "1": {
-      "helmet": "Quan Da Thú",
-      "armor": "Bào Vải Thô",
-      "boots": "Hài Cỏ Bện",
-      "ring": "Giới Chỉ Đồng Đen",
-      "necklace": "Bội Răng Sói"
+      "helmet": "Mũ Da Thú",
+      "armor": "Áo Vải Thô",
+      "boots": "Giày Cỏ Bện",
+      "ring": "Nhẫn Đồng Đen",
+      "necklace": "Dây Chuyền Răng Sói"
     },
     "2": {
-      "helmet": "Quan Thợ Mỏ",
-      "armor": "Bào Lưới Thép",
-      "boots": "Hài Đinh Sắt",
-      "ring": "Giới Chỉ Bạc",
-      "necklace": "Bội Ngọc Thô"
+      "helmet": "Mũ Thợ Mỏ",
+      "armor": "Áo Lưới Thép",
+      "boots": "Giày Đinh Sắt",
+      "ring": "Nhẫn Bạc",
+      "necklace": "Dây Chuyền Ngọc Thô"
     },
     "3": {
-      "helmet": "Quan Vảy Thằn Lằn",
-      "armor": "Bào Vảy Giao",
-      "boots": "Hài Da Cóc",
-      "ring": "Giới Chỉ Phỉ Thúy",
-      "necklace": "Bội Nanh Nhện"
+      "helmet": "Mũ Vảy Thằn Lằn",
+      "armor": "Áo Vảy Rắn",
+      "boots": "Giày Da Cóc",
+      "ring": "Nhẫn Ngọc Lục",
+      "necklace": "Dây Chuyền Nanh Nhện"
     },
     "4": {
-      "helmet": "Quan Sừng Quỷ",
-      "armor": "Bào Hỏa Luyện",
-      "boots": "Hài Tro Than",
-      "ring": "Giới Chỉ Hồng Ngọc",
-      "necklace": "Bội Địa Hỏa"
+      "helmet": "Mũ Sừng Quỷ",
+      "armor": "Áo Rèn Lửa",
+      "boots": "Giày Tro Than",
+      "ring": "Nhẫn Hồng Ngọc",
+      "necklace": "Dây Chuyền Lửa Đất"
     },
     "5": {
-      "helmet": "Quan Sừng Tuyết Viên",
-      "armor": "Bào Vạn Niên Băng",
-      "boots": "Hài Lông Tuyết",
-      "ring": "Giới Chỉ Lam Ngọc",
-      "necklace": "Bội Hàn Tâm"
+      "helmet": "Mũ Sừng Khỉ Tuyết",
+      "armor": "Áo Băng Ngàn Năm",
+      "boots": "Giày Lông Tuyết",
+      "ring": "Nhẫn Lam Ngọc",
+      "necklace": "Dây Chuyền Băng Tâm"
     }
   }
 }

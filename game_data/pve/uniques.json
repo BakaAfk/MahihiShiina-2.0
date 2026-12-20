@@ -23,7 +23,7 @@
   "uniques": {
     "truy_phong_hai": {
       "id": "truy_phong_hai",
-      "name": "Truy Phong Hài",
+      "name": "Giày Truy Phong",
       "rarity": "cam",
       "slot": "boots",
       "base_type": "boots",
@@ -33,7 +33,7 @@
     },
     "kinh_cuc_quan": {
       "id": "kinh_cuc_quan",
-      "name": "Kinh Cức Quan",
+      "name": "Mũ Gai Thép",
       "rarity": "cam",
       "slot": "helmet",
       "base_type": "helmet",
@@ -44,7 +44,7 @@
     },
     "thach_tam_dao_bao": {
       "id": "thach_tam_dao_bao",
-      "name": "Thạch Tâm Đạo Bào",
+      "name": "Áo Thạch Tâm",
       "rarity": "cam",
       "slot": "armor",
       "base_type": "armor",
@@ -55,7 +55,7 @@
     },
     "liep_sat_quan": {
       "id": "liep_sat_quan",
-      "name": "Liệp Sát Quan",
+      "name": "Mũ Truy Sát",
       "rarity": "cam",
       "slot": "helmet",
       "base_type": "helmet",
@@ -67,7 +67,7 @@
     },
     "hon_don_hoa_gioi": {
       "id": "hon_don_hoa_gioi",
-      "name": "Hỗn Độn Hỏa Giới",
+      "name": "Nhẫn Lửa Hỗn Độn",
       "rarity": "cam",
       "slot": "ring",
       "base_type": "ring",
@@ -78,7 +78,7 @@
     },
     "suong_hoa_dao_bao": {
       "id": "suong_hoa_dao_bao",
-      "name": "Sương Hoa Đạo Bào",
+      "name": "Áo Sương Hoa",
       "rarity": "cam",
       "slot": "armor",
       "base_type": "armor",
@@ -90,7 +90,7 @@
     },
     "lang_ba_bang_hai": {
       "id": "lang_ba_bang_hai",
-      "name": "Lăng Ba Băng Hài",
+      "name": "Giày Băng Lăng Ba",
       "rarity": "cam",
       "slot": "boots",
       "base_type": "boots",
@@ -101,7 +101,7 @@
     },
     "huyet_nguyet_ngoc_boi": {
       "id": "huyet_nguyet_ngoc_boi",
-      "name": "Huyết Nguyệt Ngọc Bội",
+      "name": "Dây Chuyền Huyết Nguyệt",
       "rarity": "cam",
       "slot": "necklace",
       "base_type": "necklace",
@@ -111,7 +111,7 @@
     },
     "tu_bao_gioi_chi": {
       "id": "tu_bao_gioi_chi",
-      "name": "Tụ Bảo Giới Chỉ",
+      "name": "Nhẫn Tụ Bảo",
       "rarity": "cam",
       "slot": "ring",
       "base_type": "ring",
@@ -282,7 +282,7 @@
     },
     "thoi_khong_gioi_chi": {
       "id": "thoi_khong_gioi_chi",
-      "name": "Thời Không Giới Chỉ",
+      "name": "Nhẫn Thời Không",
       "rarity": "do",
       "slot": "ring",
       "base_type": "ring",
@@ -294,7 +294,7 @@
     },
     "niet_ban_ngoc_boi": {
       "id": "niet_ban_ngoc_boi",
-      "name": "Niết Bàn Ngọc Bội",
+      "name": "Dây Chuyền Niết Bàn",
       "rarity": "do",
       "slot": "necklace",
       "base_type": "necklace",

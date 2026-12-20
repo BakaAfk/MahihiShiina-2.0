@@ -153,7 +153,7 @@ class TestPveReviewRegressions(unittest.TestCase):
 
         weapon = char_state["equipped"][0]
         item_emb = format_item_detail_embed(weapon, school_id="kiem_tu", requester=member)
-        self.assertIn("Chủ Khí", item_emb.description or "")
+        self.assertIn("Vũ Khí Chính", item_emb.description or "")
 
         # Gọi thật /pve top
         from cogs.PvE.misc import PveMisc
@@ -879,9 +879,7 @@ class TestPveReviewRegressions(unittest.TestCase):
         self.assertNotIn("khi /sanyeu", admin_html)
         self.assertIn("khi /pve sanyeu", admin_html)
 
-
-if __name__ == "__main__":
-    unittest.main()
+    # --- Cập nhật cân bằng 6h Linh Lực, bảng thưởng SC mới, tên thuần Việt, UI Kho/Mặc đồ & Admin Give mở rộng ---
 
     def test_stamina_6h_and_rebalanced_sc_rewards_table(self):
         """Linh Lực hồi đầy 120 trong 6 tiếng (180s/LL); thưởng SC khớp chính xác bảng Lv 1/10/25/50 & Yêu Vương ×8."""
@@ -924,3 +922,36 @@ if __name__ == "__main__":
         self.assertEqual(b10.raw_sc, 336)
         self.assertEqual(b50.raw_sc, 976)
         self.assertEqual(round(sc_hunt_base(25) * float(gd.economy["activities"]["zone_boss"]["sc_mult"])), 576)
+
+    def test_pure_vietnamese_slot_and_piece_names(self):
+        """Tên 7 ô trang bị, đồ theo khu, Set và Unique chuyển sang tiếng Việt thuần."""
+        from cogs.PvE.misc import SLOT_SELECT_CHOICES
+        from cogs.PvE.phapbao import SLOT_CHOICES
+
+        gd = get_game_data()
+        expected_slots = {
+            "weapon": "Vũ Khí Chính",
+            "offhand": "Vũ Khí Phụ",
+            "helmet": "Mũ",
+            "armor": "Quần Áo",
+            "boots": "Giày",
+            "ring": "Nhẫn",
+            "necklace": "Dây Chuyền",
+        }
+        for sid, expected_name in expected_slots.items():
+            self.assertEqual(gd.slots[sid]["name"], expected_name)
+            self.assertIn(expected_name, SLOT_CHOICES)
+            self.assertIn(expected_name, SLOT_SELECT_CHOICES)
+
+        # Không còn từ Hán-Việt cũ trong tên slot & tên bộ giáp khu vực
+        for zone_map in gd.items_base["zone_armor_names"].values():
+            for name in zone_map.values():
+                for old_word in ("Quan ", "Bào ", "Hài ", "Giới Chỉ", "Bội "):
+                    self.assertNotIn(old_word, name)
+
+        for scfg in gd.sets.values():
+            for name in scfg["piece_names"].values():
+                self.assertTrue(
+                    name.startswith(("Mũ ", "Áo ", "Giày ", "Dây Chuyền ")),
+                    f"Tên mảnh Set chưa thuần Việt: {name}",
+                )

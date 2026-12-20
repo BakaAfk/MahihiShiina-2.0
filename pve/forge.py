@@ -337,7 +337,7 @@ def hoanhinh_cost(item: dict[str, Any], *, cost_mult: float = 1.0) -> tuple[int,
     hcfg = gd.enhance["hoanhinh"]
     slot = str(item["slot"])
     if slot not in hcfg["allowed_slots"]:
-        raise ForgeError("Chỉ Chủ Khí và Phụ Khí mới có thể Hoán Hình.")
+        raise ForgeError("Chỉ Vũ Khí Chính và Vũ Khí Phụ mới có thể Hoán Hình.")
     if item.get("unique_id"):
         raise ForgeError("Pháp Bảo Cam/Đỏ có tên riêng không thể Hoán Hình.")
 
@@ -361,10 +361,10 @@ def execute_hoanhinh(
 
     if slot == "weapon":
         if new_base_type not in gd.weapons:
-            raise ForgeError(f"Loại Chủ Khí không tồn tại: {new_base_type}")
+            raise ForgeError(f"Loại Vũ Khí Chính không tồn tại: {new_base_type}")
     elif slot == "offhand":
         if new_base_type not in gd.offhands:
-            raise ForgeError(f"Loại Phụ Khí không tồn tại: {new_base_type}")
+            raise ForgeError(f"Loại Vũ Khí Phụ không tồn tại: {new_base_type}")
 
     if str(item.get("base_type")) == new_base_type:
         raise ForgeError("Pháp Bảo đã thuộc loại binh khí này rồi.")

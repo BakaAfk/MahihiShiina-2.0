@@ -1092,8 +1092,8 @@ class PveDB:
                 ).fetchone()
                 if cur_w is not None and is_two_handed_weapon(cur_w["base_type"]):
                     raise PveError(
-                        "Bạn đang cầm vũ khí **Song Thủ** nên không thể trang bị Phụ Khí. "
-                        "Hãy đổi sang Chủ Khí 1 tay hoặc tháo Chủ Khí trước."
+                        "Bạn đang cầm vũ khí **Song Thủ** nên không thể trang bị Vũ Khí Phụ. "
+                        "Hãy đổi sang Vũ Khí Chính 1 tay hoặc tháo Vũ Khí Chính trước."
                     )
 
             conn.execute(

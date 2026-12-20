@@ -61,7 +61,7 @@ class InitialSchoolSelectView(disnake.ui.View):
         gd = get_game_data()
         lines = [
             "*\"Yêu thú trấn dưới tháp ngàn năm. Người dùng binh khí, binh khí định chiêu thức.\"*\n",
-            "Mọi Lưu Phái đều sử dụng được **toàn bộ 16 Chủ Khí và 8 Phụ Khí**. "
+            "Mọi Lưu Phái đều sử dụng được **toàn bộ 16 Vũ Khí Chính và 8 Vũ Khí Phụ**. "
             "Lưu Phái mang lại thiên hướng chỉ số nhẹ, **+8% Công** với họ vũ khí sở trường và **1 Bản Mệnh Thần Thông** riêng:",
         ]
         for scfg in gd.schools.values():

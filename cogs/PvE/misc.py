@@ -35,13 +35,13 @@ from utils.ui import (
 )
 
 SLOT_SELECT_CHOICES: dict[str, str] = {
-    "Chủ Khí": "weapon",
-    "Phụ Khí": "offhand",
-    "Đạo Quan": "helmet",
-    "Đạo Bào": "armor",
-    "Vân Hài": "boots",
-    "Giới Chỉ": "ring",
-    "Ngọc Bội": "necklace",
+    "Vũ Khí Chính": "weapon",
+    "Vũ Khí Phụ": "offhand",
+    "Mũ": "helmet",
+    "Quần Áo": "armor",
+    "Giày": "boots",
+    "Nhẫn": "ring",
+    "Dây Chuyền": "necklace",
 }
 
 
@@ -136,7 +136,7 @@ class CongHienShopView(disnake.ui.View):
             for lbl, val in SLOT_SELECT_CHOICES.items()
         ]
         self.slot_select = disnake.ui.StringSelect(
-            placeholder="Chọn sẵn ô cho Cam Bảo Rương (mặc định: Chủ Khí)...",
+            placeholder="Chọn sẵn ô cho Cam Bảo Rương (mặc định: Vũ Khí Chính)...",
             options=slot_opts,
             row=1,
         )

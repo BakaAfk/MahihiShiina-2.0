@@ -36,13 +36,13 @@ from utils.ui import (
 )
 
 SLOT_CHOICES: dict[str, str] = {
-    "Chủ Khí": "weapon",
-    "Phụ Khí": "offhand",
-    "Đạo Quan": "helmet",
-    "Đạo Bào": "armor",
-    "Vân Hài": "boots",
-    "Giới Chỉ": "ring",
-    "Ngọc Bội": "necklace",
+    "Vũ Khí Chính": "weapon",
+    "Vũ Khí Phụ": "offhand",
+    "Mũ": "helmet",
+    "Quần Áo": "armor",
+    "Giày": "boots",
+    "Nhẫn": "ring",
+    "Dây Chuyền": "necklace",
 }
 
 RARITY_CHOICES: dict[str, str] = {
@@ -312,11 +312,11 @@ async def _ac_hoanhinh_types(inter: disnake.ApplicationCommandInteraction, user_
     out: dict[str, str] = {}
     for wid, w in gd.weapons.items():
         two_note = " (Song Thủ)" if w.get("two_handed") else ""
-        label = f"[Chủ Khí] {w['name']}{two_note}"
+        label = f"[Vũ Khí Chính] {w['name']}{two_note}"
         if not q or q in wid or q in label.lower():
             out[label] = wid
     for oid, o in gd.offhands.items():
-        label = f"[Phụ Khí] {o['name']}"
+        label = f"[Vũ Khí Phụ] {o['name']}"
         if not q or q in oid or q in label.lower():
             out[label] = oid
     return dict(list(out.items())[:25])
@@ -630,11 +630,11 @@ class PvePhapBao(commands.Cog):
             view=view,
         )
 
-    @phapbao.sub_command(name="hoanhinh", description="Đổi loại Chủ Khí / Phụ Khí sang loại khác cùng ô (giữ phẩm, iLv, Cường Hóa)")
+    @phapbao.sub_command(name="hoanhinh", description="Đổi loại Vũ Khí Chính / Vũ Khí Phụ sang loại khác cùng ô (giữ phẩm, iLv, Cường Hóa)")
     async def hoanhinh(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        id: str = commands.Param(autocomplete=_ac_weapon_offhand_items, description="Mã ID của Chủ Khí hoặc Phụ Khí"),
+        id: str = commands.Param(autocomplete=_ac_weapon_offhand_items, description="Mã ID của Vũ Khí Chính hoặc Vũ Khí Phụ"),
         loai: str = commands.Param(autocomplete=_ac_hoanhinh_types, description="Loại binh khí muốn đổi sang"),
     ):
         if not await ensure_pve_access(inter):
@@ -649,7 +649,7 @@ class PvePhapBao(commands.Cog):
 
         off_note = ""
         if res["unequipped_offhand"] is not None:
-            off_note = f"\nLưu ý: Đổi sang vũ khí **Song Thủ** nên đã tự tháo Phụ Khí {format_item_label(res['unequipped_offhand'])} về kho."
+            off_note = f"\nLưu ý: Đổi sang vũ khí **Song Thủ** nên đã tự tháo Vũ Khí Phụ {format_item_label(res['unequipped_offhand'])} về kho."
 
         await inter.response.send_message(
             embed=success_embed(

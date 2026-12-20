@@ -362,13 +362,13 @@ def format_item_detail_embed(
         fam_sch = gd.schools[w["family"]]
         two_txt = " • **Song Thủ (+12% Công)**" if w.get("two_handed") else ""
         aff_txt = " • **Sở trường (+8% Công)**" if school_id == w["family"] else ""
-        type_line = f"Chủ Khí — {w['name']} ({fam_sch['name']}){two_txt}{aff_txt}"
+        type_line = f"Vũ Khí Chính — {w['name']} ({fam_sch['name']}){two_txt}{aff_txt}"
         sk_cfg = w["skill"]
         eff_cd = max(1, int(sk_cfg["cd"]) - (1 if w.get("two_handed") else 0))
         skill_block = f"**{sk_cfg['name']}** *(Hồi {eff_cd} lượt)* — {sk_cfg['description']}"
     elif slot == "offhand" and base_type in gd.offhands:
         o = gd.offhands[base_type]
-        type_line = f"Phụ Khí — {o['name']}"
+        type_line = f"Vũ Khí Phụ — {o['name']}"
         sk_cfg = o["skill"]
         skill_block = f"**{sk_cfg['name']}** *(Hồi {sk_cfg['cd']} lượt)* — {sk_cfg['description']}"
 
@@ -508,14 +508,14 @@ def build_character_profile_embed(
         slot_name = gd.slots[slot_id]["name"]
         it = by_slot.get(slot_id)
         if slot_id == "offhand" and stats.two_handed:
-            eq_lines.append(f"`{slot_name:<8}` *(Khóa bởi vũ khí Song Thủ)*")
+            eq_lines.append(f"`{slot_name:<12}` *(Khóa bởi vũ khí Song Thủ)*")
         elif it is None:
-            eq_lines.append(f"`{slot_name:<8}` *(Trống)*")
+            eq_lines.append(f"`{slot_name:<12}` *(Trống)*")
         else:
             set_note = ""
             if it.get("set_id") and it["set_id"] in stats.set_counts:
                 set_note = f" *(Set {stats.set_counts[it['set_id']]}/4)*"
-            eq_lines.append(f"`{slot_name:<8}` {format_item_label(it, include_short_id=True)}{set_note}")
+            eq_lines.append(f"`{slot_name:<12}` {format_item_label(it, include_short_id=True)}{set_note}")
     embed.add_field(name=f"2. Pháp Bảo ({char_state['inv_count']}/{char_state['inv_cap']} kho)", value="\n".join(eq_lines), inline=False)
 
     z_id = ((char_state["tower_floor"] - 1) // 10) + 1
