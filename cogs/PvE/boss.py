@@ -112,7 +112,11 @@ def build_boss_battle_embed(
                 else ""
             )
             shard_txt = f" • **+{settlement['shards_gained']} Mảnh Thiên Đạo**" if settlement["shards_gained"] else ""
-            drop_lines = [f"• {format_item_label(it, include_short_id=True)} *(iLv {it['ilv']})*" for it in settlement["kept_items"]]
+            drop_lines = [
+                f"• {format_item_label(it, include_short_id=True)} *(iLv {it['ilv']})*"
+                + (" **[Đã tự mặc]**" if it.get("auto_equipped") else "")
+                for it in settlement["kept_items"]
+            ]
             for it, dust, _ in settlement["auto_dismantled"]:
                 drop_lines.append(f"• {format_item_label(it)} → tự Luyện Hóa (**+{dust} Linh Trần**)")
             embed.add_field(

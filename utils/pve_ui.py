@@ -335,6 +335,7 @@ def format_item_detail_embed(
     *,
     school_id: str | None = None,
     requester: disnake.abc.User | None = None,
+    equipped_in_slot: dict[str, Any] | None = None,
 ) -> disnake.Embed:
     """Tạo Embed chi tiết của 1 Pháp Bảo (chỉ số chính, phẩm chất, affix, Binh Khí Kỹ, Set, Dòng Truyền Thuyết/Thiên Ấn)."""
     gd = get_game_data()
@@ -388,6 +389,29 @@ def format_item_detail_embed(
         requester=requester,
     )
     embed.add_field(name="Chỉ số chính", value=" • ".join(main_parts) or "—", inline=False)
+
+    if equipped_in_slot is not None and str(equipped_in_slot.get("id")) != str(item.get("id")):
+        eq_mains = compute_item_main_stats(equipped_in_slot, school_id=school_id, apply_weapon_bonuses=True)
+        all_keys = list(dict.fromkeys([*mains.keys(), *eq_mains.keys()]))
+        diff_parts: list[str] = []
+        for sk in all_keys:
+            cur_v = float(mains.get(sk, 0.0))
+            eq_v = float(eq_mains.get(sk, 0.0))
+            delta = cur_v - eq_v
+            lbl = STAT_LABELS.get(sk, sk)
+            if sk in ("crit", "cdmg"):
+                sign = "+" if delta > 0 else ""
+                diff_parts.append(f"**{lbl}:** `{sign}{delta:.1f}%`" if abs(delta) >= 0.05 else f"**{lbl}:** `=0`")
+            else:
+                d_int = round(cur_v) - round(eq_v)
+                sign = "+" if d_int > 0 else ""
+                diff_parts.append(f"**{lbl}:** `{sign}{d_int:,}`" if d_int != 0 else f"**{lbl}:** `=0`")
+        embed.add_field(
+            name="So sánh với món đang mặc cùng ô",
+            value=f"Đang mặc: {format_item_label(equipped_in_slot, include_short_id=True)} *(iLv {equipped_in_slot['ilv']})*\n"
+            + (" • ".join(diff_parts) or "—"),
+            inline=False,
+        )
 
     affixes = item.get("affixes") or []
     if affixes:

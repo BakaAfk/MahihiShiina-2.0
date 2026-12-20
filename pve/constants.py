@@ -52,6 +52,7 @@ STAT_CAPS: dict[str, float] = {
 DEFAULT_CHARACTER_SETTINGS: dict[str, str] = {
     "display_mode": "day_du",  # day_du | gon
     "auto_dismantle": "none",  # none | pham | luc | lam
+    "auto_equip": "off",  # off | on
 }
 
 # Danh sách tất cả mã hiệu ứng (Set 4 món + Pháp Bảo Cam/Đỏ có tên) phải có handler trong combat engine

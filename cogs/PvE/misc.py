@@ -520,7 +520,7 @@ class PveMisc(commands.Cog):
             summary=f"{inter.author.display_name} đã hợp nhất 15 Mảnh Thiên Đạo để Luyện Chế {format_item_label(item)}!",
         )
 
-    @pve.sub_command(name="caidat", description="Tùy chỉnh kiểu hiển thị và chế độ tự động Luyện Hóa Pháp Bảo phẩm thấp")
+    @pve.sub_command(name="caidat", description="Tùy chỉnh hiển thị, tự động mặc đồ mạnh hơn và tự Luyện Hóa đồ phẩm thấp")
     async def caidat(
         self,
         inter: disnake.ApplicationCommandInteraction,
@@ -539,6 +539,11 @@ class PveMisc(commands.Cog):
             },
             description="Tự động chuyển Pháp Bảo rơi ra ở phẩm thấp thành Linh Trần",
         ),
+        tu_mac: str = commands.Param(
+            default=None,
+            choices={"Bật (tự mặc khi nhặt đồ mạnh hơn)": "on", "Tắt": "off"},
+            description="Tự động trang bị Pháp Bảo mới nhặt được nếu làm tăng Chiến Lực",
+        ),
     ):
         if not await ensure_pve_access(inter, check_jail=False):
             return
@@ -548,6 +553,7 @@ class PveMisc(commands.Cog):
             inter.author.id,
             display_mode=hien_thi,
             auto_dismantle=tu_luyen_hoa,
+            auto_equip=tu_mac,
         )
         auto_map = {
             "none": "Tắt",
@@ -555,11 +561,13 @@ class PveMisc(commands.Cog):
             "luc": "Từ 🟩 Lục trở xuống",
             "lam": "Từ 🟦 Lam trở xuống",
         }
+        auto_eq_txt = "Bật *(tự mặc nếu tăng Chiến Lực)*" if settings.get("auto_equip") == "on" else "Tắt"
         await inter.response.send_message(
             embed=success_embed(
                 "Cài Đặt Trấn Yêu Tháp",
                 f"• Kiểu hiển thị: **{'Đầy đủ' if settings['display_mode'] == 'day_du' else 'Gọn'}**\n"
-                f"• Tự động Luyện Hóa khi nhặt đồ: **{auto_map.get(settings['auto_dismantle'], 'Tắt')}** *(luôn giữ an toàn Set & Unique)*.",
+                f"• Tự động Luyện Hóa khi nhặt đồ: **{auto_map.get(settings['auto_dismantle'], 'Tắt')}** *(luôn giữ an toàn Set & Unique)*\n"
+                f"• Tự động Mặc đồ mạnh hơn khi nhặt: **{auto_eq_txt}**.",
                 requester=inter.author,
             ),
             ephemeral=True,

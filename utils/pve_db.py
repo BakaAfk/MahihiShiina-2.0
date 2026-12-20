@@ -58,7 +58,7 @@ from pve.raid import (
     pick_raid_boss_for_weekday,
     raid_extra_ticket_price,
 )
-from pve.stats import CharacterStats, aggregate_character_stats
+from pve.stats import AUTO_EQUIP_PRIORITIES, CharacterStats, aggregate_character_stats, select_best_equipment
 from pve.world import (
     can_access_floor,
     compute_tower_progress_after_boss,
@@ -692,6 +692,50 @@ class PveDB:
             )
             self._advance_daily_quest_locked(conn, gid, uid, "dismantle", len(dismantled), now)
 
+        # Tự động mặc Pháp Bảo mới nhặt được nếu bật cài đặt `auto_equip = "on"` và món mới tăng Chiến Lực
+        if respect_auto_setting and str(settings.get("auto_equip", "off")) == "on" and kept:
+            c_row = self.eco_db._ensure_cultivation_row(conn, gid, uid, now)
+            prog = compute_level_progress(int(c_row["exp"]), int(c_row["realm_idx"]))
+            sch_id = char_row["school_id"]
+            cur_eq = {str(x["slot"]): x for x in self._get_equipped_items_locked(conn, gid, uid)}
+            cur_cp = aggregate_character_stats(prog.level, sch_id, cur_eq).combat_power
+            any_auto_eq = False
+
+            for it in kept:
+                sl = str(it["slot"])
+                cur_w = cur_eq.get("weapon")
+                if sl == "offhand" and cur_w is not None and is_two_handed_weapon(cur_w.get("base_type")):
+                    continue
+
+                trial = dict(cur_eq)
+                trial[sl] = it
+                drop_offhand = sl == "weapon" and is_two_handed_weapon(it.get("base_type"))
+                if drop_offhand:
+                    trial.pop("offhand", None)
+
+                trial_cp = aggregate_character_stats(prog.level, sch_id, trial).combat_power
+                if trial_cp > cur_cp or (sl not in cur_eq and trial_cp >= cur_cp):
+                    conn.execute(
+                        "UPDATE pve_items SET equipped = 0 WHERE guild_id = ? AND user_id = ? AND slot = ? AND equipped = 1",
+                        (gid, uid, sl),
+                    )
+                    if drop_offhand:
+                        conn.execute(
+                            "UPDATE pve_items SET equipped = 0 WHERE guild_id = ? AND user_id = ? AND slot = 'offhand' AND equipped = 1",
+                            (gid, uid),
+                        )
+                    conn.execute("UPDATE pve_items SET equipped = 1 WHERE id = ?", (it["id"],))
+                    cur_eq = trial
+                    cur_cp = trial_cp
+                    any_auto_eq = True
+
+            if any_auto_eq:
+                for it in kept:
+                    if cur_eq.get(it["slot"]) is it:
+                        it["equipped"] = True
+                        it["auto_equipped"] = True
+                self._compute_stats_and_sync_power_locked(conn, gid, uid, char_row, now)
+
         return kept, dismantled, total_dust
 
     def _resolve_item_locked(
@@ -904,6 +948,7 @@ class PveDB:
         *,
         display_mode: str | None = None,
         auto_dismantle: str | None = None,
+        auto_equip: str | None = None,
     ) -> dict[str, str]:
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
@@ -917,6 +962,8 @@ class PveDB:
                 settings["display_mode"] = display_mode
             if auto_dismantle in ("none", "pham", "luc", "lam"):
                 settings["auto_dismantle"] = auto_dismantle
+            if auto_equip in ("off", "on"):
+                settings["auto_equip"] = auto_equip
             conn.execute(
                 "UPDATE pve_characters SET settings_json = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
                 (json.dumps(settings, ensure_ascii=False), now, gid, uid),
@@ -1137,6 +1184,76 @@ class PveDB:
             item["equipped"] = False
             stats, _, _, _ = self._compute_stats_and_sync_power_locked(conn, gid, uid, char_row, now)
             return {"unequipped_item": item, "stats": stats}
+
+    def auto_equip_best(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        *,
+        priority: str = "combat_power",
+    ) -> dict[str, Any]:
+        """Tự động chọn và trang bị bộ Pháp Bảo mạnh nhất trong kho theo tiêu chí ưu tiên."""
+        eff_prio = priority if priority in AUTO_EQUIP_PRIORITIES else "combat_power"
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
+            char_row = self._ensure_character_locked(conn, gid, uid, now)
+            old_stats, prog, _, old_equipped = self._compute_stats_and_sync_power_locked(
+                conn, gid, uid, char_row, now
+            )
+            rows = conn.execute(
+                "SELECT * FROM pve_items WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchall()
+            all_items = [self._row_to_item(r) for r in rows]
+            if not all_items:
+                raise PveError("Kho Pháp Bảo của bạn hiện đang trống, chưa có trang bị để tự động mặc.")
+
+            selected_by_slot, _ = select_best_equipment(
+                prog.level,
+                char_row["school_id"],
+                all_items,
+                priority=eff_prio,
+            )
+
+            old_by_slot = {str(it["slot"]): it for it in old_equipped}
+            changes: list[dict[str, Any]] = []
+            for sl in SLOT_IDS:
+                old_it = old_by_slot.get(sl)
+                new_it = selected_by_slot.get(sl)
+                old_id = str(old_it["id"]) if old_it else None
+                new_id = str(new_it["id"]) if new_it else None
+                if old_id != new_id:
+                    changes.append({"slot": sl, "old_item": old_it, "new_item": new_it})
+
+            if changes:
+                conn.execute(
+                    "UPDATE pve_items SET equipped = 0 WHERE guild_id = ? AND user_id = ? AND equipped = 1",
+                    (gid, uid),
+                )
+                for it in selected_by_slot.values():
+                    conn.execute("UPDATE pve_items SET equipped = 1 WHERE id = ?", (str(it["id"]),))
+                    it["equipped"] = True
+                conn.execute(
+                    "UPDATE pve_characters SET last_action_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (now, now, gid, uid),
+                )
+                new_stats, _, _, new_equipped = self._compute_stats_and_sync_power_locked(
+                    conn, gid, uid, char_row, now
+                )
+            else:
+                new_stats = old_stats
+                new_equipped = old_equipped
+
+            return {
+                "priority": eff_prio,
+                "changed": bool(changes),
+                "changes": changes,
+                "equipped": new_equipped,
+                "old_stats": old_stats,
+                "stats": new_stats,
+                "combat_power_delta": int(new_stats.combat_power) - int(old_stats.combat_power),
+            }
 
     def toggle_lock_item(self, guild_id: int | str, user_id: int | str, item_id_or_prefix: str) -> dict[str, Any]:
         gid, uid = str(guild_id), str(user_id)

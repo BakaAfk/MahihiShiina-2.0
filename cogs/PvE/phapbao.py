@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 from typing import Any
 
 import disnake
@@ -10,8 +11,16 @@ from disnake.ext import commands
 
 import config
 from pve.data import get_game_data
-from pve.forge import ForgeError, hoanhinh_cost, inventory_expansion_cost, preview_enhance, reroll_cost, transfer_cost
-from pve.items import compute_item_main_stats, format_item_label
+from pve.forge import (
+    ForgeError,
+    dismantle_yield,
+    hoanhinh_cost,
+    inventory_expansion_cost,
+    preview_enhance,
+    reroll_cost,
+    transfer_cost,
+)
+from pve.items import compute_item_main_stats, format_item_label, get_item_display_name
 from utils.audit_logger import emit_log
 from utils.economy_db import EconomyError, fmt_coins
 from utils.pve_db import get_pve_db
@@ -24,9 +33,7 @@ from utils.pve_ui import (
     record_and_gate_captcha,
 )
 from utils.ui import (
-    EmbedPaginatorView,
     Theme,
-    chunk_items,
     disable_all_buttons,
     info_embed,
     make_embed,
@@ -59,6 +66,20 @@ DISMANTLE_RARITY_CHOICES: dict[str, str] = {
     "🟩 Từ Lục trở xuống": "luc",
     "🟦 Từ Lam trở xuống": "lam",
     "🟪 Từ Tím trở xuống (bỏ qua Set)": "tim",
+}
+
+AUTO_EQUIP_PRIORITY_CHOICES: dict[str, str] = {
+    "Chiến Lực cao nhất (Mặc định)": "combat_power",
+    "Tấn Công / Bạo Kích tối đa": "offense",
+    "Phòng Thủ / Sinh Lực tối đa": "defense",
+    "Tốc Độ cao nhất": "speed",
+}
+
+AUTO_EQUIP_PRIORITY_LABELS: dict[str, str] = {
+    "combat_power": "Chiến Lực cao nhất",
+    "offense": "Tấn Công / Bạo Kích",
+    "defense": "Phòng Thủ / Sinh Lực",
+    "speed": "Tốc Độ",
 }
 
 
@@ -294,6 +315,1048 @@ class DismantleConfirmView(disnake.ui.View):
         self.stop()
 
 
+def _format_main_stats_short(item: dict[str, Any], school_id: str | None) -> str:
+    mains = compute_item_main_stats(item, school_id=school_id, apply_weapon_bonuses=True)
+    return ", ".join(
+        f"{STAT_LABELS.get(k, k)} {v:.1f}%" if k in ("crit", "cdmg") else f"{STAT_LABELS.get(k, k)} {round(v):,}"
+        for k, v in mains.items()
+    )
+
+
+class PhapBaoInventoryView(disnake.ui.View):
+    """Giao diện tương tác thống nhất cho Kho Pháp Bảo, Trang Bị Đang Mặc (7 ô) và Chi Tiết/Thao tác nhanh."""
+
+    PAGE_SIZE = 8
+
+    def __init__(
+        self,
+        bot: commands.Bot,
+        guild_id: int,
+        author: disnake.abc.User,
+        char_state: dict[str, Any],
+        all_items: list[dict[str, Any]],
+        *,
+        mode: str = "kho",
+        slot_filter: str | None = None,
+        rarity_filter: str | None = None,
+        selected_slot: str = "weapon",
+        selected_item_id: str | None = None,
+        pve_db: Any | None = None,
+    ):
+        super().__init__(timeout=180.0)
+        self.bot = bot
+        self.guild_id = int(guild_id)
+        self.author = author
+        self.char_state = char_state
+        self.all_items = list(all_items)
+        self.pve_db = pve_db
+        self.mode = mode if mode in ("kho", "trangbi", "chitiet") else "kho"
+        self.prev_mode = "trangbi" if self.mode == "trangbi" else "kho"
+        self.slot_filter = slot_filter
+        self.rarity_filter = rarity_filter
+        self.page = 0
+        self.selected_slot = selected_slot if selected_slot in SLOT_CHOICES.values() else "weapon"
+        self.selected_item_id = selected_item_id
+        self.confirm_dismantle = False
+        self.status_note: str | None = None
+        self._rebuild_components()
+
+    async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
+        if interaction.author.id != self.author.id:
+            await interaction.response.send_message(
+                embed=warning_embed(
+                    "Không phải kho của bạn",
+                    "Hãy tự gõ `/phapbao kho` để mở giao diện Kho & Mặc Đồ riêng.",
+                    use_now=False,
+                ),
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    def _filtered_items(self) -> list[dict[str, Any]]:
+        out = self.all_items
+        if self.slot_filter:
+            out = [it for it in out if it["slot"] == self.slot_filter]
+        if self.rarity_filter:
+            out = [it for it in out if it["rarity"] == self.rarity_filter]
+        return out
+
+    def _equipped_by_slot(self) -> dict[str, dict[str, Any]]:
+        return {str(it["slot"]): it for it in self.char_state.get("equipped") or []}
+
+    def _find_item(self, item_id: str | None) -> dict[str, Any] | None:
+        if not item_id:
+            return None
+        for it in self.all_items:
+            if str(it["id"]) == str(item_id):
+                return it
+        return None
+
+    def _db(self):
+        return self.pve_db or get_pve_db()
+
+    async def _reload_state(self) -> None:
+        pve_db = self._db()
+        self.char_state, self.all_items = await asyncio.to_thread(
+            lambda: (
+                pve_db.get_character_state(self.guild_id, self.author.id),
+                pve_db.list_items(self.guild_id, self.author.id),
+            )
+        )
+
+    def build_embed(self) -> disnake.Embed:
+        gd = get_game_data()
+        note_prefix = f"{self.status_note}\n\n" if self.status_note else ""
+
+        if self.mode == "chitiet":
+            item = self._find_item(self.selected_item_id)
+            if item is None:
+                self.mode = self.prev_mode
+                self.confirm_dismantle = False
+            else:
+                eq_map = self._equipped_by_slot()
+                eq_same = eq_map.get(str(item["slot"]))
+                embed = format_item_detail_embed(
+                    item,
+                    school_id=self.char_state.get("school_id"),
+                    requester=self.author,
+                    equipped_in_slot=eq_same if (eq_same and not item.get("equipped")) else None,
+                )
+                if self.status_note:
+                    embed.description = f"{self.status_note}\n\n{embed.description or ''}"
+                if self.confirm_dismantle:
+                    dust, stones = dismantle_yield(item)
+                    stone_txt = f" + **{stones:,} Huyền Thiết** hoàn lại" if stones > 0 else ""
+                    embed.add_field(
+                        name="Xác nhận Luyện Hóa",
+                        value=(
+                            f"Bạn có chắc chắn muốn phân giải {format_item_label(item, include_short_id=True)} không?\n"
+                            f"Thu hồi: **+{dust:,} Linh Trần**{stone_txt}."
+                        ),
+                        inline=False,
+                    )
+                return embed
+
+        if self.mode == "trangbi":
+            stats = self.char_state["stats"]
+            eq_map = self._equipped_by_slot()
+            slot_order = gd.items_base["slot_order"]
+
+            set_parts: list[str] = []
+            for sid, cnt in (stats.set_counts or {}).items():
+                if cnt >= 2 and sid in gd.sets:
+                    set_parts.append(f"{gd.sets[sid]['name']} ({cnt}/4)")
+            set_line = f"\nHiệu ứng Bộ: **{', '.join(set_parts)}**" if set_parts else ""
+
+            header = (
+                f"{note_prefix}"
+                f"Chiến Lực: **{stats.combat_power:,}** • "
+                f"Sinh Lực **{stats.hp:,}** • Công **{stats.atk:,}** • Thủ **{stats.def_:,}** • Tốc **{stats.spd}**\n"
+                f"Bạo Kích **{stats.crit:.1f}%** • Bạo Thương **{stats.cdmg:.1f}%**{set_line}"
+            )
+            embed = make_embed(
+                title=f"Trang Bị Đang Mặc — {self.author.display_name} ({len(eq_map)}/7 ô)",
+                description=header,
+                color=Theme.GOLD,
+                footer=(
+                    f"Kho: {self.char_state['inv_count']}/{self.char_state['inv_cap']} • "
+                    f"Huyền Thiết: {self.char_state['huyen_thiet']:,} • Linh Trần: {self.char_state['linh_tran']:,}"
+                ),
+                requester=self.author,
+            )
+
+            eq_lines: list[str] = []
+            for slot_id in slot_order:
+                s_name = gd.slots[slot_id]["name"]
+                marker = "▶ " if slot_id == self.selected_slot else "  "
+                it = eq_map.get(slot_id)
+                if slot_id == "offhand" and stats.two_handed:
+                    eq_lines.append(f"{marker}`{s_name:<12}` *(Khóa bởi vũ khí Song Thủ)*")
+                elif it is None:
+                    eq_lines.append(f"{marker}`{s_name:<12}` *(Trống)*")
+                else:
+                    eq_lines.append(
+                        f"{marker}`{s_name:<12}` {format_item_label(it, include_short_id=True)} *(iLv {it['ilv']})*"
+                    )
+            embed.add_field(name="7 Ô Trang Bị", value="\n".join(eq_lines), inline=False)
+
+            cur_slot_name = gd.slots[self.selected_slot]["name"]
+            cur_eq = eq_map.get(self.selected_slot)
+            candidates = [it for it in self.all_items if it["slot"] == self.selected_slot and not it.get("equipped")]
+            if self.selected_slot == "offhand" and stats.two_handed:
+                sel_info = "Đang dùng **Vũ Khí Chính Song Thủ** nên ô Vũ Khí Phụ bị khóa. Hãy đổi sang vũ khí 1 tay trước."
+            elif cur_eq is not None:
+                sel_info = (
+                    f"Đang mặc: {format_item_label(cur_eq, include_short_id=True)} *(iLv {cur_eq['ilv']})*\n"
+                    f"Chỉ số chính: {_format_main_stats_short(cur_eq, self.char_state.get('school_id'))}\n"
+                    f"Có **{len(candidates)}** món khác cùng ô trong kho — chọn ở menu bên dưới để mặc ngay."
+                )
+            else:
+                sel_info = (
+                    f"Ô **{cur_slot_name}** hiện đang trống.\n"
+                    f"Có **{len(candidates)}** món phù hợp trong kho — chọn ở menu bên dưới để trang bị ngay."
+                )
+            embed.add_field(name=f"Ô đang chọn: {cur_slot_name}", value=sel_info, inline=False)
+            return embed
+
+        # mode == "kho"
+        filtered = self._filtered_items()
+        total_pages = max(1, (len(filtered) + self.PAGE_SIZE - 1) // self.PAGE_SIZE)
+        self.page = max(0, min(self.page, total_pages - 1))
+        start = self.page * self.PAGE_SIZE
+        chunk = filtered[start : start + self.PAGE_SIZE]
+
+        slot_lbl = gd.slots[self.slot_filter]["name"] if self.slot_filter else "Tất cả"
+        rar_lbl = gd.rarities[self.rarity_filter]["name"] if self.rarity_filter else "Tất cả"
+        filter_line = f"Bộ lọc: Vị trí **{slot_lbl}** • Phẩm **{rar_lbl}** • Khớp **{len(filtered)}/{len(self.all_items)}** món"
+
+        if not chunk:
+            body = (
+                f"{note_prefix}{filter_line}\n\n"
+                "Không có Pháp Bảo nào khớp bộ lọc hiện tại. Hãy đổi bộ lọc hoặc đi `/pve sanyeu` / `/pve khieuchien`!"
+            )
+        else:
+            lines: list[str] = [f"{note_prefix}{filter_line}\n"]
+            for idx, it in enumerate(chunk, start=start + 1):
+                s_name = gd.slots[it["slot"]]["name"]
+                eq_badge = "**[Đang mặc]** " if it.get("equipped") else ""
+                m_txt = _format_main_stats_short(it, self.char_state.get("school_id"))
+                lines.append(
+                    f"`{idx:02d}.` {eq_badge}{format_item_label(it, include_short_id=True)} — `{s_name}` • iLv {it['ilv']} • {m_txt}"
+                )
+            body = "\n".join(lines)
+
+        return make_embed(
+            title=f"Kho Pháp Bảo — {self.author.display_name} ({self.char_state['inv_count']}/{self.char_state['inv_cap']})",
+            description=body,
+            color=Theme.PRIMARY,
+            footer=(
+                f"Trang {self.page + 1}/{total_pages} • Chiến Lực: {self.char_state['stats'].combat_power:,} • "
+                f"Linh Trần: {self.char_state['linh_tran']:,} • Huyền Thiết: {self.char_state['huyen_thiet']:,}"
+            ),
+            requester=self.author,
+        )
+
+    def _rebuild_components(self) -> None:
+        self.clear_items()
+        gd = get_game_data()
+
+        if self.mode == "chitiet":
+            item = self._find_item(self.selected_item_id)
+            if item is None:
+                self.mode = self.prev_mode
+                self.confirm_dismantle = False
+            else:
+                if self.confirm_dismantle:
+                    yes_btn = disnake.ui.Button(label="Xác nhận Luyện Hóa", style=disnake.ButtonStyle.danger, row=0)
+                    yes_btn.callback = partial(self._on_confirm_dismantle, item_id=str(item["id"]))
+                    self.add_item(yes_btn)
+
+                    no_btn = disnake.ui.Button(label="Hủy", style=disnake.ButtonStyle.secondary, row=0)
+                    no_btn.callback = self._on_cancel_dismantle
+                    self.add_item(no_btn)
+                    return
+
+                is_eq = bool(item.get("equipped"))
+                is_locked = bool(item.get("locked"))
+                max_enh = int(gd.rarities[str(item["rarity"])]["max_enhance"])
+                at_max_enh = int(item.get("enhance", 0)) >= max_enh
+
+                eq_btn = disnake.ui.Button(
+                    label="Tháo Trang Bị" if is_eq else "Mặc Trang Bị",
+                    style=disnake.ButtonStyle.secondary if is_eq else disnake.ButtonStyle.success,
+                    row=0,
+                )
+                eq_btn.callback = self._on_toggle_equip_selected
+                self.add_item(eq_btn)
+
+                lock_btn = disnake.ui.Button(
+                    label="Mở Khóa" if is_locked else "Khóa Bảo Vệ",
+                    style=disnake.ButtonStyle.secondary,
+                    row=0,
+                )
+                lock_btn.callback = self._on_toggle_lock_selected
+                self.add_item(lock_btn)
+
+                enh_btn = disnake.ui.Button(
+                    label="Đã tối đa" if at_max_enh else "Cường Hóa",
+                    style=disnake.ButtonStyle.primary,
+                    disabled=at_max_enh,
+                    row=0,
+                )
+                enh_btn.callback = self._on_enhance_selected
+                self.add_item(enh_btn)
+
+                dis_btn = disnake.ui.Button(
+                    label="Luyện Hóa",
+                    style=disnake.ButtonStyle.danger,
+                    disabled=(is_eq or is_locked),
+                    row=0,
+                )
+                dis_btn.callback = self._on_request_dismantle
+                self.add_item(dis_btn)
+
+                back_kho = disnake.ui.Button(label="◀ Quay lại Kho", style=disnake.ButtonStyle.secondary, row=1)
+                back_kho.callback = self._on_mode_kho
+                self.add_item(back_kho)
+
+                to_eq = disnake.ui.Button(label="Trang Bị Đang Mặc", style=disnake.ButtonStyle.primary, row=1)
+                to_eq.callback = self._on_mode_trangbi_of_item
+                self.add_item(to_eq)
+
+                close_btn = disnake.ui.Button(label="Đóng", style=disnake.ButtonStyle.danger, row=1)
+                close_btn.callback = self._on_close
+                self.add_item(close_btn)
+                return
+
+        if self.mode == "trangbi":
+            eq_map = self._equipped_by_slot()
+            stats = self.char_state["stats"]
+
+            slot_opts: list[disnake.SelectOption] = []
+            for sid in gd.items_base["slot_order"]:
+                s_name = gd.slots[sid]["name"]
+                it = eq_map.get(sid)
+                bag_cnt = sum(1 for x in self.all_items if x["slot"] == sid and not x.get("equipped"))
+                if sid == "offhand" and stats.two_handed:
+                    lbl = f"{s_name} — (Khóa: Vũ khí Song Thủ)"
+                    desc = "Đổi Vũ Khí Chính 1 tay để dùng Vũ Khí Phụ"
+                elif it is None:
+                    lbl = f"{s_name} — (Trống)"
+                    desc = f"Có {bag_cnt} món trong kho có thể mặc"
+                else:
+                    rcfg = gd.rarities[it["rarity"]]
+                    enh = f" +{it['enhance']}" if int(it.get("enhance", 0)) > 0 else ""
+                    lbl = f"{s_name} — [{rcfg['name']}] {get_item_display_name(it)}{enh}"
+                    desc = f"iLv {it['ilv']} • {_format_main_stats_short(it, self.char_state.get('school_id'))} • {bag_cnt} món thay thế"
+                slot_opts.append(
+                    disnake.SelectOption(
+                        label=lbl[:100],
+                        value=sid,
+                        description=desc[:100],
+                        default=(sid == self.selected_slot),
+                    )
+                )
+
+            slot_sel = disnake.ui.StringSelect(
+                placeholder="Chọn ô trang bị cần quản lý (1 trong 7 ô)...",
+                options=slot_opts,
+                row=0,
+            )
+            slot_sel.callback = self._on_equip_slot_select
+            self.add_item(slot_sel)
+
+            cur_slot_name = gd.slots[self.selected_slot]["name"]
+            candidates = [it for it in self.all_items if it["slot"] == self.selected_slot and not it.get("equipped")]
+            offhand_locked = self.selected_slot == "offhand" and stats.two_handed
+
+            if offhand_locked:
+                cand_opts = [
+                    disnake.SelectOption(
+                        label="Đang cầm vũ khí Song Thủ — không thể mặc Vũ Khí Phụ",
+                        value="__none__",
+                    )
+                ]
+                cand_disabled = True
+                cand_ph = "Vũ Khí Phụ đang bị khóa bởi vũ khí Song Thủ"
+            elif not candidates:
+                cand_opts = [
+                    disnake.SelectOption(
+                        label=f"Không có {cur_slot_name} nào khác trong kho",
+                        value="__none__",
+                    )
+                ]
+                cand_disabled = True
+                cand_ph = f"Kho không có {cur_slot_name} chưa mặc"
+            else:
+                cand_opts = []
+                for it in candidates[:25]:
+                    rcfg = gd.rarities[it["rarity"]]
+                    enh = f" +{it['enhance']}" if int(it.get("enhance", 0)) > 0 else ""
+                    lbl = f"[{rcfg['name']}] {get_item_display_name(it)}{enh} (iLv {it['ilv']})"
+                    desc = f"{_format_main_stats_short(it, self.char_state.get('school_id'))} • ID {str(it['id'])[:6]}"
+                    cand_opts.append(
+                        disnake.SelectOption(label=lbl[:100], value=str(it["id"]), description=desc[:100])
+                    )
+                cand_disabled = False
+                cand_ph = f"Chọn {cur_slot_name} từ kho để mặc ngay ({len(candidates)} món)..."
+
+            cand_sel = disnake.ui.StringSelect(
+                placeholder=cand_ph[:150],
+                options=cand_opts,
+                disabled=cand_disabled,
+                row=1,
+            )
+            cand_sel.callback = self._on_quick_equip_select
+            self.add_item(cand_sel)
+
+            cur_eq = eq_map.get(self.selected_slot)
+            at_max = True
+            if cur_eq is not None:
+                max_enh = int(gd.rarities[str(cur_eq["rarity"])]["max_enhance"])
+                at_max = int(cur_eq.get("enhance", 0)) >= max_enh
+
+            view_btn = disnake.ui.Button(
+                label="Xem Chi Tiết",
+                style=disnake.ButtonStyle.primary,
+                disabled=(cur_eq is None),
+                row=2,
+            )
+            view_btn.callback = self._on_view_equipped_slot
+            self.add_item(view_btn)
+
+            un_btn = disnake.ui.Button(
+                label="Tháo Ô Này",
+                style=disnake.ButtonStyle.secondary,
+                disabled=(cur_eq is None),
+                row=2,
+            )
+            un_btn.callback = self._on_unequip_current_slot
+            self.add_item(un_btn)
+
+            enh_btn = disnake.ui.Button(
+                label="Cường Hóa",
+                style=disnake.ButtonStyle.success,
+                disabled=(cur_eq is None or at_max),
+                row=2,
+            )
+            enh_btn.callback = self._on_enhance_equipped_slot
+            self.add_item(enh_btn)
+
+            kho_btn = disnake.ui.Button(label="Mở Kho Pháp Bảo", style=disnake.ButtonStyle.primary, row=2)
+            kho_btn.callback = self._on_mode_kho
+            self.add_item(kho_btn)
+
+            close_btn = disnake.ui.Button(label="Đóng", style=disnake.ButtonStyle.danger, row=2)
+            close_btn.callback = self._on_close
+            self.add_item(close_btn)
+
+            auto_eq_btn = disnake.ui.Button(
+                label="Tự Động Mặc Mạnh Nhất",
+                style=disnake.ButtonStyle.success,
+                disabled=(len(self.all_items) == 0),
+                row=3,
+            )
+            auto_eq_btn.callback = self._on_auto_equip_best
+            self.add_item(auto_eq_btn)
+
+            auto_on = (self.char_state.get("settings") or {}).get("auto_equip") == "on"
+            toggle_auto_btn = disnake.ui.Button(
+                label=f"Tự mặc khi nhặt: {'BẬT' if auto_on else 'TẮT'}",
+                style=disnake.ButtonStyle.success if auto_on else disnake.ButtonStyle.secondary,
+                row=3,
+            )
+            toggle_auto_btn.callback = self._on_toggle_auto_equip_setting
+            self.add_item(toggle_auto_btn)
+            return
+
+        # mode == "kho"
+        slot_counts: dict[str, int] = {}
+        rar_counts: dict[str, int] = {}
+        for it in self.all_items:
+            slot_counts[it["slot"]] = slot_counts.get(it["slot"], 0) + 1
+            rar_counts[it["rarity"]] = rar_counts.get(it["rarity"], 0) + 1
+
+        slot_filter_opts = [
+            disnake.SelectOption(
+                label=f"Tất cả vị trí ({len(self.all_items)})",
+                value="__all__",
+                default=(self.slot_filter is None),
+            )
+        ]
+        for sid in gd.items_base["slot_order"]:
+            s_name = gd.slots[sid]["name"]
+            slot_filter_opts.append(
+                disnake.SelectOption(
+                    label=f"{s_name} ({slot_counts.get(sid, 0)})",
+                    value=sid,
+                    default=(self.slot_filter == sid),
+                )
+            )
+        sf_sel = disnake.ui.StringSelect(placeholder="Lọc theo vị trí trang bị...", options=slot_filter_opts, row=0)
+        sf_sel.callback = self._on_slot_filter
+        self.add_item(sf_sel)
+
+        rar_filter_opts = [
+            disnake.SelectOption(
+                label=f"Tất cả phẩm màu ({len(self.all_items)})",
+                value="__all__",
+                default=(self.rarity_filter is None),
+            )
+        ]
+        for rid in gd.items_base["rarity_order"]:
+            rcfg = gd.rarities[rid]
+            rar_filter_opts.append(
+                disnake.SelectOption(
+                    label=f"{rcfg['emoji']} {rcfg['name']} ({rar_counts.get(rid, 0)})",
+                    value=rid,
+                    default=(self.rarity_filter == rid),
+                )
+            )
+        rf_sel = disnake.ui.StringSelect(placeholder="Lọc theo phẩm màu...", options=rar_filter_opts, row=1)
+        rf_sel.callback = self._on_rarity_filter
+        self.add_item(rf_sel)
+
+        filtered = self._filtered_items()
+        total_pages = max(1, (len(filtered) + self.PAGE_SIZE - 1) // self.PAGE_SIZE)
+        self.page = max(0, min(self.page, total_pages - 1))
+        start = self.page * self.PAGE_SIZE
+        chunk = filtered[start : start + self.PAGE_SIZE]
+
+        if not chunk:
+            pick_opts = [disnake.SelectOption(label="(Không có Pháp Bảo khớp bộ lọc)", value="__none__")]
+            pick_disabled = True
+        else:
+            pick_opts = []
+            for idx, it in enumerate(chunk, start=start + 1):
+                rcfg = gd.rarities[it["rarity"]]
+                s_name = gd.slots[it["slot"]]["name"]
+                eq_tag = "[Mặc] " if it.get("equipped") else ""
+                lock_tag = " [Khóa]" if it.get("locked") else ""
+                enh = f" +{it['enhance']}" if int(it.get("enhance", 0)) > 0 else ""
+                lbl = f"{idx}. {eq_tag}[{rcfg['name']}] {get_item_display_name(it)}{enh}{lock_tag}"
+                desc = f"{s_name} • iLv {it['ilv']} • {_format_main_stats_short(it, self.char_state.get('school_id'))}"
+                pick_opts.append(
+                    disnake.SelectOption(label=lbl[:100], value=str(it["id"]), description=desc[:100])
+                )
+            pick_disabled = False
+
+        pick_sel = disnake.ui.StringSelect(
+            placeholder="Chọn Pháp Bảo để xem chi tiết / Mặc / Cường Hóa / Luyện Hóa...",
+            options=pick_opts,
+            disabled=pick_disabled,
+            row=2,
+        )
+        pick_sel.callback = self._on_item_pick
+        self.add_item(pick_sel)
+
+        first_btn = disnake.ui.Button(label="<<", style=disnake.ButtonStyle.secondary, disabled=(self.page <= 0), row=3)
+        first_btn.callback = self._on_first_page
+        self.add_item(first_btn)
+
+        prev_btn = disnake.ui.Button(label="<", style=disnake.ButtonStyle.primary, disabled=(self.page <= 0), row=3)
+        prev_btn.callback = self._on_prev_page
+        self.add_item(prev_btn)
+
+        page_btn = disnake.ui.Button(
+            label=f"Trang {self.page + 1}/{total_pages}",
+            style=disnake.ButtonStyle.secondary,
+            disabled=True,
+            row=3,
+        )
+        self.add_item(page_btn)
+
+        next_btn = disnake.ui.Button(
+            label=">",
+            style=disnake.ButtonStyle.primary,
+            disabled=(self.page >= total_pages - 1),
+            row=3,
+        )
+        next_btn.callback = self._on_next_page
+        self.add_item(next_btn)
+
+        last_btn = disnake.ui.Button(
+            label=">>",
+            style=disnake.ButtonStyle.secondary,
+            disabled=(self.page >= total_pages - 1),
+            row=3,
+        )
+        last_btn.callback = self._on_last_page
+        self.add_item(last_btn)
+
+        eq_cnt = len(self.char_state.get("equipped") or [])
+        eq_mode_btn = disnake.ui.Button(
+            label=f"Trang Bị ({eq_cnt}/7)",
+            style=disnake.ButtonStyle.primary,
+            row=4,
+        )
+        eq_mode_btn.callback = self._on_mode_trangbi
+        self.add_item(eq_mode_btn)
+
+        auto_eq_btn = disnake.ui.Button(
+            label="Tự Động Mặc",
+            style=disnake.ButtonStyle.success,
+            disabled=(len(self.all_items) == 0),
+            row=4,
+        )
+        auto_eq_btn.callback = self._on_auto_equip_best
+        self.add_item(auto_eq_btn)
+
+        clear_btn = disnake.ui.Button(
+            label="Xóa Lọc",
+            style=disnake.ButtonStyle.secondary,
+            disabled=(self.slot_filter is None and self.rarity_filter is None),
+            row=4,
+        )
+        clear_btn.callback = self._on_clear_filters
+        self.add_item(clear_btn)
+
+        refresh_btn = disnake.ui.Button(label="Làm Mới", style=disnake.ButtonStyle.secondary, row=4)
+        refresh_btn.callback = self._on_refresh
+        self.add_item(refresh_btn)
+
+        close_btn = disnake.ui.Button(label="Đóng", style=disnake.ButtonStyle.danger, row=4)
+        close_btn.callback = self._on_close
+        self.add_item(close_btn)
+
+    async def _render_update(self, interaction: disnake.MessageInteraction) -> None:
+        self._rebuild_components()
+        embed = self.build_embed()
+        await interaction.response.edit_message(embed=embed, view=self)
+
+    async def _open_enhance_for_item(self, interaction: disnake.MessageInteraction, item_id: str) -> None:
+        if not await ensure_pve_access(interaction):
+            return
+        if not await record_and_gate_captcha(interaction, self.bot):
+            return
+        pve_db = self._db()
+        try:
+            item = await asyncio.to_thread(pve_db.get_item, self.guild_id, self.author.id, item_id)
+            char_state = await asyncio.to_thread(pve_db.get_character_state, self.guild_id, self.author.id)
+            raw_mult = config.get_nested("PVE_CONFIG.forge_cost_multiplier", 1.0)
+            cost_mult = 1.0 if raw_mult is None else float(raw_mult)
+            preview_enhance(item, cost_mult=cost_mult)
+        except (EconomyError, ForgeError) as exc:
+            await interaction.send(embed=warning_embed("Không thể Cường Hóa", str(exc)), ephemeral=True)
+            return
+
+        enh_view = EnhanceConfirmView(self.bot, self.guild_id, self.author, item["id"], False, False)
+        embed = enh_view.build_preview_embed(item, char_state)
+        await interaction.send(embed=embed, view=enh_view)
+
+    # --- Callbacks: Mode Kho ---
+
+    async def _on_slot_filter(self, interaction: disnake.MessageInteraction):
+        val = interaction.values[0]
+        self.slot_filter = None if val == "__all__" else val
+        self.page = 0
+        self.status_note = None
+        await self._render_update(interaction)
+
+    async def _on_rarity_filter(self, interaction: disnake.MessageInteraction):
+        val = interaction.values[0]
+        self.rarity_filter = None if val == "__all__" else val
+        self.page = 0
+        self.status_note = None
+        await self._render_update(interaction)
+
+    async def _on_item_pick(self, interaction: disnake.MessageInteraction):
+        val = interaction.values[0]
+        if val == "__none__":
+            await interaction.response.defer()
+            return
+        self.prev_mode = "kho"
+        self.selected_item_id = val
+        self.mode = "chitiet"
+        self.confirm_dismantle = False
+        self.status_note = None
+        await self._render_update(interaction)
+
+    async def _on_first_page(self, interaction: disnake.MessageInteraction):
+        self.page = 0
+        self.status_note = None
+        await self._render_update(interaction)
+
+    async def _on_prev_page(self, interaction: disnake.MessageInteraction):
+        self.page = max(0, self.page - 1)
+        self.status_note = None
+        await self._render_update(interaction)
+
+    async def _on_next_page(self, interaction: disnake.MessageInteraction):
+        self.page += 1
+        self.status_note = None
+        await self._render_update(interaction)
+
+    async def _on_last_page(self, interaction: disnake.MessageInteraction):
+        filtered = self._filtered_items()
+        self.page = max(0, (len(filtered) - 1) // self.PAGE_SIZE)
+        self.status_note = None
+        await self._render_update(interaction)
+
+    async def _on_clear_filters(self, interaction: disnake.MessageInteraction):
+        self.slot_filter = None
+        self.rarity_filter = None
+        self.page = 0
+        self.status_note = None
+        await self._render_update(interaction)
+
+    async def _on_refresh(self, interaction: disnake.MessageInteraction):
+        await self._reload_state()
+        self.status_note = "Đã cập nhật dữ liệu mới nhất từ kho."
+        await self._render_update(interaction)
+
+    async def _on_mode_kho(self, interaction: disnake.MessageInteraction):
+        self.mode = "kho"
+        self.confirm_dismantle = False
+        self.status_note = None
+        await self._render_update(interaction)
+
+    async def _on_mode_trangbi(self, interaction: disnake.MessageInteraction):
+        self.mode = "trangbi"
+        self.confirm_dismantle = False
+        self.status_note = None
+        await self._render_update(interaction)
+
+    async def _on_mode_trangbi_of_item(self, interaction: disnake.MessageInteraction):
+        it = self._find_item(self.selected_item_id)
+        if it is not None:
+            self.selected_slot = str(it["slot"])
+        self.mode = "trangbi"
+        self.confirm_dismantle = False
+        self.status_note = None
+        await self._render_update(interaction)
+
+    async def _on_close(self, interaction: disnake.MessageInteraction):
+        disable_all_buttons(self)
+        await interaction.response.edit_message(view=self)
+        self.stop()
+
+    async def _on_auto_equip_best(self, interaction: disnake.MessageInteraction):
+        if not await ensure_pve_access(interaction):
+            return
+        pve_db = self._db()
+        lock = get_pve_user_lock(self.guild_id, self.author.id)
+        async with lock:
+            try:
+                res = await asyncio.to_thread(pve_db.auto_equip_best, self.guild_id, self.author.id)
+            except EconomyError as exc:
+                await interaction.response.send_message(embed=warning_embed("Không thể tự động mặc", str(exc)), ephemeral=True)
+                return
+            await self._reload_state()
+
+        if res["changed"]:
+            delta = int(res["combat_power_delta"])
+            delta_txt = f" (`{delta:+,}`)" if delta != 0 else ""
+            self.status_note = (
+                f"**Tự Động Mặc Thành Công!** Đã cập nhật **{len(res['changes'])} ô** trang bị • "
+                f"Chiến Lực: **{res['stats'].combat_power:,}**{delta_txt}"
+            )
+        else:
+            self.status_note = (
+                f"Bạn đã đang mặc bộ Pháp Bảo mạnh nhất rồi! *(Chiến Lực: **{res['stats'].combat_power:,}**)*"
+            )
+        await self._render_update(interaction)
+
+    async def _on_toggle_auto_equip_setting(self, interaction: disnake.MessageInteraction):
+        if not await ensure_pve_access(interaction):
+            return
+        cur_on = (self.char_state.get("settings") or {}).get("auto_equip") == "on"
+        next_val = "off" if cur_on else "on"
+        pve_db = self._db()
+        lock = get_pve_user_lock(self.guild_id, self.author.id)
+        async with lock:
+            await asyncio.to_thread(
+                pve_db.update_character_settings,
+                self.guild_id,
+                self.author.id,
+                auto_equip=next_val,
+            )
+            await self._reload_state()
+
+        self.status_note = (
+            "**Đã BẬT Tự động mặc khi nhặt đồ mạnh hơn!**"
+            if next_val == "on"
+            else "**Đã TẮT Tự động mặc khi nhặt đồ mới.**"
+        )
+        await self._render_update(interaction)
+
+    # --- Callbacks: Mode Trang Bi ---
+
+    async def _on_equip_slot_select(self, interaction: disnake.MessageInteraction):
+        self.selected_slot = interaction.values[0]
+        self.status_note = None
+        await self._render_update(interaction)
+
+    async def _on_quick_equip_select(self, interaction: disnake.MessageInteraction):
+        if not await ensure_pve_access(interaction):
+            return
+        val = interaction.values[0]
+        if val == "__none__":
+            await interaction.response.defer()
+            return
+        old_cp = int(self.char_state["stats"].combat_power)
+        pve_db = self._db()
+        lock = get_pve_user_lock(self.guild_id, self.author.id)
+        async with lock:
+            try:
+                res = await asyncio.to_thread(pve_db.equip_item, self.guild_id, self.author.id, val)
+            except EconomyError as exc:
+                await interaction.response.send_message(embed=warning_embed("Không thể trang bị", str(exc)), ephemeral=True)
+                return
+            await self._reload_state()
+
+        it = res["equipped_item"]
+        new_cp = int(res["stats"].combat_power)
+        diff = new_cp - old_cp
+        diff_txt = f" (`{diff:+,}`)" if diff != 0 else ""
+        extra = ""
+        if res["unequipped_offhand"] is not None:
+            extra = f" *(đã tự tháo Vũ Khí Phụ {format_item_label(res['unequipped_offhand'])})*"
+        self.status_note = f"Đã mặc {format_item_label(it, include_short_id=True)} • Chiến Lực: **{new_cp:,}**{diff_txt}{extra}"
+        await self._render_update(interaction)
+
+    async def _on_view_equipped_slot(self, interaction: disnake.MessageInteraction):
+        cur_eq = self._equipped_by_slot().get(self.selected_slot)
+        if cur_eq is None:
+            await interaction.response.send_message(embed=warning_embed("Ô trống", "Ô trang bị này hiện đang trống."), ephemeral=True)
+            return
+        self.prev_mode = "trangbi"
+        self.selected_item_id = str(cur_eq["id"])
+        self.mode = "chitiet"
+        self.confirm_dismantle = False
+        self.status_note = None
+        await self._render_update(interaction)
+
+    async def _on_unequip_current_slot(self, interaction: disnake.MessageInteraction):
+        if not await ensure_pve_access(interaction):
+            return
+        old_cp = int(self.char_state["stats"].combat_power)
+        pve_db = self._db()
+        lock = get_pve_user_lock(self.guild_id, self.author.id)
+        async with lock:
+            try:
+                res = await asyncio.to_thread(pve_db.unequip_slot, self.guild_id, self.author.id, self.selected_slot)
+            except EconomyError as exc:
+                await interaction.response.send_message(embed=warning_embed("Không thể tháo", str(exc)), ephemeral=True)
+                return
+            await self._reload_state()
+
+        it = res["unequipped_item"]
+        new_cp = int(res["stats"].combat_power)
+        diff = new_cp - old_cp
+        diff_txt = f" (`{diff:+,}`)" if diff != 0 else ""
+        self.status_note = f"Đã tháo {format_item_label(it, include_short_id=True)} về kho • Chiến Lực: **{new_cp:,}**{diff_txt}"
+        await self._render_update(interaction)
+
+    async def _on_enhance_equipped_slot(self, interaction: disnake.MessageInteraction):
+        cur_eq = self._equipped_by_slot().get(self.selected_slot)
+        if cur_eq is None:
+            await interaction.response.send_message(embed=warning_embed("Ô trống", "Ô trang bị này hiện đang trống."), ephemeral=True)
+            return
+        await self._open_enhance_for_item(interaction, str(cur_eq["id"]))
+
+    # --- Callbacks: Mode Chi Tiet ---
+
+    async def _on_toggle_equip_selected(self, interaction: disnake.MessageInteraction):
+        if not await ensure_pve_access(interaction):
+            return
+        it = self._find_item(self.selected_item_id)
+        if it is None:
+            self.mode = "kho"
+            self.status_note = "Pháp Bảo này không còn trong kho."
+            await self._render_update(interaction)
+            return
+
+        old_cp = int(self.char_state["stats"].combat_power)
+        pve_db = self._db()
+        lock = get_pve_user_lock(self.guild_id, self.author.id)
+        async with lock:
+            try:
+                if it.get("equipped"):
+                    res = await asyncio.to_thread(pve_db.unequip_slot, self.guild_id, self.author.id, str(it["slot"]))
+                    new_cp = int(res["stats"].combat_power)
+                    diff = new_cp - old_cp
+                    diff_txt = f" (`{diff:+,}`)" if diff != 0 else ""
+                    self.status_note = f"Đã tháo {format_item_label(it)} về kho • Chiến Lực: **{new_cp:,}**{diff_txt}"
+                else:
+                    res = await asyncio.to_thread(pve_db.equip_item, self.guild_id, self.author.id, str(it["id"]))
+                    new_cp = int(res["stats"].combat_power)
+                    diff = new_cp - old_cp
+                    diff_txt = f" (`{diff:+,}`)" if diff != 0 else ""
+                    extra = ""
+                    if res["unequipped_offhand"] is not None:
+                        extra = f" *(đã tự tháo Vũ Khí Phụ {format_item_label(res['unequipped_offhand'])})*"
+                    self.status_note = f"Đã mặc {format_item_label(it)} • Chiến Lực: **{new_cp:,}**{diff_txt}{extra}"
+            except EconomyError as exc:
+                await interaction.response.send_message(embed=warning_embed("Không thể thực hiện", str(exc)), ephemeral=True)
+                return
+            await self._reload_state()
+
+        await self._render_update(interaction)
+
+    async def _on_toggle_lock_selected(self, interaction: disnake.MessageInteraction):
+        if not await ensure_pve_access(interaction):
+            return
+        if not self.selected_item_id:
+            await interaction.response.defer()
+            return
+        pve_db = self._db()
+        lock = get_pve_user_lock(self.guild_id, self.author.id)
+        async with lock:
+            try:
+                updated = await asyncio.to_thread(pve_db.toggle_lock_item, self.guild_id, self.author.id, self.selected_item_id)
+            except EconomyError as exc:
+                await interaction.response.send_message(embed=warning_embed("Không thể thực hiện", str(exc)), ephemeral=True)
+                return
+            await self._reload_state()
+
+        self.status_note = "**Đã khóa bảo vệ** Pháp Bảo." if updated["locked"] else "**Đã mở khóa** Pháp Bảo."
+        await self._render_update(interaction)
+
+    async def _on_enhance_selected(self, interaction: disnake.MessageInteraction):
+        if not self.selected_item_id:
+            await interaction.response.defer()
+            return
+        await self._open_enhance_for_item(interaction, self.selected_item_id)
+
+    async def _on_request_dismantle(self, interaction: disnake.MessageInteraction):
+        it = self._find_item(self.selected_item_id)
+        if it is None or it.get("equipped") or it.get("locked"):
+            await interaction.response.send_message(
+                embed=warning_embed("Không thể Luyện Hóa", "Không thể Luyện Hóa Pháp Bảo đang trang bị hoặc đang khóa."),
+                ephemeral=True,
+            )
+            return
+        self.confirm_dismantle = True
+        self.status_note = None
+        await self._render_update(interaction)
+
+    async def _on_cancel_dismantle(self, interaction: disnake.MessageInteraction):
+        self.confirm_dismantle = False
+        self.status_note = "Đã hủy Luyện Hóa."
+        await self._render_update(interaction)
+
+    async def _on_confirm_dismantle(self, interaction: disnake.MessageInteraction, *, item_id: str):
+        if not await ensure_pve_access(interaction):
+            return
+        pve_db = self._db()
+        lock = get_pve_user_lock(self.guild_id, self.author.id)
+        async with lock:
+            if not self.confirm_dismantle or self.selected_item_id != item_id:
+                await interaction.response.defer()
+                return
+            try:
+                res = await asyncio.to_thread(
+                    pve_db.dismantle_items,
+                    self.guild_id,
+                    self.author.id,
+                    item_id_or_prefix=item_id,
+                )
+            except EconomyError as exc:
+                await interaction.response.send_message(embed=warning_embed("Không thể Luyện Hóa", str(exc)), ephemeral=True)
+                return
+            await self._reload_state()
+
+        stone_note = f" + **{res['stones_refunded']:,} Huyền Thiết**" if res["stones_refunded"] > 0 else ""
+        self.selected_item_id = None
+        self.confirm_dismantle = False
+        self.mode = "kho"
+        self.status_note = f"Đã Luyện Hóa thành công → Nhận **+{res['dust_gained']:,} Linh Trần**{stone_note}."
+        await self._render_update(interaction)
+
+
+class QuickOpenEquipView(disnake.ui.View):
+    """Nút mở nhanh bảng Kho & Mặc Đồ ngay sau khi chạy lệnh `/phapbao mac` hoặc `/phapbao thao`."""
+
+    def __init__(
+        self,
+        bot: commands.Bot,
+        guild_id: int,
+        author: disnake.abc.User,
+        initial_slot: str = "weapon",
+        pve_db: Any | None = None,
+    ):
+        super().__init__(timeout=90.0)
+        self.bot = bot
+        self.guild_id = int(guild_id)
+        self.author = author
+        self.initial_slot = initial_slot
+        self.pve_db = pve_db
+
+    async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
+        if interaction.author.id != self.author.id:
+            await interaction.response.send_message(
+                embed=warning_embed("Không phải của bạn", "Hãy dùng `/phapbao kho` để mở kho riêng.", use_now=False),
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    @disnake.ui.button(label="Mở Bảng Mặc Đồ (7 Ô)", style=disnake.ButtonStyle.primary)
+    async def open_equip_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+        pve_db = self.pve_db or get_pve_db()
+        char_state, all_items = await asyncio.to_thread(
+            lambda: (
+                pve_db.get_character_state(self.guild_id, self.author.id),
+                pve_db.list_items(self.guild_id, self.author.id),
+            )
+        )
+        view = PhapBaoInventoryView(
+            self.bot,
+            self.guild_id,
+            self.author,
+            char_state,
+            all_items,
+            mode="trangbi",
+            selected_slot=self.initial_slot,
+            pve_db=pve_db,
+        )
+        await interaction.response.edit_message(embed=view.build_embed(), view=view)
+        self.stop()
+
+    @disnake.ui.button(label="Mở Kho Pháp Bảo", style=disnake.ButtonStyle.secondary)
+    async def open_kho_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+        pve_db = self.pve_db or get_pve_db()
+        char_state, all_items = await asyncio.to_thread(
+            lambda: (
+                pve_db.get_character_state(self.guild_id, self.author.id),
+                pve_db.list_items(self.guild_id, self.author.id),
+            )
+        )
+        view = PhapBaoInventoryView(
+            self.bot,
+            self.guild_id,
+            self.author,
+            char_state,
+            all_items,
+            mode="kho",
+            pve_db=pve_db,
+        )
+        await interaction.response.edit_message(embed=view.build_embed(), view=view)
+        self.stop()
+
+    @disnake.ui.button(label="Tự Động Mặc Mạnh Nhất", style=disnake.ButtonStyle.success)
+    async def auto_equip_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+        if not await ensure_pve_access(interaction):
+            return
+        pve_db = self.pve_db or get_pve_db()
+        lock = get_pve_user_lock(self.guild_id, self.author.id)
+        async with lock:
+            try:
+                res = await asyncio.to_thread(pve_db.auto_equip_best, self.guild_id, self.author.id)
+            except EconomyError as exc:
+                await interaction.response.send_message(embed=warning_embed("Không thể tự động mặc", str(exc)), ephemeral=True)
+                return
+            char_state, all_items = await asyncio.to_thread(
+                lambda: (
+                    pve_db.get_character_state(self.guild_id, self.author.id),
+                    pve_db.list_items(self.guild_id, self.author.id),
+                )
+            )
+        view = PhapBaoInventoryView(
+            self.bot,
+            self.guild_id,
+            self.author,
+            char_state,
+            all_items,
+            mode="trangbi",
+            selected_slot=self.initial_slot,
+            pve_db=pve_db,
+        )
+        if res["changed"]:
+            delta = int(res["combat_power_delta"])
+            delta_txt = f" (`{delta:+,}`)" if delta != 0 else ""
+            view.status_note = (
+                f"**Tự Động Mặc Thành Công!** Đã cập nhật **{len(res['changes'])} ô** • "
+                f"Chiến Lực: **{res['stats'].combat_power:,}**{delta_txt}"
+            )
+        else:
+            view.status_note = f"Bạn đang mặc bộ Pháp Bảo tối ưu nhất rồi! *(Chiến Lực: **{res['stats'].combat_power:,}**)*"
+        await interaction.response.edit_message(embed=view.build_embed(), view=view)
+        self.stop()
+
+
 async def _ac_all_items(inter: disnake.ApplicationCommandInteraction, user_input: str) -> dict[str, str]:
     return await autocomplete_user_items(inter, user_input)
 
@@ -333,7 +1396,7 @@ class PvePhapBao(commands.Cog):
     async def phapbao(self, inter: disnake.ApplicationCommandInteraction):
         pass
 
-    @phapbao.sub_command(name="kho", description="Xem danh sách Pháp Bảo đang sở hữu trong kho")
+    @phapbao.sub_command(name="kho", description="Mở giao diện Kho Pháp Bảo & Trang Bị (lọc, xem, mặc/tháo, cường hóa, luyện hóa)")
     async def kho(
         self,
         inter: disnake.ApplicationCommandInteraction,
@@ -342,52 +1405,37 @@ class PvePhapBao(commands.Cog):
     ):
         if not await ensure_pve_access(inter, check_jail=False):
             return
-        char_state = await asyncio.to_thread(self.pve_db.get_character_state, inter.guild.id, inter.author.id)
-        items = await asyncio.to_thread(self.pve_db.list_items, inter.guild.id, inter.author.id, slot=o, rarity=pham)
-        gd = get_game_data()
+        char_state, all_items = await asyncio.to_thread(
+            lambda: (
+                self.pve_db.get_character_state(inter.guild.id, inter.author.id),
+                self.pve_db.list_items(inter.guild.id, inter.author.id),
+            )
+        )
 
-        if not items:
+        if not all_items:
             await inter.response.send_message(
                 embed=info_embed(
                     f"Kho Pháp Bảo — {inter.author.display_name}",
-                    "Không có Pháp Bảo nào khớp bộ lọc hiện tại. Hãy đi `/pve sanyeu` hoặc `/pve khieuchien` để thu thập!",
+                    "Kho Pháp Bảo của bạn hiện đang trống. Hãy dùng `/pve nhanvat` để nhập môn rồi đi `/pve sanyeu` hoặc `/pve khieuchien`!",
                     requester=inter.author,
                 )
             )
             return
 
-        pages_raw = chunk_items(items, 10)
-        embeds: list[disnake.Embed] = []
-        for p_idx, chunk in enumerate(pages_raw, start=1):
-            lines: list[str] = []
-            for it in chunk:
-                slot_name = gd.slots[it["slot"]]["name"]
-                eq_badge = "**[Đang mặc]** " if it["equipped"] else ""
-                mains = compute_item_main_stats(it, school_id=char_state["school_id"], apply_weapon_bonuses=True)
-                m_txt = ", ".join(
-                    f"{STAT_LABELS.get(k, k)} {v:.1f}%" if k in ("crit", "cdmg") else f"{STAT_LABELS.get(k, k)} {round(v)}"
-                    for k, v in mains.items()
-                )
-                lines.append(
-                    f"• {eq_badge}{format_item_label(it, include_short_id=True)} — `{slot_name}` • iLv {it['ilv']} • {m_txt}"
-                )
-            embeds.append(
-                make_embed(
-                    title=f"Kho Pháp Bảo — {inter.author.display_name} ({char_state['inv_count']}/{char_state['inv_cap']})",
-                    description="\n".join(lines),
-                    color=Theme.PRIMARY,
-                    footer=f"Trang {p_idx}/{len(pages_raw)} • Linh Trần: {char_state['linh_tran']:,} • Huyền Thiết: {char_state['huyen_thiet']:,}",
-                    requester=inter.author,
-                )
-            )
+        view = PhapBaoInventoryView(
+            self.bot,
+            inter.guild.id,
+            inter.author,
+            char_state,
+            all_items,
+            mode="kho",
+            slot_filter=o,
+            rarity_filter=pham,
+            pve_db=self.pve_db,
+        )
+        await inter.response.send_message(embed=view.build_embed(), view=view)
 
-        if len(embeds) == 1:
-            await inter.response.send_message(embed=embeds[0])
-        else:
-            view = EmbedPaginatorView(embeds, author_id=inter.author.id)
-            await inter.response.send_message(embed=embeds[0], view=view)
-
-    @phapbao.sub_command(name="xem", description="Xem thông tin chi tiết, dòng Affix và kỹ năng của 1 Pháp Bảo")
+    @phapbao.sub_command(name="xem", description="Xem thông tin chi tiết, dòng Affix, so sánh & thao tác nhanh cho 1 Pháp Bảo")
     async def xem(
         self,
         inter: disnake.ApplicationCommandInteraction,
@@ -398,21 +1446,51 @@ class PvePhapBao(commands.Cog):
         try:
             char_state = await asyncio.to_thread(self.pve_db.get_character_state, inter.guild.id, inter.author.id)
             item = await asyncio.to_thread(self.pve_db.get_item, inter.guild.id, inter.author.id, id)
+            all_items = await asyncio.to_thread(self.pve_db.list_items, inter.guild.id, inter.author.id)
         except EconomyError as exc:
             await send_error(inter, str(exc))
             return
 
-        embed = format_item_detail_embed(item, school_id=char_state["school_id"], requester=inter.author)
-        await inter.response.send_message(embed=embed)
+        view = PhapBaoInventoryView(
+            self.bot,
+            inter.guild.id,
+            inter.author,
+            char_state,
+            all_items,
+            mode="chitiet",
+            selected_slot=str(item["slot"]),
+            selected_item_id=str(item["id"]),
+            pve_db=self.pve_db,
+        )
+        await inter.response.send_message(embed=view.build_embed(), view=view)
 
-    @phapbao.sub_command(name="mac", description="Trang bị Pháp Bảo lên người (vũ khí Song Thủ tự tháo Phụ Khí)")
+    @phapbao.sub_command(name="mac", description="Mở bảng Mặc Đồ (bỏ trống ID) hoặc trang bị nhanh Pháp Bảo theo ID")
     async def mac(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        id: str = commands.Param(autocomplete=_ac_unequipped_items, description="Mã ID ngắn của Pháp Bảo cần mặc"),
+        id: str = commands.Param(default=None, autocomplete=_ac_unequipped_items, description="Mã ID ngắn của Pháp Bảo cần mặc (bỏ trống để mở bảng UI)"),
     ):
         if not await ensure_pve_access(inter):
             return
+        if not id:
+            char_state, all_items = await asyncio.to_thread(
+                lambda: (
+                    self.pve_db.get_character_state(inter.guild.id, inter.author.id),
+                    self.pve_db.list_items(inter.guild.id, inter.author.id),
+                )
+            )
+            view = PhapBaoInventoryView(
+                self.bot,
+                inter.guild.id,
+                inter.author,
+                char_state,
+                all_items,
+                mode="trangbi",
+                pve_db=self.pve_db,
+            )
+            await inter.response.send_message(embed=view.build_embed(), view=view)
+            return
+
         lock = get_pve_user_lock(inter.guild.id, inter.author.id)
         async with lock:
             try:
@@ -426,24 +1504,45 @@ class PvePhapBao(commands.Cog):
         stats = res["stats"]
         extra = ""
         if off_un is not None:
-            extra = f"\nLưu ý: Vũ khí **Song Thủ** đã tự động tháo Phụ Khí {format_item_label(off_un, include_short_id=True)} về kho."
+            extra = f"\nLưu ý: Vũ khí **Song Thủ** đã tự động tháo Vũ Khí Phụ {format_item_label(off_un, include_short_id=True)} về kho."
+        view = QuickOpenEquipView(self.bot, inter.guild.id, inter.author, initial_slot=str(it["slot"]), pve_db=self.pve_db)
         await inter.response.send_message(
             embed=success_embed(
                 "Đã Trang Bị Pháp Bảo",
                 f"Đã mặc {format_item_label(it, include_short_id=True)}!\n"
                 f"Chiến Lực hiện tại: **{stats.combat_power:,}** (SL **{stats.hp:,}** • Công **{stats.atk:,}** • Thủ **{stats.def_:,}** • Tốc **{stats.spd}**).{extra}",
                 requester=inter.author,
-            )
+            ),
+            view=view,
         )
 
-    @phapbao.sub_command(name="thao", description="Tháo Pháp Bảo ở một vị trí trang bị về kho")
+    @phapbao.sub_command(name="thao", description="Mở bảng Trang Bị (bỏ trống ô) hoặc tháo nhanh Pháp Bảo ở 1 ô về kho")
     async def thao(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        o: str = commands.Param(choices=SLOT_CHOICES, description="Vị trí trang bị muốn tháo"),
+        o: str = commands.Param(default=None, choices=SLOT_CHOICES, description="Vị trí trang bị muốn tháo (bỏ trống để mở bảng UI)"),
     ):
         if not await ensure_pve_access(inter):
             return
+        if not o:
+            char_state, all_items = await asyncio.to_thread(
+                lambda: (
+                    self.pve_db.get_character_state(inter.guild.id, inter.author.id),
+                    self.pve_db.list_items(inter.guild.id, inter.author.id),
+                )
+            )
+            view = PhapBaoInventoryView(
+                self.bot,
+                inter.guild.id,
+                inter.author,
+                char_state,
+                all_items,
+                mode="trangbi",
+                pve_db=self.pve_db,
+            )
+            await inter.response.send_message(embed=view.build_embed(), view=view)
+            return
+
         lock = get_pve_user_lock(inter.guild.id, inter.author.id)
         async with lock:
             try:
@@ -453,12 +1552,91 @@ class PvePhapBao(commands.Cog):
                 return
 
         it = res["unequipped_item"]
+        view = QuickOpenEquipView(self.bot, inter.guild.id, inter.author, initial_slot=o, pve_db=self.pve_db)
         await inter.response.send_message(
             embed=success_embed(
                 "Đã Tháo Pháp Bảo",
                 f"Đã cất {format_item_label(it, include_short_id=True)} vào kho. Chiến Lực: **{res['stats'].combat_power:,}**.",
                 requester=inter.author,
+            ),
+            view=view,
+        )
+
+    @phapbao.sub_command(name="tumac", description="Tự động chọn và mặc bộ Pháp Bảo mạnh nhất trong kho (hỗ trợ Song Thủ & Bộ Set)")
+    async def tumac(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        uu_tien: str = commands.Param(
+            default="combat_power",
+            choices=AUTO_EQUIP_PRIORITY_CHOICES,
+            description="Tiêu chí tối ưu trang bị (mặc định: Chiến Lực cao nhất)",
+        ),
+    ):
+        if not await ensure_pve_access(inter):
+            return
+        lock = get_pve_user_lock(inter.guild.id, inter.author.id)
+        async with lock:
+            try:
+                res = await asyncio.to_thread(
+                    self.pve_db.auto_equip_best, inter.guild.id, inter.author.id, priority=uu_tien
+                )
+            except EconomyError as exc:
+                await send_error(inter, str(exc))
+                return
+
+        gd = get_game_data()
+        prio_lbl = AUTO_EQUIP_PRIORITY_LABELS.get(res["priority"], "Chiến Lực cao nhất")
+        stats = res["stats"]
+        old_stats = res["old_stats"]
+        delta = int(res["combat_power_delta"])
+        delta_txt = f" (`{delta:+,}`)" if delta != 0 else ""
+
+        if not res["changed"]:
+            view = QuickOpenEquipView(self.bot, inter.guild.id, inter.author, pve_db=self.pve_db)
+            await inter.response.send_message(
+                embed=info_embed(
+                    "Đang Mặc Bộ Trang Bị Tối Ưu",
+                    f"Tiêu chí: **{prio_lbl}**\n"
+                    f"Bạn đã đang mặc tổ hợp Pháp Bảo tốt nhất trong kho rồi!\n"
+                    f"Chiến Lực hiện tại: **{stats.combat_power:,}** "
+                    f"(SL **{stats.hp:,}** • Công **{stats.atk:,}** • Thủ **{stats.def_:,}** • Tốc **{stats.spd}**).",
+                    requester=inter.author,
+                ),
+                view=view,
             )
+            return
+
+        change_lines: list[str] = []
+        for chg in res["changes"]:
+            s_name = gd.slots[chg["slot"]]["name"]
+            old_it = chg["old_item"]
+            new_it = chg["new_item"]
+            if new_it is None and old_it is not None:
+                change_lines.append(f"• `{s_name:<12}` Tháo {format_item_label(old_it)} *(chuyển sang vũ khí Song Thủ)*")
+            elif old_it is None and new_it is not None:
+                change_lines.append(f"• `{s_name:<12}` Mặc mới {format_item_label(new_it, include_short_id=True)} *(iLv {new_it['ilv']})*")
+            elif new_it is not None:
+                change_lines.append(f"• `{s_name:<12}` Đổi sang {format_item_label(new_it, include_short_id=True)} *(iLv {new_it['ilv']})*")
+
+        set_parts = [
+            f"{gd.sets[sid]['name']} ({cnt}/4)"
+            for sid, cnt in (stats.set_counts or {}).items()
+            if cnt >= 2 and sid in gd.sets
+        ]
+        set_note = f"\nHiệu ứng Bộ kích hoạt: **{', '.join(set_parts)}**" if set_parts else ""
+
+        view = QuickOpenEquipView(self.bot, inter.guild.id, inter.author, pve_db=self.pve_db)
+        await inter.response.send_message(
+            embed=success_embed(
+                f"Tự Động Mặc Thành Công ({len(res['changes'])} ô)",
+                f"Tiêu chí: **{prio_lbl}**\n"
+                f"Chiến Lực: **{old_stats.combat_power:,} → {stats.combat_power:,}**{delta_txt}\n"
+                f"Chỉ số: SL **{stats.hp:,}** • Công **{stats.atk:,}** • Thủ **{stats.def_:,}** • Tốc **{stats.spd}**"
+                f"{set_note}\n\n"
+                + "\n".join(change_lines),
+                requester=inter.author,
+            ),
+            view=view,
         )
 
     @phapbao.sub_command(name="khoa", description="Khóa hoặc mở khóa Pháp Bảo để tránh Luyện Hóa nhầm")

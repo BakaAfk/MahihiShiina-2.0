@@ -73,7 +73,7 @@ def build_pve_guide_embed(
                 "1. Gõ `/pve nhanvat` → Chọn **1 trong 6 Lưu Phái** miễn phí và nhận ngay **Vũ Khí Chính khởi đầu**.\n"
                 "2. Gõ `/pve sanyeu so_lan:5` → Đánh quái tự động để kiếm Tu Vi, SC, Huyền Thiết và nhặt Pháp Bảo. "
                 "Mỗi tầng thường thắng **3 trận** sẽ tự mở tầng tiếp theo.\n"
-                "3. Gõ `/phapbao kho` và `/phapbao mac <id>` → Lắp đủ 7 ô Pháp Bảo mạnh nhất đang có.\n"
+                "3. Gõ `/phapbao kho` hoặc bấm **Kho & Mặc Đồ** trong `/pve nhanvat` → Lắp đủ 7 ô Pháp Bảo mạnh nhất bằng giao diện chọn trực tiếp.\n"
                 "4. Khi mở tới **Tầng 5** (hoặc 10, 15, ..., 50), gõ `/pve khieuchien` → Đánh **Yêu Vương theo lượt** bằng nút bấm để phá cổng tầng và nhận Pháp Bảo chắc chắn.\n"
                 f"5. Mỗi ngày làm `/pve nhiemvu` (3 nhiệm vụ Tông Môn) và tham gia `/hungthu xem` lúc **{spawn_h:02d}:00 giờ VN**."
             ),
@@ -282,7 +282,7 @@ def build_pve_guide_embed(
             "• `/pve sanyeu [tang] [so_lan]` — Săn Yêu tự động 1–5 lượt\n"
             "• `/pve khieuchien [tang]` — Đánh Yêu Vương theo lượt\n"
             "• `/hungthu xem|tancong|muave|thongke` — Hung Thú Giáng Thế server\n"
-            "• `/phapbao kho|xem|mac|thao|khoa` — Quản lý kho & trang bị\n"
+            "• `/phapbao kho|xem|mac|thao|tumac|khoa` — Quản lý kho, mặc đồ & tự động mặc\n"
             "• `/phapbao cuonghoa|tayluyen|kethua|luyenhoa|hoanhinh|morong` — Lò Rèn\n"
             "• `/pve thap|top|nhiemvu|conghien|luyenche|caidat|huongdan` — Tiện ích Tông Môn"
         ),

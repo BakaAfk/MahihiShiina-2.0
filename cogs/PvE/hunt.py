@@ -49,7 +49,8 @@ def _build_hunt_result_embed(
 
     drop_lines: list[str] = []
     for it in res["kept_items"]:
-        drop_lines.append(f"• {format_item_label(it, include_short_id=True)} *(iLv {it['ilv']})*")
+        auto_tag = " **[Đã tự mặc]**" if it.get("auto_equipped") else ""
+        drop_lines.append(f"• {format_item_label(it, include_short_id=True)} *(iLv {it['ilv']})*{auto_tag}")
     for it, dust, reason in res["auto_dismantled"]:
         why = "kho đầy" if reason == "inventory_full" else "tự Luyện Hóa"
         drop_lines.append(f"• {format_item_label(it)} → {why} (**+{dust} Linh Trần**)")
