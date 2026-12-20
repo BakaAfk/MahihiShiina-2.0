@@ -6,12 +6,12 @@ import disnake
 
 import config
 from pve.data import get_game_data
-from utils.ui import Theme, make_embed, warning_embed
+from utils.ui import Theme, format_duration, make_embed, warning_embed
 
 GUIDE_TABS: list[tuple[str, str, str]] = [
     ("tong_quan", "1. Tổng Quan & Tân Thủ", "Lộ trình 5 bước bắt đầu, Linh Lực và trần Cấp theo Cảnh Giới"),
     ("luu_phai", "2. Sáu Lưu Phái & Thần Thông", "Đặc trưng 6 Lưu Phái Kiếm Lai và Bản Mệnh Thần Thông"),
-    ("binh_khi", "3. Binh Khí (16 Chủ + 8 Phụ)", "Luật Song Thủ, sở trường và toàn bộ 24 Kỹ năng Binh Khí"),
+    ("binh_khi", "3. Binh Khí (16 Chính + 8 Phụ)", "Luật Song Thủ, sở trường và toàn bộ 24 Kỹ năng Binh Khí"),
     ("phap_bao", "4. Pháp Bảo, Phẩm, Set & Đồ Đỏ", "7 ô trang bị, 6 phẩm màu, Bảo hiểm Cam 80, 5 bộ Set & Unique"),
     ("lo_ren", "5. Lò Rèn & Nâng Cấp", "Cường Hóa +15, Kế Thừa, Tẩy Luyện, Hoán Hình, Luyện Hóa"),
     ("chien_dau", "6. Chiến Đấu & Mẹo Đánh Boss", "Cách đỡ Tụ Lực, hiệu ứng khắc chế và 5 khu Trấn Yêu Tháp"),
@@ -40,7 +40,9 @@ def build_pve_guide_embed(
     gd = get_game_data()
     pve_cfg = config.get_setting("PVE_CONFIG", {}) or {}
     st_max = _cfg_int(pve_cfg, "stamina_max", 120)
-    regen_min = max(1, round(_cfg_int(pve_cfg, "stamina_regen_sec", 360) / 60))
+    regen_sec = _cfg_int(pve_cfg, "stamina_regen_sec", 180)
+    regen_min = max(1, round(regen_sec / 60))
+    full_refill_txt = format_duration(st_max * regen_sec)
     hunt_cost = _cfg_int(pve_cfg, "hunt_cost", 5)
     boss_cost = _cfg_int(pve_cfg, "boss_cost", 20)
     refund_pct = _cfg_int(pve_cfg, "loss_stamina_refund_pct", 50)
@@ -68,10 +70,10 @@ def build_pve_guide_embed(
         embed.add_field(
             name="Lộ trình 5 bước trong 2 phút cho người mới",
             value=(
-                "1. Gõ `/pve nhanvat` → Chọn **1 trong 6 Lưu Phái** miễn phí và nhận ngay **Chủ Khí khởi đầu**.\n"
+                "1. Gõ `/pve nhanvat` → Chọn **1 trong 6 Lưu Phái** miễn phí và nhận ngay **Vũ Khí Chính khởi đầu**.\n"
                 "2. Gõ `/pve sanyeu so_lan:5` → Đánh quái tự động để kiếm Tu Vi, SC, Huyền Thiết và nhặt Pháp Bảo. "
                 "Mỗi tầng thường thắng **3 trận** sẽ tự mở tầng tiếp theo.\n"
-                "3. Gõ `/phapbao kho` và `/phapbao mac <id>` → Lắp đủ 7 ô Pháp Bảo mạnh nhất đang có.\n"
+                "3. Gõ `/phapbao kho` hoặc bấm **Kho & Mặc Đồ** trong `/pve nhanvat` → Lắp đủ 7 ô Pháp Bảo mạnh nhất bằng giao diện chọn trực tiếp.\n"
                 "4. Khi mở tới **Tầng 5** (hoặc 10, 15, ..., 50), gõ `/pve khieuchien` → Đánh **Yêu Vương theo lượt** bằng nút bấm để phá cổng tầng và nhận Pháp Bảo chắc chắn.\n"
                 f"5. Mỗi ngày làm `/pve nhiemvu` (3 nhiệm vụ Tông Môn) và tham gia `/hungthu xem` lúc **{spawn_h:02d}:00 giờ VN**."
             ),
@@ -80,7 +82,7 @@ def build_pve_guide_embed(
         embed.add_field(
             name="Linh Lực & Cấp độ liên thông Tu Luyện",
             value=(
-                f"• **Linh Lực:** tối đa **{st_max}**, tự hồi **1 điểm mỗi {regen_min} phút**. Săn Yêu tốn `{hunt_cost}`, Khiêu Chiến tốn `{boss_cost}` *(thua hoặc rút lui được hoàn lại {refund_pct}%)*.\n"
+                f"• **Linh Lực:** tối đa **{st_max}**, tự hồi **1 điểm mỗi {regen_min} phút** *(đầy bình sau {full_refill_txt})*. Săn Yêu tốn `{hunt_cost}`, Khiêu Chiến tốn `{boss_cost}` *(thua hoặc rút lui được hoàn lại {refund_pct}%)*.\n"
                 "• **Cấp (1–50):** tính thẳng từ tổng **Tu Vi** (nhận từ cả PvE lẫn Chat/Voice). Các dòng Khí Vận tăng `% Tu Vi` đều có tác dụng trong tháp!\n"
                 "• **Trần Cấp theo Cảnh Giới:** Phàm Nhân `7` → Luyện Khí `11` → Trúc Cơ `17` → Kết Tinh `23` → Kim Đan `30` → Nguyên Anh `38` → Hóa Thần `47` → Đăng Tiên `50`. "
                 "Khi chạm trần, Tu Vi vẫn tích lũy bình thường — hãy gõ `/dotpha` để mở giới hạn cấp!"
@@ -113,8 +115,8 @@ def build_pve_guide_embed(
         return make_embed(
             title="Cẩm Nang Trấn Yêu Tháp — 2. Sáu Lưu Phái & Bản Mệnh Thần Thông",
             description=(
-                "**Mọi Lưu Phái đều trang bị được tất cả 16 Chủ Khí và 8 Phụ Khí.**\n"
-                "Khi cầm Chủ Khí trùng họ Lưu Phái của mình, bạn nhận thêm **+8% Công chính** (Sở trường). "
+                "**Mọi Lưu Phái đều trang bị được tất cả 16 Vũ Khí Chính và 8 Vũ Khí Phụ.**\n"
+                "Khi cầm Vũ Khí Chính trùng họ Lưu Phái của mình, bạn nhận thêm **+8% Công chính** (Sở trường). "
                 "Muốn đổi Lưu Phái về sau, mua **Chuyển Tu Đan** trong `/shop` rồi gõ `/use`.\n\n"
                 + "\n\n".join(lines)
             ),
@@ -138,19 +140,19 @@ def build_pve_guide_embed(
             o_lines.append(f"• **{o['name']}**: *{sk['name']}* (CD {sk['cd']}) — {sk['description']}")
 
         embed = make_embed(
-            title="Cẩm Nang Trấn Yêu Tháp — 3. Hệ Thống Binh Khí (16 Chủ Khí & 8 Phụ Khí)",
+            title="Cẩm Nang Trấn Yêu Tháp — 3. Hệ Thống Binh Khí (16 Vũ Khí Chính & 8 Vũ Khí Phụ)",
             description=(
                 "Kỹ năng chiến đấu đến trực tiếp từ vũ khí bạn đang cầm:\n"
-                "• **Vũ khí 1 Tay + Phụ Khí:** có cả **Binh Khí Kỹ** lẫn **Phụ Khí Kỹ** (linh hoạt tạo khiên, hồi máu, phản đòn, khống chế, gọi khôi lỗi).\n"
-                "• **Vũ khí Song Thủ (2 Tay):** không dùng được ô Phụ Khí, bù lại nhận **+12% Công chính** và **giảm 1 lượt hồi Binh Khí Kỹ**."
+                "• **Vũ khí 1 Tay + Vũ Khí Phụ:** có cả **Binh Khí Kỹ** lẫn **Phụ Khí Kỹ** (linh hoạt tạo khiên, hồi máu, phản đòn, khống chế, gọi khôi lỗi).\n"
+                "• **Vũ khí Song Thủ (2 Tay):** không dùng được ô Vũ Khí Phụ, bù lại nhận **+12% Công chính** và **giảm 1 lượt hồi Binh Khí Kỹ**."
             ),
             color=Theme.INFO,
             footer=footer_txt,
             requester=requester,
         )
-        embed.add_field(name="16 Chủ Khí (nửa đầu)", value="\n".join(w_lines[:8]), inline=False)
-        embed.add_field(name="16 Chủ Khí (nửa sau)", value="\n".join(w_lines[8:]), inline=False)
-        embed.add_field(name="8 Phụ Khí", value="\n".join(o_lines), inline=False)
+        embed.add_field(name="16 Vũ Khí Chính (nửa đầu)", value="\n".join(w_lines[:8]), inline=False)
+        embed.add_field(name="16 Vũ Khí Chính (nửa sau)", value="\n".join(w_lines[8:]), inline=False)
+        embed.add_field(name="8 Vũ Khí Phụ", value="\n".join(o_lines), inline=False)
         return embed
 
     if tab_key == "phap_bao":
@@ -165,7 +167,7 @@ def build_pve_guide_embed(
         embed = make_embed(
             title="Cẩm Nang Trấn Yêu Tháp — 4. Pháp Bảo, Phẩm Màu, Set & Đồ Đỏ",
             description=(
-                "**7 vị trí trang bị:** Chủ Khí (Công), Phụ Khí (Thủ), Đạo Quan (SL), Đạo Bào (Thủ+SL), Vân Hài (Tốc+Thủ), Giới Chỉ (Công+Bạo Kích), Ngọc Bội (SL+Bạo Thương).\n"
+                "**7 vị trí trang bị:** Vũ Khí Chính (Công), Vũ Khí Phụ (Thủ), Mũ (SL), Quần Áo (Thủ+SL), Giày (Tốc+Thủ), Nhẫn (Công+Bạo Kích), Dây Chuyền (SL+Bạo Thương).\n"
                 "• **Phẩm Chất (0–100%):** dao động `±10%` chỉ số chính.\n"
                 "• **Trần chỉ số:** Bạo Kích `75%` • Phá Giáp `40%` • Hấp Huyết `20%` • Hộ Thể `30%` • Định Thần `60%` • Hồi Nguyên `5%` • Cơ Duyên `50%`."
             ),
@@ -174,7 +176,7 @@ def build_pve_guide_embed(
             requester=requester,
         )
         embed.add_field(name="6 Phẩm Màu & Bảo Hiểm Cam (80 lần)", value="\n".join(r_lines) + "\n*(Mỗi 80 lần mở đồ từ Boss/Rương chưa ra Cam sẽ chắc chắn nổ 🟧 Cam!)*", inline=False)
-        embed.add_field(name="5 Bộ Trang Phục (Set Tím 4 món: Quan · Bào · Hài · Bội)", value="\n".join(s_lines), inline=False)
+        embed.add_field(name="5 Bộ Trang Phục (Set Tím 4 món: Mũ · Quần Áo · Giày · Dây Chuyền)", value="\n".join(s_lines), inline=False)
         embed.add_field(
             name="Pháp Bảo Cam & Đỏ Có Tên (Unique)",
             value=(
@@ -207,7 +209,7 @@ def build_pve_guide_embed(
             name="Tẩy Luyện, Hoán Hình, Luyện Hóa & Kho",
             value=(
                 "• **Mài Giũa / Tẩy Luyện (`/phapbao tayluyen`):** *Mài Giũa* giữ nguyên loại dòng để roll số cao hơn; *Tẩy Luyện* đổi sang dòng chỉ số khác (chi phí tăng ×1.5 mỗi lần, tối đa ×8).\n"
-                "• **Hoán Hình (`/phapbao hoanhinh`):** đổi một Chủ Khí / Phụ Khí thường sang **loại binh khí khác cùng ô** mà vẫn giữ nguyên phẩm, iLv, Phẩm Chất và cấp Cường Hóa — cực hữu ích khi cần đổi vũ khí khắc chế Boss!\n"
+                "• **Hoán Hình (`/phapbao hoanhinh`):** đổi một Vũ Khí Chính / Vũ Khí Phụ thường sang **loại binh khí khác cùng ô** mà vẫn giữ nguyên phẩm, iLv, Phẩm Chất và cấp Cường Hóa — cực hữu ích khi cần đổi vũ khí khắc chế Boss!\n"
                 "• **Luyện Hóa (`/phapbao luyenhoa` & `/pve caidat`):** phân giải đồ dư lấy **Linh Trần** + hoàn **50% Huyền Thiết** đã đập. Nên bật **Tự động Luyện Hóa** phẩm Phàm/Lục trong `/pve caidat` cho gọn kho (luôn tự chừa đồ Set & Unique).\n"
                 "• **Khóa & Mở rộng kho:** `/phapbao khoa` chống phân giải nhầm; `/phapbao morong` tăng thêm +20 ô kho."
             ),
@@ -239,7 +241,7 @@ def build_pve_guide_embed(
             name="4 Mẹo sống còn khi Khiêu Chiến Yêu Vương (`/pve khieuchien`)",
             value=(
                 "1. **Đọc cảnh báo [Tụ Lực]:** cứ mỗi hành động thứ `4, 8, 12...`, Boss tung đòn **200% sát thương** (có cảnh báo trước 1 lượt). "
-                "Lúc đó hãy bật **Phụ Khí phòng thủ** (Hộ Thuẫn, Hồ Lô, Bát Quái Kính), Thần Thông tạo khiên, hoặc bấm **Thủ Thế** (−50% sát thương nhận + hồi 5% SL)!\n"
+                "Lúc đó hãy bật **Vũ Khí Phụ phòng thủ** (Hộ Thuẫn, Hồ Lô, Bát Quái Kính), Thần Thông tạo khiên, hoặc bấm **Thủ Thế** (−50% sát thương nhận + hồi 5% SL)!\n"
                 "2. **Tận dụng 3 viên Hồi Huyết Đan miễn phí:** mỗi trận Boss luôn cấp sẵn **3 viên miễn phí** (+30% SL/viên). Nếu gặp Boss khó có thể mua thêm **Đại Hoàn Đan** (+50% SL, 1 viên/trận) ở `/shop`.\n"
                 "3. **Khắc chế cơ chế Boss:** ví dụ *Thụ Yêu Ngàn Năm* & *Tam Đầu Độc Giao* rất sợ hiệu ứng **Bỏng / Cấm hồi máu** (Phù Hạp, Sơn Thủy Cấm Chế Phù); *Cổ Thạch Khôi Lỗi* Thủ cực dày nên ưu tiên vũ khí có **Phá Giáp** (Trường Thương, Trọng Kiếm, Phù Bút, Cổ Cầm).\n"
                 "4. **Tránh kéo quá dài:** giới hạn trận là **30 lượt**; từ **lượt 20** Boss sẽ **Cuồng Nộ (+50% Công)** *(riêng Viêm Ma Vương từ lượt 15)*."
@@ -280,7 +282,7 @@ def build_pve_guide_embed(
             "• `/pve sanyeu [tang] [so_lan]` — Săn Yêu tự động 1–5 lượt\n"
             "• `/pve khieuchien [tang]` — Đánh Yêu Vương theo lượt\n"
             "• `/hungthu xem|tancong|muave|thongke` — Hung Thú Giáng Thế server\n"
-            "• `/phapbao kho|xem|mac|thao|khoa` — Quản lý kho & trang bị\n"
+            "• `/phapbao kho|xem|mac|thao|tumac|khoa` — Quản lý kho, mặc đồ & tự động mặc\n"
             "• `/phapbao cuonghoa|tayluyen|kethua|luyenhoa|hoanhinh|morong` — Lò Rèn\n"
             "• `/pve thap|top|nhiemvu|conghien|luyenche|caidat|huongdan` — Tiện ích Tông Môn"
         ),

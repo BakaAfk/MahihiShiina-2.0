@@ -28,7 +28,7 @@ from pve.combat import (
     execute_player_action,
     run_auto_battle,
 )
-from pve.constants import DEFAULT_CHARACTER_SETTINGS, RARITY_IDS, RARITY_INDEX, SCHOOL_IDS, SLOT_IDS
+from pve.constants import DEFAULT_CHARACTER_SETTINGS, RARITY_IDS, RARITY_INDEX, SCHOOL_IDS, SET_SLOT_IDS, SLOT_IDS
 from pve.data import get_game_data
 from pve.forge import (
     ForgeError,
@@ -58,7 +58,7 @@ from pve.raid import (
     pick_raid_boss_for_weekday,
     raid_extra_ticket_price,
 )
-from pve.stats import CharacterStats, aggregate_character_stats
+from pve.stats import AUTO_EQUIP_PRIORITIES, CharacterStats, aggregate_character_stats, select_best_equipment
 from pve.world import (
     can_access_floor,
     compute_tower_progress_after_boss,
@@ -67,6 +67,7 @@ from pve.world import (
 )
 from utils.destiny_data import get_realm_info
 from utils.economy_db import (
+    DEFAULT_SHOP_CATALOG,
     VN_TZ,
     EconomyDB,
     EconomyError,
@@ -362,7 +363,7 @@ class PveDB:
         now: int,
     ) -> tuple[int, int, int]:
         st_max = _cfg_int("stamina_max", 120)
-        regen_sec = _cfg_int("stamina_regen_sec", 360)
+        regen_sec = _cfg_int("stamina_regen_sec", 180)
         cur, new_ts, sec_full = compute_stamina(
             int(char_row["stamina"]),
             int(char_row["stamina_ts"]),
@@ -691,6 +692,50 @@ class PveDB:
             )
             self._advance_daily_quest_locked(conn, gid, uid, "dismantle", len(dismantled), now)
 
+        # Tự động mặc Pháp Bảo mới nhặt được nếu bật cài đặt `auto_equip = "on"` và món mới tăng Chiến Lực
+        if respect_auto_setting and str(settings.get("auto_equip", "off")) == "on" and kept:
+            c_row = self.eco_db._ensure_cultivation_row(conn, gid, uid, now)
+            prog = compute_level_progress(int(c_row["exp"]), int(c_row["realm_idx"]))
+            sch_id = char_row["school_id"]
+            cur_eq = {str(x["slot"]): x for x in self._get_equipped_items_locked(conn, gid, uid)}
+            cur_cp = aggregate_character_stats(prog.level, sch_id, cur_eq).combat_power
+            any_auto_eq = False
+
+            for it in kept:
+                sl = str(it["slot"])
+                cur_w = cur_eq.get("weapon")
+                if sl == "offhand" and cur_w is not None and is_two_handed_weapon(cur_w.get("base_type")):
+                    continue
+
+                trial = dict(cur_eq)
+                trial[sl] = it
+                drop_offhand = sl == "weapon" and is_two_handed_weapon(it.get("base_type"))
+                if drop_offhand:
+                    trial.pop("offhand", None)
+
+                trial_cp = aggregate_character_stats(prog.level, sch_id, trial).combat_power
+                if trial_cp > cur_cp or (sl not in cur_eq and trial_cp >= cur_cp):
+                    conn.execute(
+                        "UPDATE pve_items SET equipped = 0 WHERE guild_id = ? AND user_id = ? AND slot = ? AND equipped = 1",
+                        (gid, uid, sl),
+                    )
+                    if drop_offhand:
+                        conn.execute(
+                            "UPDATE pve_items SET equipped = 0 WHERE guild_id = ? AND user_id = ? AND slot = 'offhand' AND equipped = 1",
+                            (gid, uid),
+                        )
+                    conn.execute("UPDATE pve_items SET equipped = 1 WHERE id = ?", (it["id"],))
+                    cur_eq = trial
+                    cur_cp = trial_cp
+                    any_auto_eq = True
+
+            if any_auto_eq:
+                for it in kept:
+                    if cur_eq.get(it["slot"]) is it:
+                        it["equipped"] = True
+                        it["auto_equipped"] = True
+                self._compute_stats_and_sync_power_locked(conn, gid, uid, char_row, now)
+
         return kept, dismantled, total_dust
 
     def _resolve_item_locked(
@@ -903,6 +948,7 @@ class PveDB:
         *,
         display_mode: str | None = None,
         auto_dismantle: str | None = None,
+        auto_equip: str | None = None,
     ) -> dict[str, str]:
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
@@ -916,6 +962,8 @@ class PveDB:
                 settings["display_mode"] = display_mode
             if auto_dismantle in ("none", "pham", "luc", "lam"):
                 settings["auto_dismantle"] = auto_dismantle
+            if auto_equip in ("off", "on"):
+                settings["auto_equip"] = auto_equip
             conn.execute(
                 "UPDATE pve_characters SET settings_json = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
                 (json.dumps(settings, ensure_ascii=False), now, gid, uid),
@@ -999,7 +1047,7 @@ class PveDB:
             if char_row is None or not char_row["school_id"]:
                 return None
             st_max = _cfg_int("stamina_max", 120)
-            regen_sec = _cfg_int("stamina_regen_sec", 360)
+            regen_sec = _cfg_int("stamina_regen_sec", 180)
             cur, _, sec_full = compute_stamina(
                 int(char_row["stamina"]),
                 int(char_row["stamina_ts"]),
@@ -1092,8 +1140,8 @@ class PveDB:
                 ).fetchone()
                 if cur_w is not None and is_two_handed_weapon(cur_w["base_type"]):
                     raise PveError(
-                        "Bạn đang cầm vũ khí **Song Thủ** nên không thể trang bị Phụ Khí. "
-                        "Hãy đổi sang Chủ Khí 1 tay hoặc tháo Chủ Khí trước."
+                        "Bạn đang cầm vũ khí **Song Thủ** nên không thể trang bị Vũ Khí Phụ. "
+                        "Hãy đổi sang Vũ Khí Chính 1 tay hoặc tháo Vũ Khí Chính trước."
                     )
 
             conn.execute(
@@ -1136,6 +1184,76 @@ class PveDB:
             item["equipped"] = False
             stats, _, _, _ = self._compute_stats_and_sync_power_locked(conn, gid, uid, char_row, now)
             return {"unequipped_item": item, "stats": stats}
+
+    def auto_equip_best(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        *,
+        priority: str = "combat_power",
+    ) -> dict[str, Any]:
+        """Tự động chọn và trang bị bộ Pháp Bảo mạnh nhất trong kho theo tiêu chí ưu tiên."""
+        eff_prio = priority if priority in AUTO_EQUIP_PRIORITIES else "combat_power"
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
+            char_row = self._ensure_character_locked(conn, gid, uid, now)
+            old_stats, prog, _, old_equipped = self._compute_stats_and_sync_power_locked(
+                conn, gid, uid, char_row, now
+            )
+            rows = conn.execute(
+                "SELECT * FROM pve_items WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchall()
+            all_items = [self._row_to_item(r) for r in rows]
+            if not all_items:
+                raise PveError("Kho Pháp Bảo của bạn hiện đang trống, chưa có trang bị để tự động mặc.")
+
+            selected_by_slot, _ = select_best_equipment(
+                prog.level,
+                char_row["school_id"],
+                all_items,
+                priority=eff_prio,
+            )
+
+            old_by_slot = {str(it["slot"]): it for it in old_equipped}
+            changes: list[dict[str, Any]] = []
+            for sl in SLOT_IDS:
+                old_it = old_by_slot.get(sl)
+                new_it = selected_by_slot.get(sl)
+                old_id = str(old_it["id"]) if old_it else None
+                new_id = str(new_it["id"]) if new_it else None
+                if old_id != new_id:
+                    changes.append({"slot": sl, "old_item": old_it, "new_item": new_it})
+
+            if changes:
+                conn.execute(
+                    "UPDATE pve_items SET equipped = 0 WHERE guild_id = ? AND user_id = ? AND equipped = 1",
+                    (gid, uid),
+                )
+                for it in selected_by_slot.values():
+                    conn.execute("UPDATE pve_items SET equipped = 1 WHERE id = ?", (str(it["id"]),))
+                    it["equipped"] = True
+                conn.execute(
+                    "UPDATE pve_characters SET last_action_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (now, now, gid, uid),
+                )
+                new_stats, _, _, new_equipped = self._compute_stats_and_sync_power_locked(
+                    conn, gid, uid, char_row, now
+                )
+            else:
+                new_stats = old_stats
+                new_equipped = old_equipped
+
+            return {
+                "priority": eff_prio,
+                "changed": bool(changes),
+                "changes": changes,
+                "equipped": new_equipped,
+                "old_stats": old_stats,
+                "stats": new_stats,
+                "combat_power_delta": int(new_stats.combat_power) - int(old_stats.combat_power),
+            }
 
     def toggle_lock_item(self, guild_id: int | str, user_id: int | str, item_id_or_prefix: str) -> dict[str, Any]:
         gid, uid = str(guild_id), str(user_id)
@@ -2879,6 +2997,38 @@ class PveDB:
                 "granted_item": granted_item,
             }
 
+    def _ensure_shop_item_id_locked(self, conn: sqlite3.Connection, gid: str, effect_code: str, now: int) -> int:
+        """Tìm ID vật phẩm Shop theo `effect_code` trong guild; tự khởi tạo từ `DEFAULT_SHOP_CATALOG` nếu chưa có."""
+        row = conn.execute(
+            "SELECT id FROM shop_items WHERE guild_id = ? AND effect_code = ? ORDER BY id ASC LIMIT 1",
+            (gid, effect_code),
+        ).fetchone()
+        if row is not None:
+            return int(row["id"])
+        catalog_entry = next((e for e in DEFAULT_SHOP_CATALOG if e.get("effect_code") == effect_code), None)
+        if catalog_entry is None:
+            raise PveError(f"Không tìm thấy định nghĩa vật phẩm Shop: `{effect_code}`.")
+        cur = conn.execute(
+            """
+            INSERT INTO shop_items (
+                guild_id, name, description, price, item_type, role_id, stock, max_per_user,
+                enabled, effect_code, effect_meta, created_at
+            ) VALUES (?, ?, ?, ?, ?, NULL, -1, ?, 1, ?, ?, ?)
+            """,
+            (
+                gid,
+                str(catalog_entry["name"]),
+                str(catalog_entry["description"]),
+                int(catalog_entry["price"]),
+                str(catalog_entry["item_type"]),
+                int(catalog_entry["max_per_user"]),
+                effect_code,
+                json.dumps(catalog_entry.get("effect_meta") or {}, ensure_ascii=False),
+                now,
+            ),
+        )
+        return int(cur.lastrowid)
+
     def admin_give_resource(
         self,
         guild_id: int | str,
@@ -2886,29 +3036,381 @@ class PveDB:
         resource: str,
         amount: int,
     ) -> dict[str, Any]:
-        allowed = {"huyen_thiet", "linh_tran", "cong_hien", "manh_thien_dao", "hoi_linh_dan", "ho_phu", "stamina"}
+        pve_cols = {"huyen_thiet", "linh_tran", "cong_hien", "manh_thien_dao", "hoi_linh_dan", "ho_phu"}
+        shop_codes = {"pve_dai_hoan_dan", "pve_thien_cong_phu", "pve_hoi_linh_dan", "pve_chuyen_tu_dan"}
+        special = {"stamina", "sc", "tu_vi", "cam_pity", "inv_cap", "tower_floor"}
+        allowed = pve_cols | shop_codes | special
         if resource not in allowed:
             raise PveError(f"Tài nguyên không hợp lệ: {resource}")
+
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
+        delta = int(amount)
+        value_after: int = 0
+
         with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
             char_row = self._ensure_character_locked(conn, gid, uid, now)
             if resource == "stamina":
                 cur, new_ts, _ = self._sync_stamina_locked(conn, gid, uid, char_row, now)
                 st_max = _cfg_int("stamina_max", 120)
-                new_val = max(0, cur + int(amount))
+                new_val = max(0, cur + delta)
                 final_ts = now if (cur >= st_max and new_val < st_max) or new_val >= st_max else new_ts
                 conn.execute(
                     "UPDATE pve_characters SET stamina = ?, stamina_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
                     (new_val, final_ts, now, gid, uid),
                 )
-            else:
-                new_val = max(0, int(char_row[resource]) + int(amount))
+                value_after = new_val
+            elif resource in pve_cols:
+                new_val = max(0, int(char_row[resource]) + delta)
                 conn.execute(
                     f"UPDATE pve_characters SET {resource} = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
                     (new_val, now, gid, uid),
                 )
-        return self.get_character_state(guild_id, user_id)
+                value_after = new_val
+            elif resource == "cam_pity":
+                max_pity = int(get_game_data().drop_tables["cam_pity_threshold"])
+                new_val = max(0, min(max_pity, int(char_row["cam_pity"]) + delta))
+                conn.execute(
+                    "UPDATE pve_characters SET cam_pity = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (new_val, now, gid, uid),
+                )
+                value_after = new_val
+            elif resource == "inv_cap":
+                new_val = max(20, min(500, int(char_row["inv_cap"]) + delta))
+                conn.execute(
+                    "UPDATE pve_characters SET inv_cap = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (new_val, now, gid, uid),
+                )
+                value_after = new_val
+            elif resource == "tower_floor":
+                new_val = max(1, min(50, int(char_row["tower_floor"]) + delta))
+                conn.execute(
+                    "UPDATE pve_characters SET tower_floor = ?, floor_wins = 0, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (new_val, now, gid, uid),
+                )
+                value_after = new_val
+            elif resource == "sc":
+                w_row = self.eco_db._ensure_wallet_row(conn, gid, uid, now)
+                bal_before = int(w_row["balance"])
+                bal_after = max(0, bal_before + delta)
+                actual_delta = bal_after - bal_before
+                conn.execute(
+                    "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (bal_after, now, gid, uid),
+                )
+                if actual_delta != 0:
+                    self.eco_db._insert_tx(
+                        conn,
+                        gid=gid,
+                        uid=uid,
+                        delta=actual_delta,
+                        balance_after=bal_after,
+                        tx_type="admin_give" if actual_delta > 0 else "admin_take",
+                        source="pve_admin_give",
+                        meta={"requested_delta": delta},
+                        now=now,
+                    )
+                value_after = bal_after
+            elif resource == "tu_vi":
+                c_row = self.eco_db._ensure_cultivation_row(conn, gid, uid, now)
+                new_exp = max(0, int(c_row["exp"]) + delta)
+                conn.execute(
+                    "UPDATE user_cultivation SET exp = ?, last_exp_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (new_exp, now, now, gid, uid),
+                )
+                self._compute_stats_and_sync_power_locked(conn, gid, uid, char_row, now)
+                value_after = new_exp
+            elif resource in shop_codes:
+                if delta > 0:
+                    shop_item_id = self._ensure_shop_item_id_locked(conn, gid, resource, now)
+                    conn.execute(
+                        """
+                        INSERT INTO user_inventory (guild_id, user_id, item_id, quantity, acquired_at)
+                        VALUES (?, ?, ?, ?, ?)
+                        ON CONFLICT(guild_id, user_id, item_id) DO UPDATE SET
+                            quantity = quantity + excluded.quantity, acquired_at = excluded.acquired_at
+                        """,
+                        (gid, uid, shop_item_id, delta, now),
+                    )
+                elif delta < 0:
+                    stacks = conn.execute(
+                        """
+                        SELECT ui.item_id, ui.quantity FROM user_inventory ui
+                        JOIN shop_items si ON si.id = ui.item_id
+                        WHERE ui.guild_id = ? AND ui.user_id = ? AND si.guild_id = ? AND si.effect_code = ?
+                        ORDER BY ui.item_id
+                        """,
+                        (gid, uid, gid, resource),
+                    ).fetchall()
+                    remaining = -delta
+                    for stack in stacks:
+                        key = (gid, uid, stack["item_id"])
+                        qty = int(stack["quantity"])
+                        if qty <= remaining:
+                            conn.execute(
+                                "DELETE FROM user_inventory WHERE guild_id = ? AND user_id = ? AND item_id = ?", key
+                            )
+                            remaining -= qty
+                            if not remaining:
+                                break
+                        else:
+                            conn.execute(
+                                "UPDATE user_inventory SET quantity = ? WHERE guild_id = ? AND user_id = ? AND item_id = ?",
+                                (qty - remaining, *key),
+                            )
+                            break
+                value_after = self._count_shop_item_locked(conn, gid, uid, resource)
+
+        st = self.get_character_state(guild_id, user_id)
+        st["value_after"] = value_after
+        return st
+
+    def admin_give_items(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        *,
+        rarity: str = "cam",
+        slot: str | None = None,
+        base_type: str | None = None,
+        ilv: int | None = None,
+        enhance: int = 0,
+        count: int = 1,
+        unique_id: str | None = None,
+        set_id: str | None = None,
+        seed: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Admin tạo và trao trực tiếp 1–10 Pháp Bảo tùy chỉnh (thường / Set / Unique Cam & Đỏ), vượt trần kho."""
+        gd = get_game_data()
+        qty = max(1, min(10, int(count)))
+        if unique_id and set_id:
+            raise PveError("Chỉ chọn một trong hai: Pháp Bảo Unique hoặc Bộ Trang Phục (Set).")
+        if unique_id and unique_id not in gd.uniques:
+            raise PveError(f"Pháp Bảo Unique không tồn tại: `{unique_id}`.")
+        if set_id and set_id not in gd.sets:
+            raise PveError(f"Bộ Trang Phục (Set) không tồn tại: `{set_id}`.")
+        if not unique_id and not set_id and rarity not in RARITY_IDS:
+            raise PveError(f"Phẩm màu không hợp lệ: `{rarity}`.")
+
+        eff_slot = slot
+        eff_base = base_type
+        if eff_base and not unique_id and not set_id:
+            if eff_base in gd.weapons:
+                if eff_slot and eff_slot != "weapon":
+                    raise PveError("Loại vũ khí này thuộc ô **Vũ Khí Chính**, không khớp vị trí bạn chọn.")
+                eff_slot = "weapon"
+            elif eff_base in gd.offhands:
+                if eff_slot and eff_slot != "offhand":
+                    raise PveError("Loại binh khí này thuộc ô **Vũ Khí Phụ**, không khớp vị trí bạn chọn.")
+                eff_slot = "offhand"
+            else:
+                raise PveError(f"Loại binh khí không tồn tại: `{eff_base}`.")
+
+        if eff_slot and eff_slot not in SLOT_IDS:
+            raise PveError(f"Vị trí trang bị không hợp lệ: `{eff_slot}`.")
+        if set_id and eff_slot and eff_slot not in SET_SLOT_IDS:
+            raise PveError("Bộ Trang Phục (Set) chỉ gồm 4 vị trí: **Mũ, Quần Áo, Giày, Dây Chuyền**.")
+
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        rng = random.Random(seed if seed is not None else random.SystemRandom().getrandbits(64))
+
+        created: list[dict[str, Any]] = []
+        with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
+            char_row = self._ensure_character_locked(conn, gid, uid, now)
+            _, prog, _, _ = self._compute_stats_and_sync_power_locked(conn, gid, uid, char_row, now)
+            eff_ilv = max(1, min(50, int(ilv) if ilv is not None else prog.level))
+
+            for _ in range(qty):
+                picked_unique = unique_id
+                if not picked_unique and not set_id and rarity == "do":
+                    pool = list(gd.uniques_cfg["mythic_pool"])
+                    if eff_slot:
+                        filtered = [u for u in pool if gd.uniques[u]["slot"] == eff_slot]
+                        if eff_base:
+                            filtered = [u for u in filtered if gd.uniques[u]["base_type"] == eff_base]
+                        if filtered:
+                            picked_unique = rng.choice(filtered)
+                    else:
+                        picked_unique = rng.choice(pool)
+
+                item = generate_item(
+                    eff_ilv,
+                    rarity,
+                    rng,
+                    slot=eff_slot,
+                    base_type=eff_base,
+                    school_id=char_row["school_id"],
+                    set_id=None if picked_unique else set_id,
+                    unique_id=picked_unique,
+                    now_ts=now,
+                )
+                max_enh = int(gd.rarities[str(item["rarity"])]["max_enhance"])
+                eff_enh = max(0, min(max_enh, int(enhance)))
+                item["enhance"] = eff_enh
+                self._insert_item_locked(conn, gid, uid, item, now)
+                created.append(item)
+
+        return created
+
+    def admin_give_set(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        set_id: str,
+        *,
+        ilv: int | None = None,
+        enhance: int = 0,
+        seed: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Admin trao trọn bộ 4 mảnh Set Tím (Mũ, Quần Áo, Giày, Dây Chuyền) cho thành viên."""
+        gd = get_game_data()
+        if set_id not in gd.sets:
+            raise PveError(f"Bộ Trang Phục không tồn tại: `{set_id}`.")
+        scfg = gd.sets[set_id]
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        rng = random.Random(seed if seed is not None else random.SystemRandom().getrandbits(64))
+        max_enh = int(gd.rarities["tim"]["max_enhance"])
+        eff_enh = max(0, min(max_enh, int(enhance)))
+
+        created: list[dict[str, Any]] = []
+        with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
+            char_row = self._ensure_character_locked(conn, gid, uid, now)
+            eff_ilv = max(1, min(50, int(ilv) if ilv is not None else int(scfg["boss_floor"])))
+            for slot_id in SET_SLOT_IDS:
+                item = generate_item(
+                    eff_ilv,
+                    "tim",
+                    rng,
+                    slot=slot_id,
+                    set_id=set_id,
+                    school_id=char_row["school_id"],
+                    now_ts=now,
+                )
+                item["enhance"] = eff_enh
+                self._insert_item_locked(conn, gid, uid, item, now)
+                created.append(item)
+        return created
+
+    def admin_give_raid_chests(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        chest_id: str,
+        *,
+        count: int = 1,
+        raid_level: int | None = None,
+        seed: int | None = None,
+    ) -> dict[str, Any]:
+        """Admin mở và trao trực tiếp 1–10 Bảo Rương Hung Thú cho thành viên (vượt trần kho, không tự Luyện Hóa)."""
+        gd = get_game_data()
+        chests_cfg = gd.drop_tables["chests"]
+        if chest_id not in chests_cfg:
+            raise PveError(f"Loại Bảo Rương không hợp lệ: `{chest_id}`.")
+        qty = max(1, min(10, int(count)))
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        rng = random.Random(seed if seed is not None else random.SystemRandom().getrandbits(64))
+
+        with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
+            char_row = self._ensure_character_locked(conn, gid, uid, now)
+            stats, prog, _, _ = self._compute_stats_and_sync_power_locked(conn, gid, uid, char_row, now)
+            eff_raid_lv = max(10, min(50, int(raid_level) if raid_level is not None else max(10, prog.level)))
+
+            total_raw_sc = 0
+            total_stones = 0
+            total_shards = 0
+            all_items: list[dict[str, Any]] = []
+            cur_pity = int(char_row["cam_pity"])
+
+            for _ in range(qty):
+                out = open_raid_chest(
+                    chest_id,
+                    eff_raid_lv,
+                    rng,
+                    player_level=max(prog.level, eff_raid_lv),
+                    school_id=char_row["school_id"],
+                    mf_pct=stats.mf,
+                    cam_pity=cur_pity,
+                    reward_mult=1.0,
+                    now_ts=now,
+                )
+                cur_pity = out.cam_pity_after
+                total_raw_sc += out.raw_sc
+                total_stones += out.huyen_thiet
+                total_shards += out.manh_thien_dao
+                all_items.extend(out.items)
+
+            final_sc, bal_after = self._credit_sc_locked(
+                conn,
+                gid,
+                uid,
+                total_raw_sc,
+                reward_pct=0.0,
+                sc_bonus_pct=0.0,
+                tx_type="admin_give",
+                source=f"pve_admin_chest:{chest_id}:x{qty}",
+                meta={"chest_id": chest_id, "count": qty, "raid_level": eff_raid_lv},
+                now=now,
+            )
+            for it in all_items:
+                self._insert_item_locked(conn, gid, uid, it, now)
+
+            conn.execute(
+                """
+                UPDATE pve_characters
+                SET huyen_thiet = huyen_thiet + ?, manh_thien_dao = manh_thien_dao + ?,
+                    cam_pity = ?, updated_at = ?
+                WHERE guild_id = ? AND user_id = ?
+                """,
+                (total_stones, total_shards, cur_pity, now, gid, uid),
+            )
+
+        return {
+            "chest_id": chest_id,
+            "chest_name": str(chests_cfg[chest_id]["name"]),
+            "count": qty,
+            "raid_level": eff_raid_lv,
+            "sc_gained": final_sc,
+            "balance_after": bal_after,
+            "huyen_thiet": total_stones,
+            "manh_thien_dao": total_shards,
+            "items": all_items,
+            "cam_pity_after": cur_pity,
+        }
+
+    def admin_manage_title(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        title_id: str,
+        *,
+        action: str = "grant",
+        duration_sec: int = 0,
+    ) -> dict[str, Any]:
+        """Admin trao hoặc gỡ Danh Hiệu PvE (`do_long_gia`, `tram_yeu_gia`, ...)."""
+        tid = (title_id or "").strip()
+        if not tid:
+            raise PveError("Mã danh hiệu không được để trống.")
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
+            char_row = self._ensure_character_locked(conn, gid, uid, now)
+            try:
+                titles = json.loads(char_row["titles_json"] or "{}")
+            except Exception:
+                titles = {}
+            if action == "revoke":
+                titles.pop(tid, None)
+            else:
+                exp_ts = (now + int(duration_sec)) if int(duration_sec) > 0 else 0
+                titles[tid] = {"expires_at": exp_ts}
+            conn.execute(
+                "UPDATE pve_characters SET titles_json = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (json.dumps(titles, ensure_ascii=False), now, gid, uid),
+            )
+        return titles
 
     def admin_reset_character(self, guild_id: int | str, user_id: int | str) -> None:
         gid, uid = str(guild_id), str(user_id)

@@ -153,7 +153,7 @@ class TestPveReviewRegressions(unittest.TestCase):
 
         weapon = char_state["equipped"][0]
         item_emb = format_item_detail_embed(weapon, school_id="kiem_tu", requester=member)
-        self.assertIn("Chủ Khí", item_emb.description or "")
+        self.assertIn("Vũ Khí Chính", item_emb.description or "")
 
         # Gọi thật /pve top
         from cogs.PvE.misc import PveMisc
@@ -878,6 +878,469 @@ class TestPveReviewRegressions(unittest.TestCase):
         admin_html = (REPO_ROOT / "dashboard" / "static" / "admin" / "index.html").read_text(encoding="utf-8")
         self.assertNotIn("khi /sanyeu", admin_html)
         self.assertIn("khi /pve sanyeu", admin_html)
+
+    # --- Cập nhật cân bằng 6h Linh Lực, bảng thưởng SC mới, tên thuần Việt, UI Kho/Mặc đồ & Admin Give mở rộng ---
+
+    def test_stamina_6h_and_rebalanced_sc_rewards_table(self):
+        """Linh Lực hồi đầy 120 trong 6 tiếng (180s/LL); thưởng SC khớp chính xác bảng Lv 1/10/25/50 & Yêu Vương ×8."""
+        from pve.loot import roll_boss_loot, roll_hunt_loot
+        from pve.progression import compute_stamina, sc_hunt_base
+
+        # 1. Linh Lực mặc định: 120 * 180s = 21,600s = 6 giờ
+        self.assertEqual(config.DEFAULT_SETTINGS["PVE_CONFIG"]["stamina_regen_sec"], 180)
+        cur, ts, sec_full = compute_stamina(0, 1000, 1000)
+        self.assertEqual(cur, 0)
+        self.assertEqual(sec_full, 6 * 3600)
+        cur_after, _, sec_after = compute_stamina(0, 1000, 1000 + 6 * 3600)
+        self.assertEqual(cur_after, 120)
+        self.assertEqual(sec_after, 0)
+
+        # 2. Bảng SC 1 lượt /pve sanyeu: Lv1=24, Lv10=42, Lv25=72, Lv50=122
+        gd = get_game_data()
+        self.assertEqual(round(sc_hunt_base(1)), 24)
+        self.assertEqual(round(sc_hunt_base(10)), 42)
+        self.assertEqual(round(sc_hunt_base(25)), 72)
+        self.assertEqual(round(sc_hunt_base(50)), 122)
+
+        rng = random.Random(101)
+        for lv, expected_sc in ((1, 24), (10, 42), (25, 72), (50, 122)):
+            out = roll_hunt_loot(lv, rng, is_elite=False)
+            self.assertEqual(out.raw_sc, expected_sc)
+
+        # 3. Tỉ lệ Tinh Anh 8% (×3) -> EV mỗi lượt = 1.16× => 8 lượt ~223 / ~390 / ~668 / ~1132
+        elite_p = float(gd.monsters_cfg["elite"]["spawn_chance"])
+        elite_m = float(gd.economy["activities"]["hunt_elite"]["sc_mult"])
+        ev_mult = (1.0 - elite_p) * 1.0 + elite_p * elite_m
+        self.assertAlmostEqual(ev_mult, 1.16, places=4)
+        self.assertEqual(round(sc_hunt_base(1) * 8 * ev_mult), 223)
+        self.assertEqual(round(sc_hunt_base(10) * 8 * ev_mult), 390)
+        self.assertEqual(round(sc_hunt_base(25) * 8 * ev_mult), 668)
+
+        # 4. Đánh Yêu Vương khu (20 LL, ×8): Lv10=336, Lv50=976 (và Lv25 công thức 72*8=576)
+        b10 = roll_boss_loot(10, random.Random(202), first_clear=False)
+        b50 = roll_boss_loot(50, random.Random(202), first_clear=False)
+        self.assertEqual(b10.raw_sc, 336)
+        self.assertEqual(b50.raw_sc, 976)
+        self.assertEqual(round(sc_hunt_base(25) * float(gd.economy["activities"]["zone_boss"]["sc_mult"])), 576)
+
+    def test_pure_vietnamese_slot_and_piece_names(self):
+        """Tên 7 ô trang bị, đồ theo khu, Set và Unique chuyển sang tiếng Việt thuần."""
+        from cogs.PvE.misc import SLOT_SELECT_CHOICES
+        from cogs.PvE.phapbao import SLOT_CHOICES
+
+        gd = get_game_data()
+        expected_slots = {
+            "weapon": "Vũ Khí Chính",
+            "offhand": "Vũ Khí Phụ",
+            "helmet": "Mũ",
+            "armor": "Quần Áo",
+            "boots": "Giày",
+            "ring": "Nhẫn",
+            "necklace": "Dây Chuyền",
+        }
+        for sid, expected_name in expected_slots.items():
+            self.assertEqual(gd.slots[sid]["name"], expected_name)
+            self.assertIn(expected_name, SLOT_CHOICES)
+            self.assertIn(expected_name, SLOT_SELECT_CHOICES)
+
+        # Không còn từ Hán-Việt cũ trong tên slot & tên bộ giáp khu vực
+        for zone_map in gd.items_base["zone_armor_names"].values():
+            for name in zone_map.values():
+                for old_word in ("Quan ", "Bào ", "Hài ", "Giới Chỉ", "Bội "):
+                    self.assertNotIn(old_word, name)
+
+        for scfg in gd.sets.values():
+            for name in scfg["piece_names"].values():
+                self.assertTrue(
+                    name.startswith(("Mũ ", "Áo ", "Giày ", "Dây Chuyền ")),
+                    f"Tên mảnh Set chưa thuần Việt: {name}",
+                )
+
+    def test_inventory_and_equipment_interactive_ui_flow(self):
+        """UI /phapbao kho, /phapbao mac (không cần ID), xem chi tiết so sánh chỉ số, mặc/tháo, khóa và luyện hóa."""
+        from cogs.PvE.character import CharacterProfileView
+        from cogs.PvE.phapbao import PhapBaoInventoryView, PvePhapBao
+
+        async def _run():
+            self.pve_db.choose_initial_school(self.gid, self.uid, "kiem_tu")
+            # Tạo thêm đồ vào kho để test lọc, so sánh, mặc/tháo & luyện hóa
+            added_w = self.pve_db.admin_give_items(
+                self.gid, self.uid, rarity="cam", slot="weapon", base_type="truong_kiem", ilv=20, enhance=3, seed=11
+            )[0]
+            added_armor = self.pve_db.admin_give_items(
+                self.gid, self.uid, rarity="tim", slot="armor", ilv=15, seed=12
+            )[0]
+            junk = self.pve_db.admin_give_items(
+                self.gid, self.uid, rarity="pham", slot="boots", ilv=5, seed=13
+            )[0]
+
+            bot = MagicMock()
+            cog = PvePhapBao(bot)
+            cog.pve_db = self.pve_db
+
+            # 1. /phapbao kho mở PhapBaoInventoryView chế độ kho
+            inter_kho = _make_strict_disnake_interaction(self.gid, self.uid)
+            await cog.kho.callback(cog, inter_kho, o=None, pham=None)
+            view = inter_kho._sent_payloads[0]["view"]
+            blocked = _make_strict_disnake_interaction(self.gid, self.uid)
+            with patch("cogs.PvE.phapbao.ensure_pve_access", return_value=False), patch.object(
+                self.pve_db, "auto_equip_best"
+            ) as equip:
+                await view._on_auto_equip_best(blocked)
+                equip.assert_not_called()
+            with patch("cogs.PvE.phapbao.record_and_gate_captcha", return_value=False) as gate:
+                await view._open_enhance_for_item(blocked, added_w["id"])
+                gate.assert_awaited_once()
+                blocked.send.assert_not_called()
+            self.assertIsInstance(view, PhapBaoInventoryView)
+            self.assertEqual(view.mode, "kho")
+
+            # 2. Chọn xem món Vũ Khí Chính Cam -> hiện mục so sánh với món đang mặc
+            inter_pick = _make_strict_disnake_interaction(self.gid, self.uid)
+            inter_pick.values = [added_w["id"]]
+            await view._on_item_pick(inter_pick)
+            self.assertEqual(view.mode, "chitiet")
+            detail_emb = inter_pick.response.edit_message.await_args.kwargs["embed"]
+            self.assertTrue(
+                any(f.name == "So sánh với món đang mặc cùng ô" for f in detail_emb.fields),
+                "Thiếu bảng so sánh chỉ số với món đang mặc",
+            )
+
+            # 3. Bấm Mặc Trang Bị ngay trên UI chi tiết -> Chiến Lực tăng & trang bị đổi sang món mới
+            cp_before = view.char_state["stats"].combat_power
+            inter_eq = _make_strict_disnake_interaction(self.gid, self.uid)
+            await view._on_toggle_equip_selected(inter_eq)
+            self.assertGreater(view.char_state["stats"].combat_power, cp_before)
+            self.assertTrue(view._find_item(added_w["id"])["equipped"])
+
+            # 4. Bấm Khóa Bảo Vệ -> item được khóa
+            inter_lock = _make_strict_disnake_interaction(self.gid, self.uid)
+            await view._on_toggle_lock_selected(inter_lock)
+            self.assertTrue(view._find_item(added_w["id"])["locked"])
+
+            # 5. Chuyển sang chế độ Trang Bị Đang Mặc (7 ô) và mặc nhanh Quần Áo
+            inter_tb = _make_strict_disnake_interaction(self.gid, self.uid)
+            await view._on_mode_trangbi(inter_tb)
+            self.assertEqual(view.mode, "trangbi")
+            inter_slot = _make_strict_disnake_interaction(self.gid, self.uid)
+            inter_slot.values = ["armor"]
+            await view._on_equip_slot_select(inter_slot)
+            self.assertEqual(view.selected_slot, "armor")
+
+            inter_qeq = _make_strict_disnake_interaction(self.gid, self.uid)
+            inter_qeq.values = [added_armor["id"]]
+            await view._on_quick_equip_select(inter_qeq)
+            self.assertTrue(view._find_item(added_armor["id"])["equipped"])
+
+            # 6. Tháo ô Quần Áo bằng nút Tháo Ô Này
+            inter_un = _make_strict_disnake_interaction(self.gid, self.uid)
+            await view._on_unequip_current_slot(inter_un)
+            self.assertFalse(view._find_item(added_armor["id"])["equipped"])
+
+            # 7. Luyện Hóa món rác có xác nhận ngay trong UI
+            view.selected_item_id = junk["id"]
+            view.mode = "chitiet"
+            inter_req_dis = _make_strict_disnake_interaction(self.gid, self.uid)
+            await view._on_request_dismantle(inter_req_dis)
+            self.assertTrue(view.confirm_dismantle)
+            inter_cfm_dis = _make_strict_disnake_interaction(self.gid, self.uid)
+            confirm = view.children[0].callback
+            view.selected_item_id = added_armor["id"]
+            stale = _make_strict_disnake_interaction(self.gid, self.uid)
+            await confirm(stale)
+            stale.response.defer.assert_awaited_once()
+            view.selected_item_id = junk["id"]
+            await confirm(inter_cfm_dis)
+            self.assertEqual(view.mode, "kho")
+            self.assertIsNone(view._find_item(junk["id"]))
+
+            # 8. /phapbao mac không truyền ID -> tự mở UI bảng Mặc Đồ
+            inter_mac_ui = _make_strict_disnake_interaction(self.gid, self.uid)
+            await cog.mac.callback(cog, inter_mac_ui, id=None)
+            mac_view = inter_mac_ui._sent_payloads[0]["view"]
+            self.assertIsInstance(mac_view, PhapBaoInventoryView)
+            self.assertEqual(mac_view.mode, "trangbi")
+            mac_view.stop()
+
+            # 9. Nút "Kho & Mặc Đồ" trong /pve nhanvat mở được PhapBaoInventoryView
+            char_st = self.pve_db.get_character_state(self.gid, self.uid)
+            prof_view = CharacterProfileView(self.gid, _make_fake_member(self.uid), self.uid, char_st)
+            inter_prof = _make_strict_disnake_interaction(self.gid, self.uid)
+            inter_prof.client = bot
+            with patch("cogs.PvE.character.get_pve_db", return_value=self.pve_db):
+                await prof_view.equip_ui_btn.callback(inter_prof)
+            opened_view = inter_prof._sent_payloads[0]["view"]
+            self.assertIsInstance(opened_view, PhapBaoInventoryView)
+            self.assertEqual(opened_view.mode, "trangbi")
+            opened_view.stop()
+            prof_view.stop()
+            view.stop()
+
+        asyncio.run(_run())
+
+    def test_admin_adjusts_shared_shop_effect_across_stacks(self):
+        code = "pve_dai_hoan_dan"
+        self.pve_db.admin_give_resource(self.gid, self.uid, code, 2)
+        with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
+            duplicate = conn.execute(
+                "INSERT INTO shop_items (guild_id, name, price, effect_code, created_at) VALUES (?, 'Extra', 1, ?, 0)",
+                (self.gid, code),
+            )
+            conn.execute(
+                "INSERT INTO user_inventory (guild_id, user_id, item_id, quantity, acquired_at) VALUES (?, ?, ?, 3, 0)",
+                (self.gid, self.uid, duplicate.lastrowid),
+            )
+        for delta, expected in ((1, 6), (-4, 2), (-9, 0)):
+            state = self.pve_db.admin_give_resource(self.gid, self.uid, code, delta)
+            self.assertEqual(state["value_after"], expected)
+            self.assertEqual(state["shop_dai_hoan_dan"], expected)
+
+    def test_expanded_pve_admin_give_commands_and_audit_logs(self):
+        """Mở rộng /pve admin give (SC, Tu Vi, shop items, tầng, pity, kho) + giveitem/giveset/givechest/givetitle."""
+        from cogs.PvE.misc import PveMisc
+
+        async def _run():
+            self.pve_db.choose_initial_school(self.gid, self.uid, "kiem_tu")
+            target = _make_fake_member(self.uid, "AdminTarget")
+            bot = MagicMock()
+            misc_cog = PveMisc(bot)
+            misc_cog.pve_db = self.pve_db
+
+            with patch("cogs.PvE.misc.emit_log", new_callable=AsyncMock) as mock_log:
+                # 1. /pve admin give cho SC, Tu Vi, tầng tháp, sức chứa kho, bảo hiểm Cam và vật phẩm Shop PvE
+                for res_key, amt, expected_val in (
+                    ("sc", 5000, 5000),
+                    ("tu_vi", 12000, 12000),
+                    ("tower_floor", 9, 10),
+                    ("cam_pity", 55, 55),
+                    ("inv_cap", 20, 80),
+                    ("pve_dai_hoan_dan", 3, 3),
+                    ("pve_thien_cong_phu", 4, 4),
+                    ("pve_hoi_linh_dan", 2, 2),
+                    ("pve_chuyen_tu_dan", 1, 1),
+                ):
+                    inter = _make_strict_disnake_interaction(self.gid, self.uid)
+                    inter.author.guild_permissions = MagicMock(administrator=True)
+                    await misc_cog.admin_give.callback(misc_cog, inter, member=target, resource=res_key, amount=amt)
+                    inter.response.send_message.assert_awaited_once()
+                    st = self.pve_db.get_character_state(self.gid, self.uid)
+                    if res_key == "sc":
+                        self.assertEqual(st["wallet_balance"], expected_val)
+                    elif res_key == "tu_vi":
+                        self.assertEqual(st["level_progress"].current_exp, expected_val)
+                    elif res_key == "pve_dai_hoan_dan":
+                        self.assertEqual(st["shop_dai_hoan_dan"], expected_val)
+                    elif res_key == "pve_thien_cong_phu":
+                        self.assertEqual(st["shop_thien_cong_phu"], expected_val)
+                    elif res_key in ("pve_hoi_linh_dan", "pve_chuyen_tu_dan"):
+                        self.assertEqual(self.eco_db.count_inventory_by_effect(self.gid, self.uid, res_key), expected_val)
+                    else:
+                        self.assertEqual(st[res_key], expected_val)
+
+                # 2. /pve admin giveitem (Unique Đỏ +15)
+                inter_gi = _make_strict_disnake_interaction(self.gid, self.uid)
+                inter_gi.author.guild_permissions = MagicMock(administrator=True)
+                await misc_cog.admin_giveitem.callback(
+                    misc_cog,
+                    inter_gi,
+                    member=target,
+                    pham="do",
+                    o=None,
+                    ilv=50,
+                    cuong_hoa=15,
+                    so_luong=1,
+                    unique="khai_thien_dao",
+                    bo_set=None,
+                    loai_vu_khi=None,
+                )
+                items_now = self.pve_db.list_items(self.gid, self.uid)
+                mythics = [it for it in items_now if it.get("unique_id") == "khai_thien_dao"]
+                self.assertEqual(len(mythics), 1)
+                self.assertEqual(mythics[0]["enhance"], 15)
+                self.assertEqual(mythics[0]["ilv"], 50)
+
+                # 3. /pve admin giveset (trọn bộ 4 mảnh Viêm Ma +8)
+                inter_gs = _make_strict_disnake_interaction(self.gid, self.uid)
+                inter_gs.author.guild_permissions = MagicMock(administrator=True)
+                await misc_cog.admin_giveset.callback(
+                    misc_cog, inter_gs, member=target, bo_set="viem_ma", ilv=40, cuong_hoa=8
+                )
+                set_items = [it for it in self.pve_db.list_items(self.gid, self.uid) if it.get("set_id") == "viem_ma"]
+                self.assertEqual(len(set_items), 4)
+                self.assertEqual({it["slot"] for it in set_items}, {"helmet", "armor", "boots", "necklace"})
+                self.assertTrue(all(it["enhance"] == 8 for it in set_items))
+
+                # 4. /pve admin givechest (Thiên Đạo Bảo Rương x2)
+                bal_before_ch = self.pve_db.get_character_state(self.gid, self.uid)["wallet_balance"]
+                inter_gc = _make_strict_disnake_interaction(self.gid, self.uid)
+                inter_gc.author.guild_permissions = MagicMock(administrator=True)
+                await misc_cog.admin_givechest.callback(
+                    misc_cog, inter_gc, member=target, ruong="thien_dao", so_luong=2, cap_ruong=45
+                )
+                st_after_ch = self.pve_db.get_character_state(self.gid, self.uid)
+                self.assertGreater(st_after_ch["wallet_balance"], bal_before_ch)
+                self.assertGreaterEqual(st_after_ch["manh_thien_dao"], 2)
+
+                # 5. /pve admin givetitle (Trao & Gỡ Đồ Long Giả)
+                inter_gt = _make_strict_disnake_interaction(self.gid, self.uid)
+                inter_gt.author.guild_permissions = MagicMock(administrator=True)
+                await misc_cog.admin_givetitle.callback(
+                    misc_cog, inter_gt, member=target, danh_hieu="do_long_gia:0", thao_tac="grant"
+                )
+                self.assertIn("do_long_gia", self.pve_db.get_character_state(self.gid, self.uid)["titles"])
+
+                inter_gt2 = _make_strict_disnake_interaction(self.gid, self.uid)
+                inter_gt2.author.guild_permissions = MagicMock(administrator=True)
+                await misc_cog.admin_givetitle.callback(
+                    misc_cog, inter_gt2, member=target, danh_hieu="do_long_gia:0", thao_tac="revoke"
+                )
+                self.assertNotIn("do_long_gia", self.pve_db.get_character_state(self.gid, self.uid)["titles"])
+
+                actions_logged = {c.kwargs.get("action") for c in mock_log.await_args_list}
+                for act in (
+                    "pve_admin_give",
+                    "pve_admin_giveitem",
+                    "pve_admin_giveset",
+                    "pve_admin_givechest",
+                    "pve_admin_givetitle",
+                ):
+                    self.assertIn(act, actions_logged)
+
+        asyncio.run(_run())
+
+    def test_auto_equip_marks_only_final_drop_in_same_slot(self):
+        self.pve_db.choose_initial_school(self.gid, self.uid, "kiem_tu")
+        self.pve_db.update_character_settings(self.gid, self.uid, auto_equip="on")
+        now = int(time.time())
+        weak = generate_item(1, "pham", random.Random(10), slot="ring", now_ts=now)
+        strong = generate_item(50, "cam", random.Random(11), slot="ring", now_ts=now)
+        gid, uid = str(self.gid), str(self.uid)
+        with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
+            row = self.pve_db._ensure_character_locked(conn, gid, uid, now)
+            kept, _, _ = self.pve_db._store_or_autodismantle_items_locked(conn, gid, uid, row, [weak, strong], now)
+        for flag in ("equipped", "auto_equipped"):
+            self.assertEqual([it["id"] for it in kept if it.get(flag)], [strong["id"]])
+
+    def test_auto_equip_best_command_ui_and_on_drop_setting(self):
+        """Tự động mặc đồ tối ưu (/phapbao tumac, nút UI, 1H+Phụ vs Song Thủ, Set, và tự mặc khi nhặt đồ)."""
+        from cogs.PvE.hunt import _build_hunt_result_embed
+        from cogs.PvE.misc import PveMisc
+        from cogs.PvE.phapbao import PhapBaoInventoryView, PvePhapBao
+
+        async def _run():
+            self.pve_db.choose_initial_school(self.gid, self.uid, "kiem_tu")
+            # Tạo nhiều đồ ở các ô khác nhau, gồm cả 1 tay yếu + phụ khí và Song Thủ mạnh hơn
+            self.pve_db.admin_give_items(
+                self.gid, self.uid, rarity="luc", slot="weapon", base_type="truong_kiem", ilv=5, seed=1
+            )
+            self.pve_db.admin_give_items(
+                self.gid, self.uid, rarity="luc", slot="offhand", base_type="ho_thuan", ilv=5, seed=2
+            )
+            strong_2h = self.pve_db.admin_give_items(
+                self.gid, self.uid, rarity="cam", slot="weapon", base_type="trong_kiem", ilv=30, enhance=8, seed=3
+            )[0]
+            strong_armor = self.pve_db.admin_give_items(
+                self.gid, self.uid, rarity="cam", slot="armor", ilv=28, enhance=5, seed=4
+            )[0]
+            strong_boots = self.pve_db.admin_give_items(
+                self.gid, self.uid, rarity="tim", slot="boots", ilv=25, seed=5
+            )[0]
+            self.pve_db.admin_give_items(
+                self.gid, self.uid, rarity="pham", slot="armor", ilv=3, seed=6
+            )
+
+            bot = MagicMock()
+            pb_cog = PvePhapBao(bot)
+            pb_cog.pve_db = self.pve_db
+            misc_cog = PveMisc(bot)
+            misc_cog.pve_db = self.pve_db
+
+            # 1. /phapbao tumac -> chọn Song Thủ Cam + Áo Cam + Giày Tím, không mặc Vũ Khí Phụ vì Song Thủ mạnh hơn
+            inter_auto = _make_strict_disnake_interaction(self.gid, self.uid)
+            await pb_cog.tumac.callback(pb_cog, inter_auto, uu_tien="combat_power")
+            st1 = self.pve_db.get_character_state(self.gid, self.uid)
+            eq_ids = {it["slot"]: it["id"] for it in st1["equipped"]}
+            self.assertEqual(eq_ids.get("weapon"), strong_2h["id"])
+            self.assertNotIn("offhand", eq_ids)
+            self.assertEqual(eq_ids.get("armor"), strong_armor["id"])
+            self.assertEqual(eq_ids.get("boots"), strong_boots["id"])
+
+            # 2. Chạy lại /phapbao tumac lần 2 -> không thay đổi (idempotent)
+            res_noop = self.pve_db.auto_equip_best(self.gid, self.uid, priority="combat_power")
+            self.assertFalse(res_noop["changed"])
+
+            # 3. Thêm combo 1 tay Đỏ +15 + Vũ Khí Phụ Đỏ +15 -> Tự Động Mặc chuyển sang 1 Tay + Phụ Khí!
+            mythic_1h = self.pve_db.admin_give_items(
+                self.gid, self.uid, unique_id="hu_vo_song_kiem", ilv=50, enhance=15, seed=7
+            )[0]
+            mythic_off = self.pve_db.admin_give_items(
+                self.gid, self.uid, unique_id="tran_quoc_than_thuan", ilv=50, enhance=15, seed=8
+            )[0]
+
+            # Test bấm nút Tự Động Mặc ngay trên PhapBaoInventoryView
+            all_items = self.pve_db.list_items(self.gid, self.uid)
+            view = PhapBaoInventoryView(bot, self.gid, _make_fake_member(self.uid), st1, all_items, mode="trangbi", pve_db=self.pve_db)
+            inter_btn = _make_strict_disnake_interaction(self.gid, self.uid)
+            await view._on_auto_equip_best(inter_btn)
+            eq_after_btn = {it["slot"]: it["id"] for it in view.char_state["equipped"]}
+            self.assertEqual(eq_after_btn.get("weapon"), mythic_1h["id"])
+            self.assertEqual(eq_after_btn.get("offhand"), mythic_off["id"])
+
+            # 4. Bật chế độ "Tự mặc khi nhặt" bằng nút UI và qua /pve caidat
+            inter_tog = _make_strict_disnake_interaction(self.gid, self.uid)
+            await view._on_toggle_auto_equip_setting(inter_tog)
+            self.assertEqual(view.char_state["settings"]["auto_equip"], "on")
+            view.stop()
+
+            # 5. Khi auto_equip = "on", nhặt được món mạnh hơn (hoặc vào ô trống) sẽ tự mặc và gắn cờ auto_equipped
+            now = int(time.time())
+            new_ring = generate_item(45, "cam", random.Random(99), slot="ring", now_ts=now)
+            weak_armor = generate_item(1, "pham", random.Random(100), slot="armor", now_ts=now)
+            with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
+                char_row = self.pve_db._ensure_character_locked(conn, str(self.gid), str(self.uid), now)
+                kept, _, _ = self.pve_db._store_or_autodismantle_items_locked(
+                    conn, str(self.gid), str(self.uid), char_row, [new_ring, weak_armor], now
+                )
+            by_id = {it["id"]: it for it in kept}
+            self.assertTrue(by_id[new_ring["id"]].get("auto_equipped"))
+            self.assertTrue(by_id[new_ring["id"]].get("equipped"))
+            self.assertFalse(by_id[weak_armor["id"]].get("auto_equipped", False))
+            self.assertFalse(by_id[weak_armor["id"]].get("equipped", False))
+
+            # Kiểm tra Embed /pve sanyeu hiển thị nhãn [Đã tự mặc]
+            hunt_emb = _build_hunt_result_embed(
+                _make_fake_member(self.uid),
+                {
+                    "floor": 1,
+                    "runs_executed": 1,
+                    "wins": 1,
+                    "encounters": [{"monster_name": "Hoang Lang", "is_elite": False, "won": True, "turns": 2, "hp_pct": 100.0}],
+                    "last_hp_pct": 100.0,
+                    "stamina_spent": 5,
+                    "stamina_after": 115,
+                    "refund_pct": 50,
+                    "sc_gained": 24,
+                    "balance_after": 24,
+                    "tuvi_gained": 11,
+                    "level_after": 1,
+                    "stones_gained": 0,
+                    "kept_items": [by_id[new_ring["id"]]],
+                    "auto_dismantled": [],
+                    "auto_dust": 0,
+                    "unlocked_next_floor": False,
+                    "new_tower_floor": 1,
+                    "boss_gate_pending": False,
+                },
+            )
+            drop_field = next(f for f in hunt_emb.fields if f.name == "Pháp Bảo rơi ra")
+            self.assertIn("[Đã tự mặc]", drop_field.value)
+
+            # 6. Tắt tự mặc qua /pve caidat tu_mac:off
+            inter_cfg = _make_strict_disnake_interaction(self.gid, self.uid)
+            await misc_cog.caidat.callback(misc_cog, inter_cfg, hien_thi=None, tu_luyen_hoa=None, tu_mac="off")
+            self.assertEqual(self.pve_db.get_character_state(self.gid, self.uid)["settings"]["auto_equip"], "off")
+
+        asyncio.run(_run())
 
 
 if __name__ == "__main__":

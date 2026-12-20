@@ -9,10 +9,10 @@
       "zone": 1,
       "boss_floor": 10,
       "piece_names": {
-        "helmet": "Quan Thụ Linh",
-        "armor": "Bào Thụ Linh",
-        "boots": "Hài Thụ Linh",
-        "necklace": "Bội Thụ Linh"
+        "helmet": "Mũ Thụ Linh",
+        "armor": "Áo Thụ Linh",
+        "boots": "Giày Thụ Linh",
+        "necklace": "Dây Chuyền Thụ Linh"
       },
       "fixed_affixes": ["hp_pct", "regen"],
       "bonus_2": {
@@ -32,10 +32,10 @@
       "zone": 2,
       "boss_floor": 20,
       "piece_names": {
-        "helmet": "Quan Thạch Khôi",
-        "armor": "Bào Thạch Khôi",
-        "boots": "Hài Thạch Khôi",
-        "necklace": "Bội Thạch Khôi"
+        "helmet": "Mũ Thạch Khôi",
+        "armor": "Áo Thạch Khôi",
+        "boots": "Giày Thạch Khôi",
+        "necklace": "Dây Chuyền Thạch Khôi"
       },
       "fixed_affixes": ["def_pct", "dr"],
       "bonus_2": {
@@ -57,10 +57,10 @@
       "zone": 3,
       "boss_floor": 30,
       "piece_names": {
-        "helmet": "Quan Độc Giao",
-        "armor": "Bào Độc Giao",
-        "boots": "Hài Độc Giao",
-        "necklace": "Bội Độc Giao"
+        "helmet": "Mũ Độc Giao",
+        "armor": "Áo Độc Giao",
+        "boots": "Giày Độc Giao",
+        "necklace": "Dây Chuyền Độc Giao"
       },
       "fixed_affixes": ["crit", "cdmg"],
       "bonus_2": {
@@ -82,10 +82,10 @@
       "zone": 4,
       "boss_floor": 40,
       "piece_names": {
-        "helmet": "Quan Viêm Ma",
-        "armor": "Bào Viêm Ma",
-        "boots": "Hài Viêm Ma",
-        "necklace": "Bội Viêm Ma"
+        "helmet": "Mũ Viêm Ma",
+        "armor": "Áo Viêm Ma",
+        "boots": "Giày Viêm Ma",
+        "necklace": "Dây Chuyền Viêm Ma"
       },
       "fixed_affixes": ["atk_pct", "boss_dmg"],
       "bonus_2": {
@@ -107,10 +107,10 @@
       "zone": 5,
       "boss_floor": 50,
       "piece_names": {
-        "helmet": "Quan Hàn Long",
-        "armor": "Bào Hàn Long",
-        "boots": "Hài Hàn Long",
-        "necklace": "Bội Hàn Long"
+        "helmet": "Mũ Hàn Long",
+        "armor": "Áo Hàn Long",
+        "boots": "Giày Hàn Long",
+        "necklace": "Dây Chuyền Hàn Long"
       },
       "fixed_affixes": ["spd", "ten"],
       "bonus_2": {

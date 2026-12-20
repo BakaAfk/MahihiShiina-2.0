@@ -65,12 +65,12 @@ def create_captcha_challenge(rng: random.Random) -> CaptchaChallenge:
         fam_name = str(gd.schools[fam]["name"])
         sk_name = str(w["skill"]["name"])
         grouped.setdefault(f"weapon:{fam}", []).append(
-            (wid, str(w["name"]), f"Chủ Khí — {fam_name}", sk_name)
+            (wid, str(w["name"]), f"Vũ Khí Chính — {fam_name}", sk_name)
         )
     for oid, o in gd.offhands.items():
         sk_name = str(o["skill"]["name"])
         grouped.setdefault("offhand", []).append(
-            (oid, str(o["name"]), "Phụ Khí", sk_name)
+            (oid, str(o["name"]), "Vũ Khí Phụ", sk_name)
         )
 
     chosen_groups = rng.sample(list(grouped.keys()), 5)

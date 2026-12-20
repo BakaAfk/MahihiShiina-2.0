@@ -28,6 +28,7 @@ def _collect_categories(bot: commands.Bot) -> dict[str, list[commands.InvokableS
         "CooldownCommands": "Economy & Shop",
         "PathwayCommands": "Economy & Shop",
         "StoryCommands": "Economy & Shop",
+        "PetCommands": "Economy & Shop",
         "CultivationCommands": "Tu Luyện & Khí Vận",
         "PveCharacter": "Trấn Yêu Tháp (PvE)",
         "PvePhapBao": "Trấn Yêu Tháp (PvE)",

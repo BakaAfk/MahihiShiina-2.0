@@ -12,7 +12,12 @@ from disnake.ext import commands, tasks
 
 import config
 from utils.destiny_data import RARITY_META
-from utils.economy_db import REMINDER_COLUMNS, command_cooldown_seconds, get_economy_db
+from utils.economy_db import (
+    REMINDER_COLUMNS,
+    command_cooldown_seconds,
+    effective_command_cd_reduce_pct,
+    get_economy_db,
+)
 from utils.economy_dm import send_economy_dm
 from utils.ui import Theme, format_duration, info_embed, make_embed, send_error
 
@@ -108,18 +113,18 @@ class CooldownCommands(commands.Cog):
         now = int(time.time())
 
         cult_on = config.is_feature_enabled("cultivation", True)
-        stories_on = config.is_feature_enabled("stories", True)
-        wallet, buffs, nick_prank, cult_prof, story_mods = await asyncio.to_thread(
+        wallet, buffs, nick_prank, cult_prof, sp_bonuses = await asyncio.to_thread(
             lambda: (
                 self.db.get_wallet(gid, uid),
                 self.db.get_all_user_buffs(gid, uid),
                 self.db.get_nick_prank(gid, uid),
                 self.db.get_cultivation_profile(gid, uid) if cult_on else {},
-                self.db.get_story_modifiers(gid, uid) if stories_on else {},
+                self.db.get_story_pet_bonuses(gid, uid),
             )
         )
 
         mods = cult_prof.get("modifiers", {})
+        story_work_cd = int(sp_bonuses.get("work_cd_pct", 0))
 
         # Daily status (GMT+7 date string)
         from datetime import datetime, timedelta
@@ -134,27 +139,29 @@ class CooldownCommands(commands.Cog):
         else:
             daily_line = "**Sẵn sàng ngay**"
 
-        def _fmt_cmd_cd(last_ts: int, cd: int, red: int, story_min: int = 0) -> str:
-            next_ts = last_ts + cd
+        def _fmt_cmd_cd(last_ts: int, cd: int, red: int, *, story_red: int = 0, eff_red: int | None = None) -> str:
+            effective = red if eff_red is None else eff_red
             tags: list[str] = []
-            if story_min > 0:
-                tags.append(f"Câu Chuyện -{story_min}p")
             if red > 0:
                 tags.append(f"Khí Vận -{red}%")
+            if story_red > 0:
+                tags.append(f"Câu Chuyện -{story_red}%")
+            cap_note = f", trần -{effective}%" if (red + story_red) > effective and effective > 0 else ""
+            tag_str = f" • {' + '.join(tags)}{cap_note}" if tags else ""
+            next_ts = last_ts + cd
             if last_ts > 0 and next_ts > now:
-                tag_note = f" • {' • '.join(tags)}" if tags else ""
-                return f"Hồi lại <t:{next_ts}:R> *(còn **{format_duration(next_ts - now)}**{tag_note})*"
-            if tags:
-                return f"**Sẵn sàng ngay** *(CD: {format_duration(cd)} • {' • '.join(tags)})*"
+                return f"Hồi lại <t:{next_ts}:R> *(còn **{format_duration(next_ts - now)}**{tag_str})*"
+            if effective > 0:
+                return f"**Sẵn sàng ngay** *(CD: {format_duration(cd)}{tag_str})*"
             return "**Sẵn sàng ngay**"
 
         cooldown_lines = [f"**/daily:** {daily_line}"]
         for command, column in REMINDER_COLUMNS.items():
-            cmd_story_mods = story_mods if stories_on else None
-            cd = command_cooldown_seconds(command, mods, story_mods=cmd_story_mods)
+            s_red = story_work_cd if command == "work" else 0
+            cd = command_cooldown_seconds(command, mods, story_cd_pct=s_red)
             reduction = int(mods.get(f"{command}_cd_reduce_pct", 0))
-            story_min = int(story_mods.get("work_cd_reduce_min", 0)) if (stories_on and command == "work") else 0
-            line = _fmt_cmd_cd(wallet[column], cd, reduction, story_min)
+            eff_red = effective_command_cd_reduce_pct(command, mods, story_cd_pct=s_red)
+            line = _fmt_cmd_cd(wallet[column], cd, reduction, story_red=s_red, eff_red=eff_red)
             cooldown_lines.append(f"**/{command}:** {line}")
 
         alias_cd = max(60, int(config.get_nested("CCCD_CONFIG.alias_cooldown_sec", 7200)))

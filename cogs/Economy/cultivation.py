@@ -9,7 +9,7 @@ import disnake
 from disnake.ext import commands
 
 import config
-from utils.audit_logger import emit_log
+from utils.audit_logger import emit_log, emit_story_unlock_logs
 from utils.destiny_data import (
     ALL_DESTINIES,
     RARITY_META,
@@ -561,6 +561,12 @@ class BreakthroughChooseView(disnake.ui.View):
                 if res.get("bonus_cai_menh_phu")
                 else ""
             )
+            cult_unlocked = res.get("unlocked_stories") or ([res["unlocked_story"]] if res.get("unlocked_story") else [])
+            story_txt = "".join(
+                f"\n\n**[KÊNH TINH LƯU]** {'Thăng bậc' if u.get('is_upgrade') else 'Khai sinh'} Câu Chuyện: **{u['grade_tag']} {u['story_name']} — {u['grade_title']}**\n*{u['lore_quote']}*"
+                for u in cult_unlocked
+                if u
+            )
             slot_txt = (
                 f"**Nghịch Thiên Cải Mệnh mới:**\n{_fmt_destiny_line(destiny)}"
                 if res.get("gained_slot")
@@ -571,7 +577,7 @@ class BreakthroughChooseView(disnake.ui.View):
                 description=(
                     f"{self.user.mention} đã vượt qua thiên kiếp, chính thức bước vào cảnh giới **{realm['name']}**!\n"
                     f"Phí độ kiếp: **{fmt_coins(res['fee'])}** • Ví còn lại: **{fmt_coins(res['balance_after'])}**\n\n"
-                    f"{slot_txt}{bonus_txt}"
+                    f"{slot_txt}{bonus_txt}{story_txt}"
                 ),
                 color=int(realm["color"].lstrip("#"), 16),
                 requester=self.user,
@@ -592,6 +598,15 @@ class BreakthroughChooseView(disnake.ui.View):
                 details={"realm": realm["name"], "destiny": destiny.code, "fee": res["fee"]},
                 respect_ignore_user=False,
             )
+            if cult_unlocked:
+                await emit_story_unlock_logs(
+                    self.cog.bot,
+                    guild_id=self.guild_id,
+                    actor=self.user,
+                    channel=getattr(interaction, "channel", None),
+                    unlocked_stories=cult_unlocked,
+                    trigger_source="cultivation_breakthrough",
+                )
 
         return _cb
 

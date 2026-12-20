@@ -335,6 +335,7 @@ def format_item_detail_embed(
     *,
     school_id: str | None = None,
     requester: disnake.abc.User | None = None,
+    equipped_in_slot: dict[str, Any] | None = None,
 ) -> disnake.Embed:
     """Tạo Embed chi tiết của 1 Pháp Bảo (chỉ số chính, phẩm chất, affix, Binh Khí Kỹ, Set, Dòng Truyền Thuyết/Thiên Ấn)."""
     gd = get_game_data()
@@ -362,13 +363,13 @@ def format_item_detail_embed(
         fam_sch = gd.schools[w["family"]]
         two_txt = " • **Song Thủ (+12% Công)**" if w.get("two_handed") else ""
         aff_txt = " • **Sở trường (+8% Công)**" if school_id == w["family"] else ""
-        type_line = f"Chủ Khí — {w['name']} ({fam_sch['name']}){two_txt}{aff_txt}"
+        type_line = f"Vũ Khí Chính — {w['name']} ({fam_sch['name']}){two_txt}{aff_txt}"
         sk_cfg = w["skill"]
         eff_cd = max(1, int(sk_cfg["cd"]) - (1 if w.get("two_handed") else 0))
         skill_block = f"**{sk_cfg['name']}** *(Hồi {eff_cd} lượt)* — {sk_cfg['description']}"
     elif slot == "offhand" and base_type in gd.offhands:
         o = gd.offhands[base_type]
-        type_line = f"Phụ Khí — {o['name']}"
+        type_line = f"Vũ Khí Phụ — {o['name']}"
         sk_cfg = o["skill"]
         skill_block = f"**{sk_cfg['name']}** *(Hồi {sk_cfg['cd']} lượt)* — {sk_cfg['description']}"
 
@@ -388,6 +389,29 @@ def format_item_detail_embed(
         requester=requester,
     )
     embed.add_field(name="Chỉ số chính", value=" • ".join(main_parts) or "—", inline=False)
+
+    if equipped_in_slot is not None and str(equipped_in_slot.get("id")) != str(item.get("id")):
+        eq_mains = compute_item_main_stats(equipped_in_slot, school_id=school_id, apply_weapon_bonuses=True)
+        all_keys = list(dict.fromkeys([*mains.keys(), *eq_mains.keys()]))
+        diff_parts: list[str] = []
+        for sk in all_keys:
+            cur_v = float(mains.get(sk, 0.0))
+            eq_v = float(eq_mains.get(sk, 0.0))
+            delta = cur_v - eq_v
+            lbl = STAT_LABELS.get(sk, sk)
+            if sk in ("crit", "cdmg"):
+                sign = "+" if delta > 0 else ""
+                diff_parts.append(f"**{lbl}:** `{sign}{delta:.1f}%`" if abs(delta) >= 0.05 else f"**{lbl}:** `=0`")
+            else:
+                d_int = round(cur_v) - round(eq_v)
+                sign = "+" if d_int > 0 else ""
+                diff_parts.append(f"**{lbl}:** `{sign}{d_int:,}`" if d_int != 0 else f"**{lbl}:** `=0`")
+        embed.add_field(
+            name="So sánh với món đang mặc cùng ô",
+            value=f"Đang mặc: {format_item_label(equipped_in_slot, include_short_id=True)} *(iLv {equipped_in_slot['ilv']})*\n"
+            + (" • ".join(diff_parts) or "—"),
+            inline=False,
+        )
 
     affixes = item.get("affixes") or []
     if affixes:
@@ -508,14 +532,14 @@ def build_character_profile_embed(
         slot_name = gd.slots[slot_id]["name"]
         it = by_slot.get(slot_id)
         if slot_id == "offhand" and stats.two_handed:
-            eq_lines.append(f"`{slot_name:<8}` *(Khóa bởi vũ khí Song Thủ)*")
+            eq_lines.append(f"`{slot_name:<12}` *(Khóa bởi vũ khí Song Thủ)*")
         elif it is None:
-            eq_lines.append(f"`{slot_name:<8}` *(Trống)*")
+            eq_lines.append(f"`{slot_name:<12}` *(Trống)*")
         else:
             set_note = ""
             if it.get("set_id") and it["set_id"] in stats.set_counts:
                 set_note = f" *(Set {stats.set_counts[it['set_id']]}/4)*"
-            eq_lines.append(f"`{slot_name:<8}` {format_item_label(it, include_short_id=True)}{set_note}")
+            eq_lines.append(f"`{slot_name:<12}` {format_item_label(it, include_short_id=True)}{set_note}")
     embed.add_field(name=f"2. Pháp Bảo ({char_state['inv_count']}/{char_state['inv_cap']} kho)", value="\n".join(eq_lines), inline=False)
 
     z_id = ((char_state["tower_floor"] - 1) // 10) + 1

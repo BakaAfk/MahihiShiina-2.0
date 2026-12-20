@@ -334,12 +334,12 @@ def _check_player_low_hp_and_lethal(state: BattleState) -> bool:
             if "unique_niet_ban_ngoc_boi" in p.effect_codes:
                 p.revive_used = True
                 p.cur_hp = max(1, round(p.max_hp * 0.40))
-                state.add_log(f"Niết Bàn Ngọc Bội kích hoạt! Hồi sinh với {p.cur_hp} Sinh Lực.")
+                state.add_log(f"Dây Chuyền Niết Bàn kích hoạt! Hồi sinh với {p.cur_hp} Sinh Lực.")
                 return False
             if "unique_thach_tam_dao_bao" in p.effect_codes:
                 p.revive_used = True
                 p.cur_hp = 1
-                state.add_log("Thạch Tâm Đạo Bào kích hoạt! Giữ lại 1 Sinh Lực cuối cùng.")
+                state.add_log("Áo Thạch Tâm kích hoạt! Giữ lại 1 Sinh Lực cuối cùng.")
                 return False
         p.cur_hp = 0
         state.status = "lost"
@@ -352,7 +352,7 @@ def _check_player_low_hp_and_lethal(state: BattleState) -> bool:
     ):
         p.time_ring_used = True
         p.gauge += 1000
-        state.add_log("Thời Không Giới Chỉ bẻ cong thời gian: nhận ngay 1 lượt thêm!")
+        state.add_log("Nhẫn Thời Không bẻ cong thời gian: nhận ngay 1 lượt thêm!")
     return False
 
 
@@ -945,7 +945,7 @@ def execute_player_action(
 
     elif action == "weapon_skill":
         if not p.weapon_id or p.weapon_id not in gd.weapons:
-            raise ValueError("Bạn chưa trang bị Chủ Khí.")
+            raise ValueError("Bạn chưa trang bị Vũ Khí Chính.")
         if p.weapon_cd > 0:
             raise ValueError(f"Binh Khí Kỹ còn hồi {p.weapon_cd} lượt.")
         w_cfg = gd.weapons[p.weapon_id]
@@ -1010,7 +1010,7 @@ def execute_player_action(
 
     elif action == "offhand_skill":
         if p.two_handed or not p.offhand_id or p.offhand_id not in gd.offhands:
-            raise ValueError("Bạn không có Phụ Khí khả dụng (hoặc đang cầm vũ khí Song Thủ).")
+            raise ValueError("Bạn không có Vũ Khí Phụ khả dụng (hoặc đang cầm vũ khí Song Thủ).")
         if p.offhand_cd > 0:
             raise ValueError(f"Phụ Khí Kỹ còn hồi {p.offhand_cd} lượt.")
         o_cfg = gd.offhands[p.offhand_id]

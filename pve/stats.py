@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from pve.constants import SCHOOL_IDS, STAT_CAPS
+from pve.constants import SCHOOL_IDS, SET_SLOT_IDS, SLOT_IDS, STAT_CAPS
 from pve.data import get_game_data
 from pve.items import compute_item_main_stats, is_two_handed_weapon
 
@@ -331,3 +331,227 @@ def build_expected_player_stats(
         two_handed=two,
         combat_power=cp,
     )
+
+
+AUTO_EQUIP_PRIORITIES: tuple[str, ...] = ("combat_power", "offense", "defense", "speed")
+
+
+def _score_loadout_stats(stats: CharacterStats, priority: str) -> tuple[int, int, int]:
+    """Chấm điểm chỉ số tổng theo tiêu chí ưu tiên của Tự Động Mặc."""
+    if priority == "offense":
+        eff_dmg = round(stats.atk * (1.0 + (stats.crit / 100.0) * (stats.cdmg / 100.0 - 1.0)) * 100)
+        return (eff_dmg, stats.combat_power, stats.spd)
+    if priority == "defense":
+        ehp = round(stats.hp * 0.25 + stats.def_ * 3.0 + stats.dr * 15.0)
+        return (ehp, stats.combat_power, stats.hp)
+    if priority == "speed":
+        return (stats.spd, stats.combat_power, stats.atk)
+    return (stats.combat_power, stats.atk, stats.hp)
+
+
+def _prune_slot_candidates(
+    slot: str,
+    pool: list[dict[str, Any]],
+    level: int,
+    school_id: str | None,
+    priority: str,
+    current_eq_id: str | None,
+    *,
+    limit: int = 8,
+) -> list[dict[str, Any]]:
+    """Lọc top ứng viên tốt nhất mỗi ô (luôn giữ món đang mặc và món mạnh nhất của mỗi Bộ Set)."""
+    if len(pool) <= limit:
+        return list(pool)
+
+    scored: list[tuple[tuple[int, int, int], int, dict[str, Any]]] = []
+    for it in pool:
+        st = aggregate_character_stats(level, school_id, [it])
+        is_eq = 1 if (current_eq_id and str(it["id"]) == current_eq_id) else 0
+        scored.append((_score_loadout_stats(st, priority), is_eq, it))
+    scored.sort(key=lambda x: (x[0], x[1], int(x[2].get("ilv", 0)), int(x[2].get("enhance", 0))), reverse=True)
+
+    chosen: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+
+    def _add(it: dict[str, Any]) -> None:
+        iid = str(it["id"])
+        if iid not in seen_ids:
+            seen_ids.add(iid)
+            chosen.append(it)
+
+    for _, _, it in scored[:limit]:
+        _add(it)
+
+    if current_eq_id:
+        for it in pool:
+            if str(it["id"]) == current_eq_id:
+                _add(it)
+                break
+
+    if slot in SET_SLOT_IDS:
+        best_by_set: dict[str, dict[str, Any]] = {}
+        for _, _, it in scored:
+            sid = it.get("set_id")
+            if sid and sid not in best_by_set:
+                best_by_set[str(sid)] = it
+        for it in best_by_set.values():
+            _add(it)
+
+    return chosen
+
+
+def _optimize_mode_loadout(
+    pools: dict[str, list[dict[str, Any]]],
+    active_slots: tuple[str, ...],
+    level: int,
+    school_id: str | None,
+    priority: str,
+    current_eq_ids: dict[str, str],
+) -> tuple[dict[str, dict[str, Any]], CharacterStats]:
+    """Tối ưu bộ trang bị bằng coordinate ascent + thử ghép Bộ Set 2/4 món."""
+
+    def _eval(loadout: dict[str, dict[str, Any]]) -> tuple[tuple[int, int, int], int, CharacterStats]:
+        st = aggregate_character_stats(level, school_id, loadout)
+        keep_cnt = sum(1 for sl, it in loadout.items() if current_eq_ids.get(sl) == str(it["id"]))
+        return _score_loadout_stats(st, priority), keep_cnt, st
+
+    def _coordinate_ascent(seed_loadout: dict[str, dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], CharacterStats]:
+        cur = dict(seed_loadout)
+        best_score, best_keep, best_st = _eval(cur)
+        for _ in range(3):
+            improved = False
+            for sl in active_slots:
+                cands = pools.get(sl) or []
+                if not cands:
+                    continue
+                cur_item = cur.get(sl)
+                best_item = cur_item
+                for cand in cands:
+                    if cur_item is not None and str(cand["id"]) == str(cur_item["id"]):
+                        continue
+                    trial = dict(cur)
+                    trial[sl] = cand
+                    sc, kp, st = _eval(trial)
+                    if (sc, kp) > (best_score, best_keep):
+                        best_score, best_keep, best_st = sc, kp, st
+                        best_item = cand
+                        improved = True
+                if best_item is not None:
+                    cur[sl] = best_item
+            if not improved:
+                break
+        return cur, best_st
+
+    initial: dict[str, dict[str, Any]] = {}
+    for sl in active_slots:
+        cands = pools.get(sl) or []
+        if cands:
+            initial[sl] = cands[0]
+
+    best_loadout, best_stats = _coordinate_ascent(initial)
+    best_score, best_keep, _ = _eval(best_loadout)
+
+    # Thử ghép các Bộ Trang Phục (Set) có từ 2 mảnh trở lên để tận dụng cộng hưởng 2 món / 4 món
+    set_pieces_by_id: dict[str, dict[str, dict[str, Any]]] = {}
+    for sl in SET_SLOT_IDS:
+        if sl not in active_slots:
+            continue
+        for it in pools.get(sl) or []:
+            sid = it.get("set_id")
+            if sid and sl not in set_pieces_by_id.setdefault(str(sid), {}):
+                set_pieces_by_id[str(sid)][sl] = it
+
+    for sid, slot_map in set_pieces_by_id.items():
+        if len(slot_map) < 2:
+            continue
+        seeded = dict(best_loadout)
+        for sl, piece in slot_map.items():
+            seeded[sl] = piece
+        cand_loadout, cand_stats = _coordinate_ascent(seeded)
+        sc, kp, _ = _eval(cand_loadout)
+        if (sc, kp) > (best_score, best_keep):
+            best_loadout, best_stats = cand_loadout, cand_stats
+            best_score, best_keep = sc, kp
+
+    return best_loadout, best_stats
+
+
+def select_best_equipment(
+    level: int,
+    school_id: str | None,
+    all_items: list[dict[str, Any]],
+    *,
+    priority: str = "combat_power",
+) -> tuple[dict[str, dict[str, Any]], CharacterStats]:
+    """Chọn tổ hợp Pháp Bảo tối ưu nhất trong kho (so sánh cả 1 Tay + Vũ Khí Phụ lẫn Song Thủ & Set)."""
+    eff_prio = priority if priority in AUTO_EQUIP_PRIORITIES else "combat_power"
+    if not all_items:
+        return {}, aggregate_character_stats(level, school_id, [])
+
+    by_slot: dict[str, list[dict[str, Any]]] = {sl: [] for sl in SLOT_IDS}
+    current_eq: dict[str, dict[str, Any]] = {}
+    current_eq_ids: dict[str, str] = {}
+    for it in all_items:
+        sl = str(it["slot"])
+        if sl in by_slot:
+            by_slot[sl].append(it)
+            if it.get("equipped"):
+                current_eq[sl] = it
+                current_eq_ids[sl] = str(it["id"])
+
+    common_pools: dict[str, list[dict[str, Any]]] = {}
+    for sl in ("helmet", "armor", "boots", "ring", "necklace"):
+        common_pools[sl] = _prune_slot_candidates(
+            sl, by_slot[sl], level, school_id, eff_prio, current_eq_ids.get(sl)
+        )
+
+    one_hand_weapons = [it for it in by_slot["weapon"] if not is_two_handed_weapon(it.get("base_type"))]
+    two_hand_weapons = [it for it in by_slot["weapon"] if is_two_handed_weapon(it.get("base_type"))]
+    offhands = _prune_slot_candidates(
+        "offhand", by_slot["offhand"], level, school_id, eff_prio, current_eq_ids.get("offhand")
+    )
+
+    candidates: list[tuple[dict[str, dict[str, Any]], CharacterStats]] = []
+
+    # Phương án A: Vũ Khí Chính 1 tay (hoặc trống nếu chưa có) + Vũ Khí Phụ
+    pools_1h = dict(common_pools)
+    pools_1h["weapon"] = _prune_slot_candidates(
+        "weapon", one_hand_weapons, level, school_id, eff_prio, current_eq_ids.get("weapon"), limit=6
+    )
+    pools_1h["offhand"] = offhands
+    if one_hand_weapons or offhands or not two_hand_weapons:
+        candidates.append(
+            _optimize_mode_loadout(pools_1h, SLOT_IDS, level, school_id, eff_prio, current_eq_ids)
+        )
+
+    # Phương án B: Vũ Khí Chính Song Thủ (khóa ô Vũ Khí Phụ)
+    if two_hand_weapons:
+        pools_2h = dict(common_pools)
+        pools_2h["weapon"] = _prune_slot_candidates(
+            "weapon", two_hand_weapons, level, school_id, eff_prio, current_eq_ids.get("weapon"), limit=6
+        )
+        active_2h = ("weapon", "helmet", "armor", "boots", "ring", "necklace")
+        candidates.append(
+            _optimize_mode_loadout(pools_2h, active_2h, level, school_id, eff_prio, current_eq_ids)
+        )
+
+    best_loadout: dict[str, dict[str, Any]] = {}
+    best_stats = aggregate_character_stats(level, school_id, [])
+    best_key = (_score_loadout_stats(best_stats, eff_prio), -1)
+
+    for loadout, st in candidates:
+        keep_cnt = sum(1 for sl, it in loadout.items() if current_eq_ids.get(sl) == str(it["id"]))
+        key = (_score_loadout_stats(st, eff_prio), keep_cnt)
+        if key > best_key:
+            best_key = key
+            best_loadout = loadout
+            best_stats = st
+
+    # Không hạ điểm ưu tiên chỉ để lấp thêm ô trống.
+    cur_stats = aggregate_character_stats(level, school_id, current_eq)
+    cur_score = _score_loadout_stats(cur_stats, eff_prio)
+    best_score = _score_loadout_stats(best_stats, eff_prio)
+    if cur_score > best_score or (cur_score == best_score and len(current_eq) >= len(best_loadout)):
+        return current_eq, cur_stats
+
+    return best_loadout, best_stats

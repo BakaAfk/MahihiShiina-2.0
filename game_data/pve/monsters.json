@@ -7,7 +7,7 @@
     "cdmg": 150
   },
   "elite": {
-    "spawn_chance": 0.05,
+    "spawn_chance": 0.08,
     "hp_mult": 2.0,
     "atk_mult": 1.3,
     "def_mult": 1.0,
