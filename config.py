@@ -8,6 +8,12 @@ from pathlib import Path
 import threading
 from typing import Any
 
+from utils.auto_reply import (
+    MAX_AUTO_REPLY_RULES,
+    normalize_auto_reply_rules,
+    serialize_auto_reply_rules_web,
+)
+
 
 CONFIG_FILE = Path(__file__).resolve().parent / "server_config.json"
 _BASE_DIR = Path(__file__).resolve().parent
@@ -63,6 +69,12 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "pve_tower": True,
         "stories": True,
         "pets": True,
+        "auto_reply": True,
+    },
+    "AUTO_REPLY_CONFIG": {
+        "default_cooldown_sec": 5,
+        "ignored_channel_ids": [],
+        "rules": [],
     },
     "STORY_CONFIG": {
         "daily_probability_limit": 100,
@@ -319,6 +331,11 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "FEATURE_FLAGS.pve_tower": {"type": "bool"},
     "FEATURE_FLAGS.stories": {"type": "bool"},
     "FEATURE_FLAGS.pets": {"type": "bool"},
+    "FEATURE_FLAGS.auto_reply": {"type": "bool"},
+    # Auto-Reply / Trigger Rules
+    "AUTO_REPLY_CONFIG.default_cooldown_sec": {"type": "int", "min": 0, "max": 86400},
+    "AUTO_REPLY_CONFIG.ignored_channel_ids": {"type": "id_list"},
+    "AUTO_REPLY_CONFIG.rules": {"type": "auto_reply_rules", "max_items": MAX_AUTO_REPLY_RULES},
     # ORV Stories & Companion Pets
     "STORY_CONFIG.daily_probability_limit": {"type": "int", "min": 10, "max": 1000},
     "STORY_CONFIG.min_casino_bet": {"type": "int", "min": 10, "max": 1000000},
@@ -605,6 +622,8 @@ def validate_setting_value(dotted_key: str, value: Any) -> Any:
         if "max_len" in rule and len(sv) > rule["max_len"]:
             raise ValueError(f"'{dotted_key}' không vượt quá {rule['max_len']} ký tự.")
         return sv
+    if kind == "auto_reply_rules":
+        return normalize_auto_reply_rules(value, max_items=int(rule.get("max_items", MAX_AUTO_REPLY_RULES)))
 
     raise ValueError(f"Kiểu cấu hình chưa hỗ trợ: {kind}")
 
@@ -864,7 +883,7 @@ def get_web_safe_config(source: dict[str, Any] | None = None) -> dict[str, Any]:
     )
     for dotted_key, rule in CONFIG_VALIDATION_RULES.items():
         kind = rule.get("type")
-        if kind not in ("id", "id_list"):
+        if kind not in ("id", "id_list", "auto_reply_rules"):
             continue
         parts = dotted_key.split(".")
         cur: Any = data
@@ -879,8 +898,10 @@ def get_web_safe_config(source: dict[str, Any] | None = None) -> dict[str, Any]:
         val = cur[leaf]
         if kind == "id":
             cur[leaf] = str(val or 0)
-        else:
+        elif kind == "id_list":
             cur[leaf] = [str(x) for x in (val or []) if x]
+        else:
+            cur[leaf] = serialize_auto_reply_rules_web(val)
     return data
 
 

@@ -15,8 +15,14 @@ import disnake
 from disnake.ext import commands
 
 import config
+from cogs.Moderation.say import parse_reply_target
 from dashboard.admin_auth import AdminAuthManager, OAUTH_STATE_COOKIE_NAME, get_admin_auth
 from utils.audit_logger import emit_log
+from utils.auto_reply import (
+    normalize_auto_reply_rule,
+    serialize_auto_reply_rule_web,
+    serialize_auto_reply_rules_web,
+)
 from utils.economy_db import EconomyDB, EconomyError, get_economy_db
 from utils.log_db import LogDB, get_log_db
 
@@ -424,11 +430,21 @@ def register_admin_routes(
                 db=l_db,
             )
 
+        def _web_serialize_change(key: str, val: Any) -> Any:
+            kind = config.CONFIG_VALIDATION_RULES.get(key, {}).get("type")
+            if kind == "id":
+                return str(val)
+            if kind == "id_list" and isinstance(val, list):
+                return [str(x) for x in val]
+            if kind == "auto_reply_rules" and isinstance(val, list):
+                return serialize_auto_reply_rules_web(val)
+            return val
+
         web_changes = [
             {
                 "key": c["key"],
-                "old": [str(x) for x in c["old"]] if isinstance(c["old"], list) and config.CONFIG_VALIDATION_RULES.get(c["key"], {}).get("type") == "id_list" else (str(c["old"]) if config.CONFIG_VALIDATION_RULES.get(c["key"], {}).get("type") == "id" else c["old"]),
-                "new": [str(x) for x in c["new"]] if isinstance(c["new"], list) and config.CONFIG_VALIDATION_RULES.get(c["key"], {}).get("type") == "id_list" else (str(c["new"]) if config.CONFIG_VALIDATION_RULES.get(c["key"], {}).get("type") == "id" else c["new"]),
+                "old": _web_serialize_change(c["key"], c["old"]),
+                "new": _web_serialize_change(c["key"], c["new"]),
             }
             for c in changes
         ]
@@ -823,6 +839,260 @@ def register_admin_routes(
             )
         return web.json_response({"ok": True, "added_count": added})
 
+    # --- Auto-Reply Rules CRUD & Admin Say API ---
+
+    def _auto_reply_snapshot() -> dict[str, Any]:
+        ar_cfg = config.get_setting("AUTO_REPLY_CONFIG", {}) or {}
+        return {
+            "enabled": config.is_feature_enabled("auto_reply", True),
+            "default_cooldown_sec": int(ar_cfg.get("default_cooldown_sec", 5)),
+            "ignored_channel_ids": [str(x) for x in (ar_cfg.get("ignored_channel_ids") or []) if x],
+            "rules": serialize_auto_reply_rules_web(ar_cfg.get("rules") or []),
+        }
+
+    async def handle_auto_reply_list(request: web.Request) -> web.Response:
+        await auth_mgr.require_admin(request)
+        return web.json_response(_auto_reply_snapshot(), headers={"Cache-Control": "no-store"})
+
+    async def handle_auto_reply_create(request: web.Request) -> web.Response:
+        session = await auth_mgr.require_admin(request, check_csrf=True)
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"error": "Payload JSON không hợp lệ."}, status=400)
+        if not isinstance(body, dict):
+            return web.json_response({"error": "Payload phải là JSON object."}, status=400)
+
+        current_rules = list(config.get_nested("AUTO_REPLY_CONFIG.rules", []) or [])
+        existing_ids = {str(r.get("id", "")) for r in current_rules if isinstance(r, dict)}
+        try:
+            new_rule = normalize_auto_reply_rule(body, existing_ids=existing_ids)
+            if new_rule["id"] in existing_ids:
+                raise ValueError(f"Mã quy tắc '{new_rule['id']}' đã tồn tại.")
+            updated_rules = current_rules + [new_rule]
+            config.set_nested("AUTO_REPLY_CONFIG.rules", updated_rules)
+        except ValueError as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+
+        await emit_log(
+            bot,
+            guild_id=_guild_id(),
+            category="config",
+            action="auto_reply_create_web",
+            level="info",
+            source="web",
+            actor_id=session["user_id"],
+            actor_name=session["display_name"],
+            title=f"Thêm quy tắc Auto-Reply ({new_rule['id']})",
+            summary=f"{session['display_name']} đã thêm quy tắc '{new_rule['name'] or new_rule['trigger'] or new_rule['action_type']}'.",
+            details={"rule": serialize_auto_reply_rule_web(new_rule)},
+            send_to_discord=False,
+            respect_ignore_user=False,
+            db=l_db,
+        )
+        snap = _auto_reply_snapshot()
+        return web.json_response(
+            {"ok": True, "rule": serialize_auto_reply_rule_web(new_rule), **snap},
+            status=201,
+        )
+
+    async def handle_auto_reply_update(request: web.Request) -> web.Response:
+        session = await auth_mgr.require_admin(request, check_csrf=True)
+        rule_id = (request.match_info.get("rule_id") or "").strip()
+        if not rule_id:
+            return web.json_response({"error": "Thiếu mã quy tắc."}, status=400)
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"error": "Payload JSON không hợp lệ."}, status=400)
+        if not isinstance(body, dict):
+            return web.json_response({"error": "Payload phải là JSON object."}, status=400)
+
+        current_rules = list(config.get_nested("AUTO_REPLY_CONFIG.rules", []) or [])
+        target_idx = next(
+            (i for i, r in enumerate(current_rules) if isinstance(r, dict) and str(r.get("id")) == rule_id),
+            None,
+        )
+        if target_idx is None:
+            return web.json_response({"error": f"Không tìm thấy quy tắc '{rule_id}'."}, status=404)
+
+        old_rule = dict(current_rules[target_idx])
+        merged = dict(old_rule)
+        merged.update(body)
+        merged["id"] = rule_id
+
+        try:
+            updated_rule = normalize_auto_reply_rule(merged, fallback_id=rule_id)
+            updated_rules = list(current_rules)
+            updated_rules[target_idx] = updated_rule
+            config.set_nested("AUTO_REPLY_CONFIG.rules", updated_rules)
+        except ValueError as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+
+        await emit_log(
+            bot,
+            guild_id=_guild_id(),
+            category="config",
+            action="auto_reply_update_web",
+            level="info",
+            source="web",
+            actor_id=session["user_id"],
+            actor_name=session["display_name"],
+            title=f"Cập nhật quy tắc Auto-Reply ({rule_id})",
+            summary=f"{session['display_name']} đã cập nhật quy tắc '{updated_rule['name'] or updated_rule['trigger'] or updated_rule['action_type']}'.",
+            details={
+                "old": serialize_auto_reply_rule_web(old_rule),
+                "new": serialize_auto_reply_rule_web(updated_rule),
+            },
+            send_to_discord=False,
+            respect_ignore_user=False,
+            db=l_db,
+        )
+        snap = _auto_reply_snapshot()
+        return web.json_response({"ok": True, "rule": serialize_auto_reply_rule_web(updated_rule), **snap})
+
+    async def handle_auto_reply_delete(request: web.Request) -> web.Response:
+        session = await auth_mgr.require_admin(request, check_csrf=True)
+        rule_id = (request.match_info.get("rule_id") or "").strip()
+        if not rule_id:
+            return web.json_response({"error": "Thiếu mã quy tắc."}, status=400)
+
+        current_rules = list(config.get_nested("AUTO_REPLY_CONFIG.rules", []) or [])
+        deleted_rule = next(
+            (r for r in current_rules if isinstance(r, dict) and str(r.get("id")) == rule_id),
+            None,
+        )
+        if deleted_rule is None:
+            return web.json_response({"error": f"Không tìm thấy quy tắc '{rule_id}'."}, status=404)
+
+        updated_rules = [r for r in current_rules if not (isinstance(r, dict) and str(r.get("id")) == rule_id)]
+        config.set_nested("AUTO_REPLY_CONFIG.rules", updated_rules)
+
+        await emit_log(
+            bot,
+            guild_id=_guild_id(),
+            category="config",
+            action="auto_reply_delete_web",
+            level="warn",
+            source="web",
+            actor_id=session["user_id"],
+            actor_name=session["display_name"],
+            title=f"Xóa quy tắc Auto-Reply ({rule_id})",
+            summary=f"{session['display_name']} đã xóa quy tắc '{deleted_rule.get('name') or deleted_rule.get('trigger') or rule_id}'.",
+            details={"deleted": serialize_auto_reply_rule_web(deleted_rule)},
+            send_to_discord=False,
+            respect_ignore_user=False,
+            db=l_db,
+        )
+        return web.json_response({"ok": True, **_auto_reply_snapshot()})
+
+    async def handle_admin_say(request: web.Request) -> web.Response:
+        session = await auth_mgr.require_admin(request, check_csrf=True)
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"error": "Payload JSON không hợp lệ."}, status=400)
+        if not isinstance(body, dict):
+            return web.json_response({"error": "Payload phải là JSON object."}, status=400)
+
+        channel_id_raw = str(body.get("channel_id") or "").strip()
+        content = str(body.get("message") or "").strip()
+        reply_to_raw = str(body.get("reply_to") or "").strip()
+        allow_mentions = bool(body.get("allow_mentions", False))
+
+        if not content:
+            return web.json_response({"error": "Nội dung tin nhắn không được để trống."}, status=400)
+        if len(content) > 2000:
+            return web.json_response({"error": "Nội dung tin nhắn vượt quá 2000 ký tự."}, status=400)
+
+        try:
+            link_ch_id, reply_msg_id = parse_reply_target(reply_to_raw)
+        except ValueError as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+
+        if not channel_id_raw or channel_id_raw == "0":
+            if link_ch_id is not None:
+                channel_id = link_ch_id
+            else:
+                return web.json_response({"error": "Vui lòng chọn kênh muốn gửi tin nhắn."}, status=400)
+        elif channel_id_raw.isdigit():
+            channel_id = int(channel_id_raw)
+        else:
+            return web.json_response({"error": "Channel ID không hợp lệ."}, status=400)
+
+        if link_ch_id is not None and link_ch_id != channel_id:
+            return web.json_response(
+                {"error": "Link tin nhắn reply_to không khớp với kênh đã chọn."},
+                status=400,
+            )
+
+        guild = _get_guild()
+        if guild is None:
+            return web.json_response({"error": "Bot chưa kết nối server Discord."}, status=503)
+
+        resolver = getattr(guild, "get_channel_or_thread", None)
+        target_channel = resolver(channel_id) if callable(resolver) else guild.get_channel(channel_id)
+        if target_channel is None or not hasattr(target_channel, "send"):
+            return web.json_response({"error": "Không tìm thấy kênh văn bản hợp lệ trong server."}, status=404)
+        if config.is_log_exempt_channel(channel_id):
+            return web.json_response({"error": "Không thể gửi vào kênh này từ Web Dashboard."}, status=403)
+
+        allowed_mentions = (
+            disnake.AllowedMentions.all()
+            if allow_mentions
+            else disnake.AllowedMentions(everyone=False, roles=False, users=True, replied_user=True)
+        )
+        send_kwargs: dict[str, Any] = {
+            "content": content,
+            "allowed_mentions": allowed_mentions,
+        }
+        if reply_msg_id is not None:
+            send_kwargs["reference"] = disnake.MessageReference(
+                message_id=reply_msg_id,
+                channel_id=channel_id,
+                guild_id=guild.id,
+                fail_if_not_exists=False,
+            )
+
+        try:
+            sent = await target_channel.send(**send_kwargs)
+        except disnake.Forbidden:
+            return web.json_response({"error": "Bot không có quyền gửi tin nhắn tại kênh đã chọn."}, status=403)
+        except Exception as exc:
+            return web.json_response({"error": f"Không thể gửi tin nhắn: {exc}"}, status=500)
+
+        await emit_log(
+            bot,
+            guild_id=_guild_id(),
+            category="moderation",
+            action="admin_say_web",
+            level="info",
+            source="web",
+            actor_id=session["user_id"],
+            actor_name=session["display_name"],
+            channel=target_channel,
+            title="Bot nói thay Admin (Web Dashboard)",
+            summary=f"{session['display_name']} cho bot gửi tin tại #{getattr(target_channel, 'name', channel_id)}.",
+            details={
+                "content": content[:500],
+                "reply_to_message_id": str(reply_msg_id) if reply_msg_id else None,
+                "allow_mentions": allow_mentions,
+                "sent_message_id": str(getattr(sent, "id", "")),
+                "jump_url": getattr(sent, "jump_url", None),
+            },
+            send_to_discord=False,
+            respect_ignore_user=False,
+            db=l_db,
+        )
+        return web.json_response(
+            {
+                "ok": True,
+                "channel_id": str(channel_id),
+                "message_id": str(getattr(sent, "id", "")),
+                "jump_url": getattr(sent, "jump_url", None),
+            }
+        )
+
     # --- Register Routes ---
     app.router.add_get("/admin", handle_admin_index)
     app.router.add_get("/admin/", handle_admin_index)
@@ -853,3 +1123,10 @@ def register_admin_routes(
     app.router.add_patch("/api/admin/economy/shop/{item_id}", handle_shop_update)
     app.router.add_put("/api/admin/economy/shop/{item_id}", handle_shop_update)
     app.router.add_delete("/api/admin/economy/shop/{item_id}", handle_shop_delete)
+
+    app.router.add_get("/api/admin/auto-replies", handle_auto_reply_list)
+    app.router.add_post("/api/admin/auto-replies", handle_auto_reply_create)
+    app.router.add_patch("/api/admin/auto-replies/{rule_id}", handle_auto_reply_update)
+    app.router.add_put("/api/admin/auto-replies/{rule_id}", handle_auto_reply_update)
+    app.router.add_delete("/api/admin/auto-replies/{rule_id}", handle_auto_reply_delete)
+    app.router.add_post("/api/admin/say", handle_admin_say)

@@ -737,6 +737,7 @@ class ServerConfig(commands.Cog):
                 "PET_CONFIG",
                 "CCCD_CONFIG",
                 "CASINO_CONFIG",
+                "AUTO_REPLY_CONFIG",
                 "LOGGING_CONFIG",
                 "FEATURE_FLAGS",
             ],

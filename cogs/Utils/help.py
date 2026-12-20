@@ -16,6 +16,7 @@ def _collect_categories(bot: commands.Bot) -> dict[str, list[commands.InvokableS
         "MuteCommands": "Moderation",
         "Clear": "Moderation",
         "Communication": "Moderation",
+        "SayCommands": "Moderation",
         "ModmailCommands": "Modmail",
         "AFK": "AFK",
         "TowerOfKarma": "Casino (PvE & PvP)",

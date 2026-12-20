@@ -85,6 +85,7 @@
 
       <nav class="nav-tabs" role="tablist">
         <button type="button" class="tab-btn active" data-tab="config">Cấu hình Bot</button>
+        <button type="button" class="tab-btn" data-tab="autoreply">Tự động &amp; Nói thay</button>
         <button type="button" class="tab-btn" data-tab="logs">Logs &amp; Audit</button>
         <button type="button" class="tab-btn" data-tab="economy">Economy &amp; Shop</button>
         <a class="tab-btn tab-link" href="/maimai">maimai B50 Hub ↗</a>
@@ -108,6 +109,7 @@
             <option value="PET_CONFIG">Reset: Companion Pets (/pet)</option>
             <option value="CCCD_CONFIG">Reset: ID Pawn / Steal</option>
             <option value="CASINO_CONFIG">Reset: Casino</option>
+            <option value="AUTO_REPLY_CONFIG">Reset: Tự động trả lời (Auto-Reply)</option>
             <option value="LOGGING_CONFIG">Reset: Logging</option>
             <option value="FEATURE_FLAGS">Reset: Feature Flags</option>
             <option value="all">Reset: Toàn bộ cấu hình</option>
@@ -812,7 +814,216 @@
       </div>
     </main>
 
-    <!-- TAB 2: LOGS & AUDIT -->
+    <!-- TAB 2: AUTO-REPLY & ADMIN SAY -->
+    <main class="tab-panel" id="tab-autoreply">
+      <div class="config-grid">
+        <!-- Admin Say Panel -->
+        <section class="panel-card">
+          <div class="panel-head">
+            <h3>Bot nói thay Admin (<code>/say</code>)</h3>
+            <p class="muted">Gửi tin nhắn trực tiếp dưới danh nghĩa bot vào bất kỳ kênh nào (hoặc dùng lệnh <code>/say</code> ngay trong Discord).</p>
+          </div>
+          <form id="adminSayForm" class="stack-form">
+            <div class="form-grid-2">
+              <label class="field">
+                <span>Kênh gửi tin nhắn</span>
+                <select id="sayChannelSelect" class="input-select" required></select>
+              </label>
+              <label class="field">
+                <span>Reply tin nhắn (ID hoặc Link — tùy chọn)</span>
+                <input type="text" id="sayReplyToInput" class="input-text" placeholder="123456789012345678 hoặc https://discord.com/channels/..." />
+              </label>
+            </div>
+            <label class="field">
+              <span>Nội dung bot sẽ nói (tối đa 2000 ký tự)</span>
+              <textarea id="sayMessageInput" rows="3" maxlength="2000" class="input-textarea" placeholder="Nhập nội dung muốn bot gửi..." required></textarea>
+            </label>
+            <label class="switch-row">
+              <span>Cho phép ping <code>@everyone</code> / <code>@here</code> / Role</span>
+              <input type="checkbox" id="sayAllowMentions" />
+            </label>
+            <div class="toolbar-actions">
+              <button type="submit" class="btn btn-primary" id="saySubmitBtn">Gửi tin nhắn qua Bot</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- Auto-Reply Global Settings -->
+        <section class="panel-card">
+          <div class="panel-head">
+            <h3>Cài đặt chung Auto-Reply</h3>
+            <p class="muted">Bật/tắt toàn bộ hệ thống tự động trả lời theo hành động, đặt cooldown mặc định và chọn kênh bỏ qua.</p>
+          </div>
+          <div class="stack-form">
+            <label class="switch-row">
+              <span>Bật hệ thống Tự động trả lời (Auto-Reply)</span>
+              <input type="checkbox" id="arGlobalEnabled" />
+            </label>
+            <label class="field">
+              <span>Cooldown mặc định giữa 2 lần kích hoạt (giây)</span>
+              <input type="number" id="arDefaultCooldown" min="0" max="86400" value="5" class="input-text" />
+            </label>
+            <div>
+              <div class="sub-divider" style="margin-top: 4px;">Kênh bỏ qua Auto-Reply toàn cục</div>
+              <div class="multi-check-grid" id="arGlobalIgnoredChannels"></div>
+            </div>
+            <div class="toolbar-actions">
+              <button type="button" class="btn btn-primary" id="arSaveGlobalBtn">Lưu cài đặt chung</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Create / Edit Rule Form -->
+      <section class="panel-card">
+        <div class="section-toolbar" style="margin-bottom: 12px;">
+          <div class="panel-head" style="margin-bottom: 0;">
+            <h3 id="arFormTitle">Thêm quy tắc Tự động trả lời</h3>
+            <p class="muted">Ví dụ: khi thành viên gửi tin nhắn <code>implement chưa b</code> → bot tự reply <code>implement con me m</code>.</p>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="arCancelEditBtn" hidden>Hủy chỉnh sửa</button>
+        </div>
+
+        <form id="arRuleForm" class="stack-form">
+          <input type="hidden" id="arEditingId" value="" />
+          <div class="form-grid-3">
+            <label class="field">
+              <span>Tên quy tắc (tùy chọn)</span>
+              <input type="text" id="arNameInput" maxlength="80" class="input-text" placeholder="VD: Nhắc implement" />
+            </label>
+            <label class="field">
+              <span>Hành động kích hoạt</span>
+              <select id="arActionType" class="input-select">
+                <option value="message">Thành viên gửi tin nhắn</option>
+                <option value="reaction">Thành viên thả Reaction</option>
+                <option value="member_join">Thành viên vào Server</option>
+                <option value="voice_join">Thành viên vào kênh Voice</option>
+              </select>
+            </label>
+            <label class="field" id="arMatchModeField">
+              <span>Kiểu so khớp tin nhắn</span>
+              <select id="arMatchMode" class="input-select">
+                <option value="contains">Chứa cụm từ (Contains)</option>
+                <option value="exact">Khớp chính xác cả tin (Exact)</option>
+                <option value="word">Khớp nguyên từ / cụm từ (Word)</option>
+                <option value="starts_with">Bắt đầu bằng (Starts With)</option>
+                <option value="ends_with">Kết thúc bằng (Ends With)</option>
+                <option value="regex">Biểu thức chính quy (Regex)</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="form-grid-2">
+            <label class="field" id="arTriggerField">
+              <span id="arTriggerLabel">Từ khóa / Cụm từ kích hoạt</span>
+              <input type="text" id="arTriggerInput" maxlength="200" class="input-text" placeholder="VD: implement chưa b" />
+            </label>
+            <label class="field">
+              <span>Kiểu phản hồi của Bot</span>
+              <select id="arReplyMode" class="input-select">
+                <option value="reply">Reply trực tiếp tin nhắn</option>
+                <option value="send">Gửi tin nhắn mới trong kênh</option>
+                <option value="react">Thả Emoji vào tin nhắn</option>
+                <option value="dm">Nhắn riêng (DM) thành viên</option>
+              </select>
+            </label>
+          </div>
+
+          <label class="field">
+            <span>Nội dung Bot trả lời <small class="muted">(Hỗ trợ biến: <code>{user}</code>, <code>{display_name}</code>, <code>{username}</code>, <code>{channel}</code>)</small></span>
+            <textarea id="arResponseInput" rows="2" maxlength="1900" class="input-textarea" placeholder="VD: implement con me m" required></textarea>
+          </label>
+
+          <div class="form-grid-3">
+            <label class="field">
+              <span>Cooldown riêng (giây, 0 = không chờ)</span>
+              <input type="number" id="arCooldownInput" min="0" max="86400" value="5" class="input-text" />
+            </label>
+            <label class="field">
+              <span>Tỉ lệ kích hoạt (1–100%)</span>
+              <input type="number" id="arChanceInput" min="1" max="100" value="100" class="input-text" />
+            </label>
+            <label class="switch-row" style="align-self: end;">
+              <span>Kích hoạt quy tắc ngay</span>
+              <input type="checkbox" id="arEnabledInput" checked />
+            </label>
+          </div>
+
+          <div class="ar-options-row">
+            <label class="inline-check" id="arMentionWrap">
+              <input type="checkbox" id="arMentionAuthor" checked />
+              <span>Ping người gửi khi Reply</span>
+            </label>
+            <label class="inline-check" id="arCaseWrap">
+              <input type="checkbox" id="arCaseSensitive" />
+              <span>Phân biệt HOA / thường</span>
+            </label>
+            <label class="inline-check" id="arAccentWrap">
+              <input type="checkbox" id="arIgnoreAccents" />
+              <span>Bỏ dấu tiếng Việt (<code>chưa</code> = <code>chua</code>)</span>
+            </label>
+          </div>
+
+          <details class="ar-advanced">
+            <summary>Bộ lọc phạm vi nâng cao (Kênh · Thành viên · Role — để trống = áp dụng toàn server)</summary>
+            <div class="ar-advanced-body">
+              <div>
+                <div class="sub-divider" style="margin-top: 6px;">Chỉ áp dụng ở các kênh đã chọn (với Vào Server / Voice, kênh văn bản đầu tiên là kênh bot gửi tin)</div>
+                <div class="multi-check-grid" id="arRuleChannelsPicker"></div>
+              </div>
+              <div class="form-grid-2">
+                <label class="field">
+                  <span>Thêm nhanh thành viên vào bộ lọc</span>
+                  <select id="arMemberQuickAdd" class="input-select"></select>
+                </label>
+                <label class="field">
+                  <span>Danh sách User ID áp dụng (phân cách bởi dấu phẩy)</span>
+                  <input type="text" id="arUserIdsInput" class="input-text" placeholder="Để trống = mọi thành viên" />
+                </label>
+              </div>
+              <div>
+                <div class="sub-divider" style="margin-top: 4px;">Chỉ áp dụng với thành viên có Role đã chọn</div>
+                <div class="multi-check-grid" id="arRuleRolesPicker"></div>
+              </div>
+            </div>
+          </details>
+
+          <div class="toolbar-actions">
+            <button type="submit" class="btn btn-primary" id="arSubmitBtn">Thêm quy tắc</button>
+            <button type="button" class="btn btn-secondary" id="arResetFormBtn">Làm mới form</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Rules Table -->
+      <section class="panel-card">
+        <div class="section-toolbar" style="margin-bottom: 12px;">
+          <div class="panel-head" style="margin-bottom: 0;">
+            <h3>Danh sách quy tắc Auto-Reply <span class="pill pill-blue" id="arCountBadge">0 quy tắc</span></h3>
+            <p class="muted">Quy tắc được kiểm tra từ trên xuống dưới; mỗi sự kiện sẽ khớp quy tắc hợp lệ đầu tiên.</p>
+          </div>
+          <input type="search" id="arSearchInput" class="input-text" style="max-width: 280px;" placeholder="Tìm tên, từ khóa, câu trả lời..." />
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th style="width: 58px;">Bật</th>
+                <th>Quy tắc &amp; Hành động</th>
+                <th>Kích hoạt → Phản hồi</th>
+                <th>Phạm vi &amp; Tham số</th>
+                <th style="width: 136px;">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="arRulesTableBody">
+              <tr><td colspan="5" class="empty-cell">Chưa có quy tắc Auto-Reply nào.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <!-- TAB 3: LOGS & AUDIT -->
     <main class="tab-panel" id="tab-logs">
       <section class="kpi-grid">
         <article class="kpi-card">
