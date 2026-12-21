@@ -32,7 +32,7 @@
   const FEATURE_LABELS = {
     economy: "Hệ thống Economy (Activity Rewards & Ví)",
     cultivation: "Tu Luyện & Khí Vận (/khivan)",
-    stories: "Hệ thống Câu Chuyện ORV & Chòm Sao (/story)",
+    stories: "Hệ thống Câu Chuyện ẩn (ORV /story)",
     pets: "Hệ thống Linh Thú Đồng Hành (/pet)",
     casino_pve: "Casino PvE (Blackjack, Slots, Tài Xỉu, Mines...)",
     casino_pvp: "Casino PvP (/tok, Duel, Russian Roulette, Tài Xỉu Pot)",

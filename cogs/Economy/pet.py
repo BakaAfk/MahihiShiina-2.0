@@ -10,7 +10,7 @@ import disnake
 from disnake.ext import commands
 
 import config
-from utils.audit_logger import emit_log, emit_story_unlock_logs
+from utils.audit_logger import emit_log
 from utils.economy_db import (
     EconomyError,
     InsufficientFundsError,
@@ -85,21 +85,6 @@ def format_pet_effect_line(archetype: str, fx: dict[str, Any], *, compact: bool 
             return f"`+{fx['exp_pct']}%` Tu Vi, `{dig_pct}%` +2% Tiêu Hóa"
         return f"`+{fx['exp_pct']}%` Tu Vi nhận được & `{dig_pct}%` cơ hội cộng thêm `+2%` Tiêu Hóa khi `/work`"
     return ""
-
-
-def _format_unlocked_stories_banner(unlocked_stories: list[dict[str, Any]] | None) -> str:
-    if not unlocked_stories:
-        return ""
-    blocks: list[str] = []
-    for unl in unlocked_stories:
-        if not unl:
-            continue
-        verb = "Thăng bậc" if unl.get("is_upgrade") else "Khai sinh"
-        blocks.append(
-            f"**[KÊNH TINH LƯU]** {verb} Câu Chuyện: **{unl['grade_tag']} {unl['story_name']} — {unl['grade_title']}**\n"
-            f"*{unl['lore_quote']}*"
-        )
-    return ("\n\n" + "\n\n".join(blocks)) if blocks else ""
 
 
 class PetRollAgainView(disnake.ui.View):
@@ -228,7 +213,6 @@ class PetCommands(commands.Cog):
         cap_e = int(_cfg_val(pet_cfg, "pity_epic", 15))
         cap_l = int(_cfg_val(pet_cfg, "pity_legendary", 80))
         cap_m = int(_cfg_val(pet_cfg, "pity_mythic", 400))
-        story_note = f" *(Câu Chuyện Muôn Thú Hiệu Triệu: `+{bag['story_boost_pct']}%` chỉ số)*" if bag["story_boost_pct"] > 0 else ""
 
         eq_id = bag["equipped_pet_id"]
         eq_item = next((x for x in bag["pets"] if x["pet_id"] == eq_id), None)
@@ -256,7 +240,7 @@ class PetCommands(commands.Cog):
                 description=(
                     f"Bộ sưu tập: **`{bag['owned_count']}/{bag['total_species']}`** loài • "
                     f"Tổng lượt triệu hồi: **`{bag['total_rolls']:,}`**\n"
-                    f"Tinh Hoa Linh Thú: **`{bag['essence']:,}`**{story_note}\n"
+                    f"Tinh Hoa Linh Thú: **`{bag['essence']:,}`**\n"
                     f"Bảo hiểm: Tím **`{bag['pity_epic']}/{cap_e}`** • "
                     f"Cam **`{bag['pity_legendary']}/{cap_l}`** • "
                     f"Đỏ **`{bag['pity_mythic']}/{cap_m}`**"
@@ -375,9 +359,6 @@ class PetCommands(commands.Cog):
         best_tier_key = next((k for k, v in PET_TIER_META.items() if v["order"] == best_order), "common")
         color = PET_TIER_META[best_tier_key]["color"]
 
-        unlocked_stories = res.get("unlocked_stories") or ([res["unlocked_story"]] if res.get("unlocked_story") else [])
-        story_banner = _format_unlocked_stories_banner(unlocked_stories)
-
         embed = make_embed(
             title=f"Triệu Hồi Khế Ước Linh Thú (x{count})",
             description=(
@@ -386,7 +367,6 @@ class PetCommands(commands.Cog):
                 + (f"*(+{res['essence_gained']:,} từ trùng 5★)*" if res["essence_gained"] > 0 else "")
                 + "\n\n"
                 + "\n".join(lines)
-                + story_banner
             ),
             color=color,
             author=inter.author,
@@ -413,16 +393,6 @@ class PetCommands(commands.Cog):
                 view.message = await inter.original_message()
             except Exception:
                 view.message = None
-
-        if unlocked_stories:
-            await emit_story_unlock_logs(
-                self.bot,
-                guild_id=inter.guild.id,
-                actor=inter.author,
-                channel=getattr(inter, "channel", None),
-                unlocked_stories=unlocked_stories,
-                trigger_source=f"pet_roll_{count}",
-            )
 
     @commands.slash_command(name="pet", description="Hệ thống Linh Thú Đồng Hành — Triệu hồi Khế Ước, tăng sao và nâng cấp")
     async def pet_group(self, inter: disnake.ApplicationCommandInteraction):

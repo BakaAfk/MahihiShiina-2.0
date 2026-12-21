@@ -20,29 +20,41 @@ from cogs.Casino.game_logic import (
     mines_multiplier,
     spin_slots,
 )
-from utils.audit_logger import emit_log, emit_story_unlock_logs
+from cogs.Economy.stories import announce_story_unlocks, format_story_pve_note
+from utils.audit_logger import emit_log
 from utils.economy_db import EconomyError, fmt_coins, get_economy_db
 from utils.ui import Theme, disable_all_buttons, make_embed, send_error, warning_embed
 
 
 def _insurance_note(res: dict) -> str:
-    parts: list[str] = []
     refund = int(res.get("insurance_refund", 0) or 0)
-    if refund > 0:
-        label = res.get("insurance_label") or "Bảo hiểm Casino"
-        parts.append(f"\n**{label}**: Hoàn lại **+{fmt_coins(refund)}**!")
-    story_note = res.get("story_note")
-    if story_note:
-        parts.append(f"\n**Câu Chuyện**: {story_note}")
-    unlocked_list = res.get("unlocked_stories") or ([res["unlocked_story"]] if res.get("unlocked_story") else [])
-    for unl in unlocked_list:
-        if not unl:
-            continue
-        verb = "Thăng bậc" if unl.get("is_upgrade") else "Khai sinh"
-        parts.append(
-            f"\n**[KÊNH TINH LƯU]** {verb}: **{unl['grade_tag']} {unl['story_name']} — {unl['grade_title']}**\n*{unl['lore_quote']}*"
-        )
-    return "".join(parts)
+    if refund <= 0:
+        return ""
+    label = res.get("insurance_label") or "Bảo hiểm Casino"
+    return f"\n🛡️ **{label}**: Hoàn lại **+{fmt_coins(refund)}**!"
+
+
+def _story_note(res: dict) -> str:
+    note = format_story_pve_note(res)
+    if not note or not note.strip():
+        return ""
+    return note if note.startswith("\n") else f"\n{note}"
+
+
+def _resolve_channel(bot, channel_id: int | None, interaction=None, message=None):
+    if interaction is not None:
+        ch = getattr(interaction, "channel", None)
+        if ch is not None:
+            return ch
+    if message is not None:
+        ch = getattr(message, "channel", None)
+        if ch is not None:
+            return ch
+    if bot is not None and channel_id is not None:
+        get_channel = getattr(bot, "get_channel", None)
+        if callable(get_channel):
+            return get_channel(channel_id)
+    return None
 
 
 # --- Interactive Blackjack Views ---
@@ -153,6 +165,7 @@ class BlackjackView(disnake.ui.View):
             return
         self.finished = True
         self._disable_all()
+        orig_channel = _resolve_channel(self.bot, self.channel_id, interaction=interaction, message=self.message)
 
         try:
             p_val = hand_value(self.player_hand)
@@ -197,7 +210,6 @@ class BlackjackView(disnake.ui.View):
             total_wagered = self.bet + self.insurance_bet
 
             won = False
-            is_push = False
             if surrendered:
                 payout = max(1, self.base_bet // 2)
                 color = Theme.WARNING
@@ -226,7 +238,6 @@ class BlackjackView(disnake.ui.View):
                 outcome = f"Bạn thắng! Nhận **{fmt_coins(payout)}** (lãi **+{fmt_coins(self.bet)}**)."
             elif p_val == d_val:
                 payout = self.bet
-                is_push = True
                 color = Theme.INFO
                 outcome = f"Hòa ({p_val} - {d_val})! Hoàn lại **{fmt_coins(self.bet)}**."
             else:
@@ -234,6 +245,14 @@ class BlackjackView(disnake.ui.View):
                 color = Theme.ERROR
                 outcome = f"Nhà cái thắng ({d_val} vs {p_val}). Bạn thua **{fmt_coins(self.bet)}**."
 
+            is_push = bool(
+                not won
+                and not busted
+                and p_val <= 21
+                and not surrendered
+                and not dealer_bj
+                and p_val == d_val
+            )
             db = get_economy_db()
             wallet = await asyncio.to_thread(
                 db.settle_pve_match,
@@ -248,14 +267,15 @@ class BlackjackView(disnake.ui.View):
                     "player": [str(c) for c in self.player_hand],
                     "dealer": [str(c) for c in self.dealer_hand],
                     "surrendered": surrendered,
-                    "is_push": is_push,
-                    "player_natural_bj": False,
                     "insurance_bet": self.insurance_bet,
+                    "player_natural_bj": False,
+                    "is_push": is_push,
                 },
             )
             ins_txt = _insurance_note(wallet)
+            story_txt = _story_note(wallet)
             embed = self.build_embed(
-                status_text=f"{outcome}{ins_txt}\nVí hiện tại: **{fmt_coins(wallet['balance'])}**",
+                status_text=f"{outcome}{ins_txt}{story_txt}\nVí hiện tại: **{fmt_coins(wallet['balance'])}**",
                 color=color,
                 reveal_dealer=True,
             )
@@ -269,10 +289,22 @@ class BlackjackView(disnake.ui.View):
                     pass
             self.stop()
 
-            story_bonus = int(wallet.get("story_bonus", 0) or 0)
-            total_payout = payout + story_bonus
+            unlocks = wallet.get("story_unlocks") or []
+            if unlocks:
+                channel = orig_channel or _resolve_channel(self.bot, self.channel_id, message=msg or self.message)
+                await announce_story_unlocks(
+                    self.bot,
+                    channel,
+                    self.guild_id,
+                    self.user,
+                    unlocks,
+                    source="blackjack",
+                )
+
+            story_win_bonus = int(wallet.get("story_win_bonus", 0) or 0)
+            actual_payout = int(wallet.get("payout", payout + story_win_bonus))
             big_threshold = int(config.get_nested("CASINO_CONFIG.big_win_log_threshold", 5000) or 5000)
-            if won and (total_payout - self.bet) >= big_threshold:
+            if won and (actual_payout - self.bet) >= big_threshold:
                 await emit_log(
                     self.bot,
                     guild_id=self.guild_id,
@@ -282,18 +314,15 @@ class BlackjackView(disnake.ui.View):
                     actor=self.user,
                     channel_id=self.channel_id,
                     title="Thắng lớn tại Blackjack",
-                    summary=f"{self.user.display_name} thắng {fmt_coins(total_payout)} (cược {fmt_coins(self.bet)}) tại Blackjack.",
-                    details={"game": "blackjack", "bet": self.bet, "payout": payout, "story_bonus": story_bonus, "total_payout": total_payout},
+                    summary=f"{self.user.display_name} thắng {fmt_coins(actual_payout)} (cược {fmt_coins(self.bet)}) tại Blackjack.",
+                    details={
+                        "game": "blackjack",
+                        "bet": self.bet,
+                        "payout": actual_payout,
+                        "story_win_bonus": story_win_bonus,
+                    },
                     respect_ignore_user=False,
                 )
-            await emit_story_unlock_logs(
-                self.bot,
-                guild_id=self.guild_id,
-                actor=self.user,
-                channel_id=self.channel_id,
-                unlocked_stories=wallet.get("unlocked_stories"),
-                trigger_source="casino_blackjack",
-            )
         finally:
             self.active_users.discard(self.user.id)
 
@@ -511,23 +540,32 @@ class MinesView(disnake.ui.View):
                 total_wagered=self.bet,
                 payout=0,
                 won=False,
-                details={"bombs": self.bombs, "revealed": len(self.revealed), "hit_bomb": idx},
+                details={
+                    "bombs": self.bombs,
+                    "revealed": len(self.revealed),
+                    "hit_bomb": idx,
+                    "cleared_all": False,
+                },
             )
             ins_txt = _insurance_note(wallet)
+            story_txt = _story_note(wallet)
             embed = self.build_embed(
-                status=f"Bạn đã dẫm trúng bom ở ô `#{idx + 1}`! Mất **{fmt_coins(self.bet)}**.{ins_txt}\nVí hiện tại: **{fmt_coins(wallet['balance'])}**",
+                status=f"Bạn đã dẫm trúng bom ở ô `#{idx + 1}`! Mất **{fmt_coins(self.bet)}**.{ins_txt}{story_txt}\nVí hiện tại: **{fmt_coins(wallet['balance'])}**",
                 color=Theme.ERROR,
             )
             await interaction.response.edit_message(embed=embed, view=self)
             self.stop()
-            await emit_story_unlock_logs(
-                self.bot,
-                guild_id=self.guild_id,
-                actor=self.user,
-                channel_id=self.channel_id,
-                unlocked_stories=wallet.get("unlocked_stories"),
-                trigger_source="casino_mines",
-            )
+            unlocks = wallet.get("story_unlocks") or []
+            if unlocks:
+                channel = _resolve_channel(self.bot, self.channel_id, interaction=interaction, message=self.message)
+                await announce_story_unlocks(
+                    self.bot,
+                    channel,
+                    self.guild_id,
+                    self.user,
+                    unlocks,
+                    source="mines",
+                )
             return
 
         self.revealed.add(idx)
@@ -555,6 +593,7 @@ class MinesView(disnake.ui.View):
 
         mult, payout = self.current_payout()
         won = payout > self.bet
+        cleared_all = len(self.revealed) >= (16 - self.bombs)
         wallet = await asyncio.to_thread(
             get_economy_db().settle_pve_match,
             self.guild_id,
@@ -564,18 +603,23 @@ class MinesView(disnake.ui.View):
             total_wagered=self.bet,
             payout=payout,
             won=won,
-            details={"bombs": self.bombs, "revealed": len(self.revealed), "multiplier": mult},
+            details={
+                "bombs": self.bombs,
+                "revealed": len(self.revealed),
+                "multiplier": mult,
+                "cleared_all": cleared_all,
+            },
         )
+        ins_txt = _insurance_note(wallet)
+        story_txt = _story_note(wallet)
         if payout > 0:
-            ins_txt = _insurance_note(wallet)
             msg = (
                 f"Rút tiền thành công tại hệ số **`x{mult:.2f}`**! Nhận **{fmt_coins(payout)}** "
-                f"(lãi **+{fmt_coins(payout - self.bet)}**).{ins_txt}\nVí hiện tại: **{fmt_coins(wallet['balance'])}**"
+                f"(lãi **+{fmt_coins(payout - self.bet)}**).{ins_txt}{story_txt}\nVí hiện tại: **{fmt_coins(wallet['balance'])}**"
             )
             color = Theme.SUCCESS
         else:
-            ins_txt = _insurance_note(wallet)
-            msg = f"Hết giờ mà chưa mở ô nào — mất cược **{fmt_coins(self.bet)}**.{ins_txt}\nVí hiện tại: **{fmt_coins(wallet['balance'])}**"
+            msg = f"Hết giờ mà chưa mở ô nào — mất cược **{fmt_coins(self.bet)}**.{ins_txt}{story_txt}\nVí hiện tại: **{fmt_coins(wallet['balance'])}**"
             color = Theme.ERROR
 
         embed = self.build_embed(status=msg, color=color)
@@ -588,10 +632,22 @@ class MinesView(disnake.ui.View):
                 pass
         self.stop()
 
-        story_bonus = int(wallet.get("story_bonus", 0) or 0)
-        total_payout = payout + story_bonus
+        unlocks = wallet.get("story_unlocks") or []
+        if unlocks:
+            channel = _resolve_channel(self.bot, self.channel_id, interaction=interaction, message=self.message)
+            await announce_story_unlocks(
+                self.bot,
+                channel,
+                self.guild_id,
+                self.user,
+                unlocks,
+                source="mines",
+            )
+
+        story_win_bonus = int(wallet.get("story_win_bonus", 0) or 0)
+        actual_payout = int(wallet.get("payout", payout + story_win_bonus))
         big_threshold = int(config.get_nested("CASINO_CONFIG.big_win_log_threshold", 5000) or 5000)
-        if won and (total_payout - self.bet) >= big_threshold:
+        if won and (actual_payout - self.bet) >= big_threshold:
             await emit_log(
                 self.bot,
                 guild_id=self.guild_id,
@@ -601,18 +657,16 @@ class MinesView(disnake.ui.View):
                 actor=self.user,
                 channel_id=self.channel_id,
                 title="Thắng lớn tại Mines",
-                summary=f"{self.user.display_name} rút {fmt_coins(total_payout)} (x{mult:.2f}, {self.bombs} bom) tại Mines.",
-                details={"game": "mines", "bet": self.bet, "payout": payout, "story_bonus": story_bonus, "total_payout": total_payout, "multiplier": mult},
+                summary=f"{self.user.display_name} rút {fmt_coins(actual_payout)} (x{mult:.2f}, {self.bombs} bom) tại Mines.",
+                details={
+                    "game": "mines",
+                    "bet": self.bet,
+                    "payout": actual_payout,
+                    "story_win_bonus": story_win_bonus,
+                    "multiplier": mult,
+                },
                 respect_ignore_user=False,
             )
-        await emit_story_unlock_logs(
-            self.bot,
-            guild_id=self.guild_id,
-            actor=self.user,
-            channel_id=self.channel_id,
-            unlocked_stories=wallet.get("unlocked_stories"),
-            trigger_source="casino_mines",
-        )
 
     async def on_timeout(self):
         if not self.finished:
@@ -666,6 +720,7 @@ class SlotsReplayView(disnake.ui.View):
 
         self.cog.active_users.add(interaction.author.id)
         button.disabled = True
+        msg = None
         try:
             f0 = self.cog._build_slots_step_embed(interaction.author, ["[ ? ]", "[ ? ]", "[ ? ]"], self.bet, "Đang kéo cần máy Slots...")
             await interaction.response.edit_message(embed=f0, view=self)
@@ -684,12 +739,37 @@ class SlotsReplayView(disnake.ui.View):
             await asyncio.sleep(1.15 if same_two else 0.85)
             button.disabled = False
             final_embed = self.cog._build_slots_embed(
-                interaction.author, reels, self.bet, payout, mult, label, res["balance"], insurance_note=_insurance_note(res)
+                interaction.author,
+                reels,
+                self.bet,
+                payout,
+                mult,
+                label,
+                res["balance"],
+                insurance_note=_insurance_note(res),
+                story_note=_story_note(res),
             )
             await msg.edit(embed=final_embed, view=self)
         finally:
             button.disabled = False
             self.cog.active_users.discard(interaction.author.id)
+
+        unlocks = res.get("story_unlocks") or []
+        if unlocks:
+            channel = _resolve_channel(
+                self.cog.bot,
+                getattr(interaction.channel, "id", None),
+                interaction=interaction,
+                message=msg,
+            )
+            await announce_story_unlocks(
+                self.cog.bot,
+                channel,
+                interaction.guild.id,
+                interaction.author,
+                unlocks,
+                source="slots",
+            )
 
         await self.cog._maybe_log_slots_win(
             interaction.guild.id,
@@ -699,15 +779,7 @@ class SlotsReplayView(disnake.ui.View):
             payout,
             mult,
             reels,
-            story_bonus=int(res.get("story_bonus", 0) or 0),
-        )
-        await emit_story_unlock_logs(
-            self.cog.bot,
-            guild_id=interaction.guild.id,
-            actor=interaction.author,
-            channel=interaction.channel,
-            unlocked_stories=res.get("unlocked_stories"),
-            trigger_source="casino_slots",
+            story_win_bonus=int(res.get("story_win_bonus", 0) or 0),
         )
 
 
@@ -739,11 +811,12 @@ class CasinoPvE(commands.Cog):
         mult: float,
         reels,
         *,
-        story_bonus: int = 0,
+        story_win_bonus: int = 0,
     ):
-        total_payout = payout + max(0, int(story_bonus))
+        bonus = max(0, int(story_win_bonus or 0))
+        actual_payout = int(payout) + bonus
         big_threshold = int(config.get_nested("CASINO_CONFIG.big_win_log_threshold", 5000) or 5000)
-        if (total_payout - bet) >= big_threshold:
+        if (actual_payout - bet) >= big_threshold:
             await emit_log(
                 self.bot,
                 guild_id=guild_id,
@@ -753,20 +826,29 @@ class CasinoPvE(commands.Cog):
                 actor=author,
                 channel=channel,
                 title="Nổ hũ Slots",
-                summary=f"{author.display_name} trúng {fmt_coins(total_payout)} (x{mult}) tại Slots!",
+                summary=f"{author.display_name} trúng {fmt_coins(actual_payout)} (x{mult}) tại Slots!",
                 details={
                     "game": "slots",
                     "bet": bet,
-                    "payout": payout,
-                    "story_bonus": story_bonus,
-                    "total_payout": total_payout,
+                    "payout": actual_payout,
+                    "story_win_bonus": bonus,
                     "reels": [r[0] for r in reels],
                 },
                 respect_ignore_user=False,
             )
 
     def _build_slots_embed(
-        self, author, reels, bet: int, payout: int, mult: float, label: str, balance: int, *, insurance_note: str = ""
+        self,
+        author,
+        reels,
+        bet: int,
+        payout: int,
+        mult: float,
+        label: str,
+        balance: int,
+        *,
+        insurance_note: str = "",
+        story_note: str = "",
     ) -> disnake.Embed:
         line = "  |  ".join(r[1] for r in reels)
         won = payout > 0
@@ -777,7 +859,7 @@ class CasinoPvE(commands.Cog):
             description=(
                 f"```text\n[  {line}  ]\n```\n"
                 f"**{label}**\n"
-                f"Cược: **{fmt_coins(bet)}** • Trả thưởng: **{fmt_coins(payout)}** (`{net_txt}`){insurance_note}"
+                f"Cược: **{fmt_coins(bet)}** • Trả thưởng: **{fmt_coins(payout)}** (`{net_txt}`){insurance_note}{story_note}"
             ),
             color=Theme.SUCCESS if won else Theme.ERROR,
             author=author,
@@ -862,7 +944,6 @@ class CasinoPvE(commands.Cog):
             # If Dealer shows Ace and player doesn't have Natural BJ, let player see Insurance button first!
             if p_bj or (d_bj and dealer_hand[0].rank != "A"):
                 bj_mult = float(config.get_nested("CASINO_CONFIG.blackjack_natural_payout", 1.5) or 1.5)
-                is_push = False
                 if p_bj and not d_bj:
                     payout = int(round(bet * (1.0 + bj_mult)))
                     won = True
@@ -871,7 +952,6 @@ class CasinoPvE(commands.Cog):
                 elif p_bj and d_bj:
                     payout = bet
                     won = False
-                    is_push = True
                     color = Theme.INFO
                     outcome = f"Cả hai cùng Blackjack — Hòa! Hoàn lại **{fmt_coins(bet)}**."
                 else:
@@ -891,15 +971,15 @@ class CasinoPvE(commands.Cog):
                     won=won,
                     details={
                         "natural_bj": True,
-                        "player_natural_bj": p_bj,
-                        "is_push": is_push,
+                        "player_natural_bj": bool(p_bj and not d_bj),
+                        "is_push": bool(p_bj and d_bj),
                         "player": [str(c) for c in player_hand],
                         "dealer": [str(c) for c in dealer_hand],
                     },
                 )
                 embed = make_embed(
                     title="Blackjack (Xì Dách) — PvE",
-                    description=f"{outcome}{_insurance_note(wallet)}\nVí hiện tại: **{fmt_coins(wallet['balance'])}**",
+                    description=f"{outcome}{_insurance_note(wallet)}{_story_note(wallet)}\nVí hiện tại: **{fmt_coins(wallet['balance'])}**",
                     color=color,
                     author=inter.author,
                 )
@@ -909,10 +989,27 @@ class CasinoPvE(commands.Cog):
                 await orig_msg.edit(embed=embed, view=post_view)
                 self.active_users.discard(inter.author.id)
 
-                story_bonus = int(wallet.get("story_bonus", 0) or 0)
-                total_payout = payout + story_bonus
+                unlocks = wallet.get("story_unlocks") or []
+                if unlocks:
+                    channel = _resolve_channel(
+                        self.bot,
+                        getattr(inter.channel, "id", None),
+                        interaction=inter,
+                        message=orig_msg,
+                    )
+                    await announce_story_unlocks(
+                        self.bot,
+                        channel,
+                        inter.guild.id,
+                        inter.author,
+                        unlocks,
+                        source="blackjack",
+                    )
+
+                story_win_bonus = int(wallet.get("story_win_bonus", 0) or 0)
+                actual_payout = int(wallet.get("payout", payout + story_win_bonus))
                 big_threshold = int(config.get_nested("CASINO_CONFIG.big_win_log_threshold", 5000) or 5000)
-                if won and (total_payout - bet) >= big_threshold:
+                if won and (actual_payout - bet) >= big_threshold:
                     await emit_log(
                         self.bot,
                         guild_id=inter.guild.id,
@@ -920,27 +1017,18 @@ class CasinoPvE(commands.Cog):
                         action="casino_big_win",
                         level="info",
                         actor=inter.author,
-                        channel_id=inter.channel.id,
-                        title="Thắng lớn Natural Blackjack",
-                        summary=f"{inter.author.display_name} thắng {fmt_coins(total_payout)} (cược {fmt_coins(bet)}) với Natural Blackjack.",
+                        channel=inter.channel,
+                        title="Thắng lớn tại Blackjack",
+                        summary=f"{inter.author.display_name} thắng {fmt_coins(actual_payout)} (cược {fmt_coins(bet)}) tại Blackjack.",
                         details={
                             "game": "blackjack",
-                            "natural_bj": True,
                             "bet": bet,
-                            "payout": payout,
-                            "story_bonus": story_bonus,
-                            "total_payout": total_payout,
+                            "payout": actual_payout,
+                            "story_win_bonus": story_win_bonus,
+                            "natural_bj": True,
                         },
                         respect_ignore_user=False,
                     )
-                await emit_story_unlock_logs(
-                    self.bot,
-                    guild_id=inter.guild.id,
-                    actor=inter.author,
-                    channel_id=inter.channel.id,
-                    unlocked_stories=wallet.get("unlocked_stories"),
-                    trigger_source="casino_blackjack",
-                )
                 return
 
             view = BlackjackView(
@@ -1003,6 +1091,7 @@ class CasinoPvE(commands.Cog):
             return
 
         self.active_users.add(inter.author.id)
+        msg = None
         try:
             f0 = self._build_slots_step_embed(inter.author, ["[ ? ]", "[ ? ]", "[ ? ]"], bet, "Đang kéo cần máy Slots...")
             await inter.response.send_message(embed=f0)
@@ -1020,12 +1109,32 @@ class CasinoPvE(commands.Cog):
 
             await asyncio.sleep(1.15 if same_two else 0.85)
             embed = self._build_slots_embed(
-                inter.author, reels, bet, payout, mult, label, res["balance"], insurance_note=_insurance_note(res)
+                inter.author,
+                reels,
+                bet,
+                payout,
+                mult,
+                label,
+                res["balance"],
+                insurance_note=_insurance_note(res),
+                story_note=_story_note(res),
             )
             view = SlotsReplayView(self, inter.author.id, bet)
             await msg.edit(embed=embed, view=view)
         finally:
             self.active_users.discard(inter.author.id)
+
+        unlocks = res.get("story_unlocks") or []
+        if unlocks:
+            channel = _resolve_channel(self.bot, getattr(inter.channel, "id", None), interaction=inter, message=msg)
+            await announce_story_unlocks(
+                self.bot,
+                channel,
+                inter.guild.id,
+                inter.author,
+                unlocks,
+                source="slots",
+            )
 
         await self._maybe_log_slots_win(
             inter.guild.id,
@@ -1035,15 +1144,7 @@ class CasinoPvE(commands.Cog):
             payout,
             mult,
             reels,
-            story_bonus=int(res.get("story_bonus", 0) or 0),
-        )
-        await emit_story_unlock_logs(
-            self.bot,
-            guild_id=inter.guild.id,
-            actor=inter.author,
-            channel=inter.channel,
-            unlocked_stories=res.get("unlocked_stories"),
-            trigger_source="casino_slots",
+            story_win_bonus=int(res.get("story_win_bonus", 0) or 0),
         )
 
     async def _run_coinflip(self, inter: disnake.ApplicationCommandInteraction, bet: int, side: str):
@@ -1075,6 +1176,7 @@ class CasinoPvE(commands.Cog):
 
         label = {"heads": "Ngửa (Heads)", "tails": "Sấp (Tails)"}
         self.active_users.add(inter.author.id)
+        orig_msg = None
         try:
             tease = make_embed(
                 title="Tung đồng xu (Coinflip) — PvE",
@@ -1092,6 +1194,7 @@ class CasinoPvE(commands.Cog):
                     f"Đồng xu rơi mặt: **{label[rolled]}** (bạn chọn **{label[side]}**)\n"
                     + (f"Bạn thắng **{fmt_coins(payout)}** (lãi **+{fmt_coins(bet)}**)!" if won else f"Bạn thua **{fmt_coins(bet)}**.")
                     + _insurance_note(res)
+                    + _story_note(res)
                 ),
                 color=Theme.SUCCESS if won else Theme.ERROR,
                 author=inter.author,
@@ -1100,14 +1203,18 @@ class CasinoPvE(commands.Cog):
             await orig_msg.edit(embed=embed)
         finally:
             self.active_users.discard(inter.author.id)
-        await emit_story_unlock_logs(
-            self.bot,
-            guild_id=inter.guild.id,
-            actor=inter.author,
-            channel=inter.channel,
-            unlocked_stories=res.get("unlocked_stories"),
-            trigger_source="casino_coinflip",
-        )
+
+        unlocks = res.get("story_unlocks") or []
+        if unlocks:
+            channel = _resolve_channel(self.bot, getattr(inter.channel, "id", None), interaction=inter, message=orig_msg)
+            await announce_story_unlocks(
+                self.bot,
+                channel,
+                inter.guild.id,
+                inter.author,
+                unlocks,
+                source="coinflip",
+            )
 
     @commands.slash_command(name="coinflip", description="Tung đồng xu Sấp/Ngửa x2 tiền cược")
     async def coinflip(
@@ -1181,6 +1288,7 @@ class CasinoPvE(commands.Cog):
             return
 
         self.active_users.add(inter.author.id)
+        orig_msg = None
         try:
             tease = make_embed(
                 title="Xí ngầu (Dice) — PvE",
@@ -1198,6 +1306,7 @@ class CasinoPvE(commands.Cog):
                     f"Xí ngầu lăn ra số **`{rolled}`** (bạn đặt `{guess}`)\n"
                     + (f"Bạn thắng **{fmt_coins(payout)}**!" if won else f"Bạn thua **{fmt_coins(bet)}**.")
                     + _insurance_note(res)
+                    + _story_note(res)
                 ),
                 color=Theme.SUCCESS if won else Theme.ERROR,
                 author=inter.author,
@@ -1206,14 +1315,18 @@ class CasinoPvE(commands.Cog):
             await orig_msg.edit(embed=embed)
         finally:
             self.active_users.discard(inter.author.id)
-        await emit_story_unlock_logs(
-            self.bot,
-            guild_id=inter.guild.id,
-            actor=inter.author,
-            channel=inter.channel,
-            unlocked_stories=res.get("unlocked_stories"),
-            trigger_source="casino_dice",
-        )
+
+        unlocks = res.get("story_unlocks") or []
+        if unlocks:
+            channel = _resolve_channel(self.bot, getattr(inter.channel, "id", None), interaction=inter, message=orig_msg)
+            await announce_story_unlocks(
+                self.bot,
+                channel,
+                inter.guild.id,
+                inter.author,
+                unlocks,
+                source="dice",
+            )
 
     @commands.slash_command(name="mines", description="Chơi dò mìn Mines 4x4 — Mở ô an toàn tăng hệ số, rút tiền bất cứ lúc nào")
     async def mines(
