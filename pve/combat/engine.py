@@ -1330,11 +1330,16 @@ def execute_player_action(
     return state
 
 
-def run_auto_battle(state: BattleState, rng: random.Random) -> BattleState:
+def run_auto_battle(
+    state: BattleState,
+    rng: random.Random,
+    *,
+    allow_big_potion: bool = False,
+) -> BattleState:
     """Chạy tự động toàn bộ trận đấu (hoặc từ lượt hiện tại đến khi kết thúc)."""
     if state.player_turn == 0 and state.status == "active":
         advance_until_player_turn(state, rng)
     while state.status == "active":
-        act, param = choose_ai_action(state)
+        act, param = choose_ai_action(state, allow_big_potion=allow_big_potion)
         execute_player_action(state, act, rng, talisman=param, auto_advance=True)
     return state

@@ -520,7 +520,7 @@ class PveMisc(commands.Cog):
             summary=f"{inter.author.display_name} đã hợp nhất 15 Mảnh Thiên Đạo để Luyện Chế {format_item_label(item)}!",
         )
 
-    @pve.sub_command(name="caidat", description="Tùy chỉnh hiển thị, tự động mặc đồ mạnh hơn và tự Luyện Hóa đồ phẩm thấp")
+    @pve.sub_command(name="caidat", description="Tùy chỉnh hiển thị, tự mặc đồ, tự dùng đồ Khiêu Chiến và tự Luyện Hóa")
     async def caidat(
         self,
         inter: disnake.ApplicationCommandInteraction,
@@ -544,6 +544,14 @@ class PveMisc(commands.Cog):
             choices={"Bật (tự mặc khi nhặt đồ mạnh hơn)": "on", "Tắt": "off"},
             description="Tự động trang bị Pháp Bảo mới nhặt được nếu làm tăng Chiến Lực",
         ),
+        tu_dung_do: str = commands.Param(
+            default=None,
+            choices={
+                "Bật (AI Khiêu Chiến tự dùng Đại Hoàn Đan)": "on",
+                "Tắt (chỉ dùng Hồi Huyết Đan miễn phí)": "off",
+            },
+            description="Cho phép AI Tự động trong Khiêu Chiến tự dùng Đại Hoàn Đan khi nguy kịch",
+        ),
     ):
         if not await ensure_pve_access(inter, check_jail=False):
             return
@@ -554,6 +562,7 @@ class PveMisc(commands.Cog):
             display_mode=hien_thi,
             auto_dismantle=tu_luyen_hoa,
             auto_equip=tu_mac,
+            auto_use_items=tu_dung_do,
         )
         auto_map = {
             "none": "Tắt",
@@ -562,12 +571,18 @@ class PveMisc(commands.Cog):
             "lam": "Từ 🟦 Lam trở xuống",
         }
         auto_eq_txt = "Bật *(tự mặc nếu tăng Chiến Lực)*" if settings.get("auto_equip") == "on" else "Tắt"
+        auto_item_txt = (
+            "Bật *(AI Khiêu Chiến tự dùng Đại Hoàn Đan khi nguy kịch)*"
+            if settings.get("auto_use_items", "on") == "on"
+            else "Tắt *(chỉ dùng Hồi Huyết Đan miễn phí)*"
+        )
         await inter.response.send_message(
             embed=success_embed(
                 "Cài Đặt Trấn Yêu Tháp",
                 f"• Kiểu hiển thị: **{'Đầy đủ' if settings['display_mode'] == 'day_du' else 'Gọn'}**\n"
                 f"• Tự động Luyện Hóa khi nhặt đồ: **{auto_map.get(settings['auto_dismantle'], 'Tắt')}** *(luôn giữ an toàn Set & Unique)*\n"
-                f"• Tự động Mặc đồ mạnh hơn khi nhặt: **{auto_eq_txt}**.",
+                f"• Tự động Mặc đồ mạnh hơn khi nhặt: **{auto_eq_txt}**\n"
+                f"• AI Khiêu Chiến tự động dùng đồ: **{auto_item_txt}**.",
                 requester=inter.author,
             ),
             ephemeral=True,

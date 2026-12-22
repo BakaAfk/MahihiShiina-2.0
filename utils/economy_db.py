@@ -369,7 +369,7 @@ DEFAULT_SHOP_CATALOG: list[dict[str, Any]] = [
     {
         "effect_code": "pve_dai_hoan_dan",
         "name": "Đại Hoàn Đan",
-        "description": "Dùng trong trận /pve khieuchien để hồi ngay 50% Sinh Lực tối đa (tối đa 1 viên/trận).",
+        "description": "Dùng trong trận /pve khieuchien để hồi ngay 50% Sinh Lực tối đa (tối đa 1 viên/trận; AI Tự động được phép tự dùng khi cần).",
         "price": 120,
         "item_type": "powerup",
         "max_per_user": 10,
@@ -419,6 +419,7 @@ LEGACY_DEFAULT_SHOP_DESCRIPTIONS: dict[str, tuple[str, ...]] = {
     ),
     "pve_dai_hoan_dan": (
         "Dùng trong trận /khieuchien để hồi ngay 50% Sinh Lực tối đa (tối đa 1 viên/trận).",
+        "Dùng trong trận /pve khieuchien để hồi ngay 50% Sinh Lực tối đa (tối đa 1 viên/trận).",
     ),
     "pve_hoi_linh_dan": (
         "Dùng /use để hồi ngay +50 Linh Lực đi Trấn Yêu Tháp (tối đa 1 lần/ngày từ cửa hàng).",

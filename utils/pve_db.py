@@ -25,6 +25,7 @@ from pve.combat import (
     build_boss_battle,
     build_monster_battle,
     build_raid_battle,
+    choose_ai_action,
     execute_player_action,
     run_auto_battle,
 )
@@ -949,6 +950,7 @@ class PveDB:
         display_mode: str | None = None,
         auto_dismantle: str | None = None,
         auto_equip: str | None = None,
+        auto_use_items: str | None = None,
     ) -> dict[str, str]:
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
@@ -964,6 +966,8 @@ class PveDB:
                 settings["auto_dismantle"] = auto_dismantle
             if auto_equip in ("off", "on"):
                 settings["auto_equip"] = auto_equip
+            if auto_use_items in ("on", "off"):
+                settings["auto_use_items"] = auto_use_items
             conn.execute(
                 "UPDATE pve_characters SET settings_json = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
                 (json.dumps(settings, ensure_ascii=False), now, gid, uid),
@@ -1788,6 +1792,27 @@ class PveDB:
     # BOSS SESSIONS (/pve khieuchien)
     # =========================================================================
 
+    def _is_auto_use_items_enabled_locked(
+        self,
+        conn: sqlite3.Connection,
+        gid: str,
+        uid: str,
+        char_row: sqlite3.Row | None = None,
+    ) -> bool:
+        row = char_row
+        if row is None:
+            row = conn.execute(
+                "SELECT settings_json FROM pve_characters WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchone()
+        if row is None:
+            return DEFAULT_CHARACTER_SETTINGS.get("auto_use_items", "on") == "on"
+        try:
+            settings = {**DEFAULT_CHARACTER_SETTINGS, **json.loads(row["settings_json"] or "{}")}
+        except Exception:
+            settings = dict(DEFAULT_CHARACTER_SETTINGS)
+        return str(settings.get("auto_use_items", "on")) == "on"
+
     def get_active_boss_session(self, guild_id: int | str, user_id: int | str) -> dict[str, Any] | None:
         gid, uid = str(guild_id), str(user_id)
         with self.eco_db._lock, self.eco_db._connect(write=False) as conn:
@@ -1802,10 +1827,16 @@ class PveDB:
             if row is None:
                 return None
             dai_hoan_qty = self._count_shop_item_locked(conn, gid, uid, "pve_dai_hoan_dan")
-            return self._format_boss_session_row(row, dai_hoan_qty)
+            auto_use_items = self._is_auto_use_items_enabled_locked(conn, gid, uid)
+            return self._format_boss_session_row(row, dai_hoan_qty, auto_use_items=auto_use_items)
 
     @staticmethod
-    def _format_boss_session_row(row: sqlite3.Row, dai_hoan_qty: int = 0) -> dict[str, Any]:
+    def _format_boss_session_row(
+        row: sqlite3.Row,
+        dai_hoan_qty: int = 0,
+        *,
+        auto_use_items: bool = True,
+    ) -> dict[str, Any]:
         st = BattleState.from_dict(json.loads(row["state_json"]))
         stamina_cost = int(row["stamina_cost"]) if "stamina_cost" in row.keys() else 0
         return {
@@ -1824,6 +1855,7 @@ class PveDB:
             "created_at": int(row["created_at"]),
             "updated_at": int(row["updated_at"]),
             "shop_dai_hoan_dan": dai_hoan_qty,
+            "auto_use_items": bool(auto_use_items),
         }
 
     def start_or_resume_boss_session(
@@ -1851,11 +1883,13 @@ class PveDB:
             ).fetchone()
             if existing is not None:
                 dai_qty = self._count_shop_item_locked(conn, gid, uid, "pve_dai_hoan_dan")
-                sess = self._format_boss_session_row(existing, dai_qty)
+                auto_use_items = self._is_auto_use_items_enabled_locked(conn, gid, uid)
+                sess = self._format_boss_session_row(existing, dai_qty, auto_use_items=auto_use_items)
                 sess["resumed"] = True
                 return sess
 
             char_row = self._ensure_character_locked(conn, gid, uid, now)
+            auto_use_items = self._is_auto_use_items_enabled_locked(conn, gid, uid, char_row)
             if not char_row["school_id"]:
                 raise PveError("Bạn chưa chọn Lưu Phái. Hãy dùng `/pve nhanvat` để nhập môn trước!")
 
@@ -1945,6 +1979,7 @@ class PveDB:
                 "stamina_cost": boss_cost,
                 "resumed": False,
                 "shop_dai_hoan_dan": dai_qty,
+                "auto_use_items": auto_use_items,
                 "settlement": settlement,
             }
 
@@ -2107,13 +2142,25 @@ class PveDB:
             seed = int(row["seed"])
             rng = random.Random(seed + int(row["turn"]) * 7919)
 
+            auto_use_items = self._is_auto_use_items_enabled_locked(conn, gid, uid)
+            dai_qty_before = self._count_shop_item_locked(conn, gid, uid, "pve_dai_hoan_dan")
+            can_auto_big = auto_use_items and (dai_qty_before > 0) and (not state.player.big_potion_used)
+            big_used_before = state.player.big_potion_used
+
             if action == "big_potion":
                 if state.player.big_potion_used:
                     raise PveError("Mỗi trận chỉ được dùng tối đa 1 viên Đại Hoàn Đan.")
                 self._consume_shop_item_locked(conn, gid, uid, "pve_dai_hoan_dan")
-
-            if action == "auto":
-                run_auto_battle(state, rng)
+                execute_player_action(state, action, rng, talisman=talisman, auto_advance=True)
+            elif action == "auto":
+                run_auto_battle(state, rng, allow_big_potion=can_auto_big)
+                if (not big_used_before) and state.player.big_potion_used:
+                    self._consume_shop_item_locked(conn, gid, uid, "pve_dai_hoan_dan")
+            elif action == "auto_step":
+                ai_act, ai_param = choose_ai_action(state, allow_big_potion=can_auto_big)
+                if ai_act == "big_potion":
+                    self._consume_shop_item_locked(conn, gid, uid, "pve_dai_hoan_dan")
+                execute_player_action(state, ai_act, rng, talisman=ai_param, auto_advance=True)
             else:
                 execute_player_action(state, action, rng, talisman=talisman, auto_advance=True)
 
@@ -2157,6 +2204,8 @@ class PveDB:
                 "turn": state.player_turn,
                 "status": state.status,
                 "shop_dai_hoan_dan": dai_qty,
+                "auto_use_items": auto_use_items,
+                "auto_used_big_potion": (not big_used_before) and state.player.big_potion_used and action in ("auto", "auto_step"),
                 "settlement": settlement,
             }
 

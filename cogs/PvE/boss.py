@@ -10,7 +10,7 @@ import disnake
 from disnake.ext import commands, tasks
 
 import config
-from pve.combat import BattleState, choose_ai_action
+from pve.combat import BattleState
 from pve.data import get_game_data
 from pve.items import format_item_label
 from utils.audit_logger import emit_log
@@ -70,16 +70,22 @@ def build_boss_battle_embed(
             p_tags.append(f"Khôi Lỗi **{alive_p[0].cur_hp:,} SL**")
 
     dai_avail = 0 if p.big_potion_used else min(1, int(sess.get("shop_dai_hoan_dan", 0)))
+    dai_note = " *(đã dùng)*" if p.big_potion_used else ""
+    ai_item_on = bool(sess.get("auto_use_items", True))
     lines.extend(
         [
             "",
             f"**{author_name}** — {sch_name} Cấp {p.level}{w_txt}",
             f"Sinh Lực {hp_bar(p.cur_hp, p.max_hp)} **{p.cur_hp:,} / {p.max_hp:,}** • " + " • ".join(p_tags),
-            f"Hồi Huyết Đan: **{p.potions_left}/3** • Đại Hoàn Đan: **{dai_avail}/1**",
+            f"Hồi Huyết Đan: **{p.potions_left}/3** • Đại Hoàn Đan: **{dai_avail}/1**{dai_note} • AI dùng đồ: **{'BẬT' if ai_item_on else 'TẮT'}**",
         ]
     )
 
-    recent_logs = st.last_turn_logs[-6:] if st.last_turn_logs else st.logs[-6:]
+    recent_logs = (
+        st.logs[-6:]
+        if st.status != "active"
+        else (st.last_turn_logs[-6:] if st.last_turn_logs else st.logs[-6:])
+    )
     if recent_logs:
         lines.append("\n" + "\n".join(f"• {lg}" for lg in recent_logs))
 
@@ -244,7 +250,7 @@ class BossBattleView(disnake.ui.View):
                 )
             next_row = 2
 
-        # Hàng cuối: Hồi Huyết Đan · Đại Hoàn Đan · Tự động · Rút lui
+        # Hàng cuối: Hồi Huyết Đan · Đại Hoàn Đan · Tự động · AI dùng đồ · Rút lui
         self._add_action_btn(
             f"Hồi Huyết Đan ({p.potions_left})",
             disnake.ButtonStyle.success,
@@ -253,9 +259,10 @@ class BossBattleView(disnake.ui.View):
             disabled=p.potions_left <= 0,
             row=next_row,
         )
-        can_big = (not p.big_potion_used) and int(self.sess.get("shop_dai_hoan_dan", 0)) > 0
+        dai_avail = 0 if p.big_potion_used else min(1, int(self.sess.get("shop_dai_hoan_dan", 0)))
+        can_big = dai_avail > 0
         self._add_action_btn(
-            "Đại Hoàn Đan",
+            f"Đại Hoàn Đan ({dai_avail})",
             disnake.ButtonStyle.success,
             f"pve:boss:{sid}:{turn}:big_potion",
             "big_potion",
@@ -263,6 +270,15 @@ class BossBattleView(disnake.ui.View):
             row=next_row,
         )
         self._add_action_btn("Tự động", disnake.ButtonStyle.secondary, f"pve:boss:{sid}:{turn}:auto", "auto", row=next_row)
+        ai_item_on = bool(self.sess.get("auto_use_items", True))
+        toggle_item_btn = disnake.ui.Button(
+            label=f"AI dùng đồ: {'BẬT' if ai_item_on else 'TẮT'}",
+            style=disnake.ButtonStyle.success if ai_item_on else disnake.ButtonStyle.secondary,
+            custom_id=f"pve:boss:{sid}:{turn}:toggle_auto_items",
+            row=next_row,
+        )
+        toggle_item_btn.callback = self._on_toggle_auto_use_items
+        self.add_item(toggle_item_btn)
         self._add_action_btn("Rút lui", disnake.ButtonStyle.danger, f"pve:boss:{sid}:{turn}:flee", "flee", row=next_row)
 
     def _add_action_btn(
@@ -297,6 +313,34 @@ class BossBattleView(disnake.ui.View):
     async def _on_talisman_select(self, interaction: disnake.MessageInteraction):
         chosen = interaction.values[0] if interaction.values else None
         await self._dispatch(interaction, "signature", chosen)
+
+    async def _on_toggle_auto_use_items(self, interaction: disnake.MessageInteraction) -> None:
+        lock = get_pve_user_lock(self.guild_id, self.author.id)
+        async with lock:
+            if self.sess.get("status") != "active":
+                await interaction.response.send_message(
+                    embed=warning_embed("Trận đã kết thúc", "Trận Khiêu Chiến này đã kết thúc rồi."),
+                    ephemeral=True,
+                )
+                return
+            cur_on = bool(self.sess.get("auto_use_items", True))
+            next_val = "off" if cur_on else "on"
+            try:
+                await asyncio.to_thread(
+                    self.cog.pve_db.update_character_settings,
+                    self.guild_id,
+                    self.author.id,
+                    auto_use_items=next_val,
+                )
+            except (EconomyError, ValueError) as exc:
+                await interaction.response.send_message(embed=warning_embed("Không thể cập nhật", str(exc)), ephemeral=True)
+                return
+            self.sess["auto_use_items"] = next_val == "on"
+            self._rebuild_components()
+            embed = build_boss_battle_embed(self.author.display_name, self.sess)
+            self.cog._touch_active_view(self.sess["id"], self, user_action=True)
+
+        await interaction.response.edit_message(embed=embed, view=self)
 
     async def _dispatch(self, interaction: disnake.MessageInteraction, action: str, talisman: str | None) -> None:
         lock = get_pve_user_lock(self.guild_id, self.author.id)
@@ -391,10 +435,7 @@ class PveBoss(commands.Cog):
                     continue
                 full_auto = (time.time() - cur_entry[0]) >= 180.0
                 try:
-                    if full_auto:
-                        act, param = "auto", None
-                    else:
-                        act, param = choose_ai_action(view.sess["state"])
+                    act = "auto" if full_auto else "auto_step"
                     updated = await asyncio.to_thread(
                         self.pve_db.step_boss_session,
                         view.guild_id,
@@ -402,7 +443,6 @@ class PveBoss(commands.Cog):
                         sid,
                         view.sess["turn"],
                         act,
-                        talisman=param,
                     )
                 except Exception:
                     self._active_views.pop(sid, None)

@@ -53,6 +53,7 @@ DEFAULT_CHARACTER_SETTINGS: dict[str, str] = {
     "display_mode": "day_du",  # day_du | gon
     "auto_dismantle": "none",  # none | pham | luc | lam
     "auto_equip": "off",  # off | on
+    "auto_use_items": "on",  # on | off (AI Khiêu Chiến tự dùng Đại Hoàn Đan khi cần)
 }
 
 # Danh sách tất cả mã hiệu ứng (Set 4 món + Pháp Bảo Cam/Đỏ có tên) phải có handler trong combat engine

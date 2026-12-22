@@ -1342,6 +1342,96 @@ class TestPveReviewRegressions(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_boss_auto_ai_uses_dai_hoan_dan_and_respects_setting_and_ui_toggle(self):
+        """AI Khiêu Chiến tự động dùng Đại Hoàn Đan nguyên tử trong DB, tôn trọng cài đặt & nút bật/tắt ngay trên BossBattleView."""
+        from cogs.PvE.boss import BossBattleView, PveBoss, build_boss_battle_embed
+        from cogs.PvE.misc import PveMisc
+
+        async def _run():
+            self.pve_db.choose_initial_school(self.gid, self.uid, "kiem_tu")
+            self.pve_db.admin_give_resource(self.gid, self.uid, "tu_vi", 3500)
+            self.pve_db.admin_give_resource(self.gid, self.uid, "tower_floor", 4)
+            self.pve_db.admin_give_resource(self.gid, self.uid, "pve_dai_hoan_dan", 2)
+
+            # Mặc định auto_use_items = "on"
+            st0 = self.pve_db.get_character_state(self.gid, self.uid)
+            self.assertEqual(st0["settings"]["auto_use_items"], "on")
+            self.assertEqual(st0["shop_dai_hoan_dan"], 2)
+
+            def _force_critical_state(session_id: str) -> dict:
+                with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
+                    row = conn.execute("SELECT state_json FROM pve_boss_sessions WHERE id = ?", (session_id,)).fetchone()
+                    st_dict = json.loads(row["state_json"])
+                    st_dict["player"]["potions_left"] = 0
+                    st_dict["player"]["cur_hp"] = max(1, int(st_dict["player"]["max_hp"] * 0.20))
+                    st_dict["player"]["weapon_cd"] = 2
+                    st_dict["player"]["sig_cd"] = 2
+                    st_dict["enemy"]["gauge"] = 950
+                    st_dict["enemy"]["actions_taken"] = 1
+                    st_dict["boss_charging"] = False
+                    conn.execute(
+                        "UPDATE pve_boss_sessions SET state_json = ? WHERE id = ?",
+                        (json.dumps(st_dict, ensure_ascii=False), session_id),
+                    )
+                return self.pve_db.get_active_boss_session(self.gid, self.uid)
+
+            # 1. auto_step (tương đương watchdog 60s) tự dùng Đại Hoàn Đan khi đang bật & trừ kho nguyên tử 2 -> 1
+            sess1 = self.pve_db.start_or_resume_boss_session(self.gid, self.uid, floor=5, player_name="Tester", seed=42)
+            self.assertTrue(sess1["auto_use_items"])
+            sess1 = _force_critical_state(sess1["id"])
+            step1 = self.pve_db.step_boss_session(self.gid, self.uid, sess1["id"], sess1["turn"], "auto_step")
+            self.assertTrue(step1["state"].player.big_potion_used)
+            self.assertTrue(step1["auto_used_big_potion"])
+            self.assertEqual(step1["shop_dai_hoan_dan"], 1)
+            self.assertEqual(self.pve_db.get_character_state(self.gid, self.uid)["shop_dai_hoan_dan"], 1)
+
+            emb1 = build_boss_battle_embed("Tester", step1)
+            self.assertIn("Đại Hoàn Đan: **0/1** *(đã dùng)*", emb1.description or "")
+            self.assertIn("AI dùng đồ: **BẬT**", emb1.description or "")
+
+            # Kết thúc phiên #1 bằng rút lui để thử phiên #2
+            if step1["status"] == "active":
+                self.pve_db.step_boss_session(self.gid, self.uid, sess1["id"], step1["turn"], "flee")
+
+            # 2. Tắt AI dùng đồ bằng nút trên BossBattleView -> chạy "auto" tuyệt đối không trừ Đại Hoàn Đan
+            self.pve_db.admin_give_resource(self.gid, self.uid, "stamina", 100)
+            sess2 = self.pve_db.start_or_resume_boss_session(self.gid, self.uid, floor=5, player_name="Tester", seed=99)
+            bot = MagicMock()
+            boss_cog = PveBoss(bot)
+            boss_cog.pve_db = self.pve_db
+            author = _make_fake_member(self.uid, "Tester")
+            view = BossBattleView(boss_cog, self.gid, author, sess2)
+            inter_tog = _make_strict_disnake_interaction(self.gid, self.uid)
+            await view._on_toggle_auto_use_items(inter_tog)
+            self.assertFalse(view.sess["auto_use_items"])
+            self.assertEqual(self.pve_db.get_character_state(self.gid, self.uid)["settings"]["auto_use_items"], "off")
+            view.stop()
+
+            sess2 = _force_critical_state(sess2["id"])
+            done2 = self.pve_db.step_boss_session(self.gid, self.uid, sess2["id"], sess2["turn"], "auto")
+            self.assertFalse(done2["state"].player.big_potion_used)
+            self.assertFalse(done2["auto_used_big_potion"])
+            self.assertEqual(done2["shop_dai_hoan_dan"], 1)
+
+            # 3. Bật lại qua /pve caidat tu_dung_do:on -> chạy "auto" được phép tự dùng Đại Hoàn Đan (1 -> 0)
+            misc_cog = PveMisc(bot)
+            misc_cog.pve_db = self.pve_db
+            inter_cfg = _make_strict_disnake_interaction(self.gid, self.uid)
+            await misc_cog.caidat.callback(
+                misc_cog, inter_cfg, hien_thi=None, tu_luyen_hoa=None, tu_mac=None, tu_dung_do="on"
+            )
+            self.assertEqual(self.pve_db.get_character_state(self.gid, self.uid)["settings"]["auto_use_items"], "on")
+
+            sess3 = self.pve_db.start_or_resume_boss_session(self.gid, self.uid, floor=5, player_name="Tester", seed=77)
+            sess3 = _force_critical_state(sess3["id"])
+            done3 = self.pve_db.step_boss_session(self.gid, self.uid, sess3["id"], sess3["turn"], "auto")
+            self.assertTrue(done3["state"].player.big_potion_used)
+            self.assertTrue(done3["auto_used_big_potion"])
+            self.assertEqual(done3["shop_dai_hoan_dan"], 0)
+            self.assertEqual(self.pve_db.get_character_state(self.gid, self.uid)["shop_dai_hoan_dan"], 0)
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

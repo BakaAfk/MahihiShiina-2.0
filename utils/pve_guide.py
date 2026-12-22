@@ -242,7 +242,7 @@ def build_pve_guide_embed(
             value=(
                 "1. **Đọc cảnh báo [Tụ Lực]:** cứ mỗi hành động thứ `4, 8, 12...`, Boss tung đòn **200% sát thương** (có cảnh báo trước 1 lượt). "
                 "Lúc đó hãy bật **Vũ Khí Phụ phòng thủ** (Hộ Thuẫn, Hồ Lô, Bát Quái Kính), Thần Thông tạo khiên, hoặc bấm **Thủ Thế** (−50% sát thương nhận + hồi 5% SL)!\n"
-                "2. **Tận dụng 3 viên Hồi Huyết Đan miễn phí:** mỗi trận Boss luôn cấp sẵn **3 viên miễn phí** (+30% SL/viên). Nếu gặp Boss khó có thể mua thêm **Đại Hoàn Đan** (+50% SL, 1 viên/trận) ở `/shop`.\n"
+                "2. **Đan dược & AI Tự động:** mỗi trận Boss cấp sẵn **3 Hồi Huyết Đan miễn phí** (+30% SL/viên) và cho dùng tối đa **1 Đại Hoàn Đan** (+50% SL, `/shop`). Khi bấm **Tự động**, AI chiến thuật được phép tự dùng đan khi nguy kịch (bật/tắt tại trận hoặc `/pve caidat`).\n"
                 "3. **Khắc chế cơ chế Boss:** ví dụ *Thụ Yêu Ngàn Năm* & *Tam Đầu Độc Giao* rất sợ hiệu ứng **Bỏng / Cấm hồi máu** (Phù Hạp, Sơn Thủy Cấm Chế Phù); *Cổ Thạch Khôi Lỗi* Thủ cực dày nên ưu tiên vũ khí có **Phá Giáp** (Trường Thương, Trọng Kiếm, Phù Bút, Cổ Cầm).\n"
                 "4. **Tránh kéo quá dài:** giới hạn trận là **30 lượt**; từ **lượt 20** Boss sẽ **Cuồng Nộ (+50% Công)** *(riêng Viêm Ma Vương từ lượt 15)*."
             ),
