@@ -137,6 +137,9 @@ class CharacterProfileView(disnake.ui.View):
         self.use_pill_btn.label = f"Dùng Hồi Linh Đan ({pills})"
         self.use_pill_btn.disabled = (not is_owner) or (pills <= 0)
         self.equip_ui_btn.disabled = not is_owner
+        chests_cnt = int(self.char_state.get("chests_total", 0) or 0)
+        self.pve_tui_btn.label = f"Túi PvE ({chests_cnt} rương)" if chests_cnt > 0 else "Túi PvE"
+        self.pve_tui_btn.disabled = not is_owner
 
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.viewer_id:
@@ -201,6 +204,22 @@ class CharacterProfileView(disnake.ui.View):
             pve_db=pve_db,
         )
         await interaction.response.send_message(embed=inv_view.build_embed(), view=inv_view)
+
+    @disnake.ui.button(label="Túi PvE", style=disnake.ButtonStyle.primary)
+    async def pve_tui_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+        from utils.pve_chest_ui import PveInventoryView
+
+        pve_db = get_pve_db()
+        inv_state = await asyncio.to_thread(pve_db.get_pve_inventory, self.guild_id, interaction.author.id)
+        tui_view = PveInventoryView(
+            interaction.client,
+            self.guild_id,
+            interaction.author,
+            interaction.author.id,
+            inv_state,
+            pve_db=pve_db,
+        )
+        await interaction.response.send_message(embed=tui_view.build_embed(), view=tui_view)
 
     @disnake.ui.button(label="Cẩm Nang Tân Thủ", style=disnake.ButtonStyle.secondary)
     async def guide_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):

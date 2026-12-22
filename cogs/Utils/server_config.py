@@ -108,6 +108,7 @@ PVE_SETTING_CHOICES = [
     "raid_duration_hours",
     "raid_tickets",
     "raid_min_account_age_days",
+    "hunt_raid_spawn_chance",
     "captcha_actions_per_hour",
     "captcha_random_one_in",
     "hunt_event_chance",

@@ -549,8 +549,55 @@ def build_character_profile_embed(
         f"Huyền Thiết: **{char_state['huyen_thiet']:,}** • Linh Trần: **{char_state['linh_tran']:,}** • Cống Hiến: **{char_state['cong_hien']:,}**",
         f"Mảnh Thiên Đạo: **{char_state['manh_thien_dao']}/15** • Hồi Linh Đan: **{char_state['hoi_linh_dan']}** • Hộ Phù: **{char_state['ho_phu']}**",
     ]
+    chests_total = int(char_state.get("chests_total", 0) or 0)
+    if chests_total > 0:
+        res_lines.append(f"Bảo Rương chưa mở: **{chests_total}** *(dùng `/pve tui` để khai ấn)*")
     embed.add_field(name="3. Trấn Yêu Tháp & Tài nguyên", value="\n".join(res_lines), inline=False)
     return embed
+
+
+def format_auto_equip_change_lines(
+    changes: list[dict[str, Any]],
+    *,
+    include_short_id: bool = True,
+) -> list[str]:
+    """Định dạng danh sách chi tiết từng ô Pháp Bảo đã đổi (`món cũ → món mới`) khi tự động mặc."""
+    gd = get_game_data()
+    lines: list[str] = []
+    for chg in changes:
+        s_name = gd.slots[chg["slot"]]["name"]
+        old_it = chg.get("old_item")
+        new_it = chg.get("new_item")
+        if new_it is None and old_it is not None:
+            lines.append(
+                f"• `{s_name:<12}` Tháo {format_item_label(old_it, include_short_id=include_short_id)} "
+                f"*(iLv {old_it['ilv']})* *(chuyển sang Song Thủ)*"
+            )
+        elif old_it is None and new_it is not None:
+            lines.append(
+                f"• `{s_name:<12}` *(Trống)* → {format_item_label(new_it, include_short_id=include_short_id)} "
+                f"*(iLv {new_it['ilv']})*"
+            )
+        elif old_it is not None and new_it is not None:
+            lines.append(
+                f"• `{s_name:<12}` {format_item_label(old_it, include_short_id=include_short_id)} *(iLv {old_it['ilv']})* "
+                f"→ {format_item_label(new_it, include_short_id=include_short_id)} *(iLv {new_it['ilv']})*"
+            )
+    return lines
+
+
+def format_auto_equip_drop_tag(item: dict[str, Any]) -> str:
+    """Nhãn `[Đã tự mặc]` kèm chi tiết đổi từ món cũ nào sang món mới khi tự mặc lúc nhặt đồ / mở rương."""
+    if not item.get("auto_equipped"):
+        return ""
+    prev = item.get("auto_equipped_from")
+    un_off = item.get("auto_unequipped_offhand")
+    off_note = f"; tháo {format_item_label(un_off)}" if un_off is not None else ""
+    new_lbl = f"{format_item_label(item)} (iLv {item['ilv']})"
+    if prev is not None:
+        old_lbl = f"{format_item_label(prev)} (iLv {prev['ilv']})"
+        return f" **[Đã tự mặc]** *(đổi {old_lbl} → {new_lbl}{off_note})*"
+    return f" **[Đã tự mặc]** *(ô trống → {new_lbl}{off_note})*"
 
 
 async def autocomplete_user_items(

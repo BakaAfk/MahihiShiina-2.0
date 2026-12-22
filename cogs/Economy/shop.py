@@ -342,7 +342,7 @@ class ShopCommands(commands.Cog):
         for idx, chunk in enumerate(pages, start=1):
             embed = make_embed(
                 title=f"Cửa hàng Server — {inter.guild.name}",
-                description="Mua bằng `/shop buy <id>` • Kích hoạt Power-up bằng `/use` • Xem hiệu ứng tại `/cooldowns`.",
+                description="Mua bằng `/shop buy <id> [quantity]` • Kích hoạt Power-up bằng `/use` • Xem hiệu ứng tại `/cooldowns`.",
                 color=Theme.GOLD,
                 requester=inter.author,
                 footer=f"Trang {idx}/{len(pages)} • {len(items)} vật phẩm",
@@ -378,11 +378,12 @@ class ShopCommands(commands.Cog):
     async def shop_view(self, inter: disnake.ApplicationCommandInteraction):
         await self._run_shop_view(inter)
 
-    @shop_group.sub_command(name="buy", description="Mua vật phẩm, Power-up hoặc Role từ cửa hàng")
+    @shop_group.sub_command(name="buy", description="Mua vật phẩm, Power-up hoặc Role từ cửa hàng (hỗ trợ mua số lượng lớn)")
     async def shop_buy(
         self,
         inter: disnake.ApplicationCommandInteraction,
         item_id: int = commands.Param(ge=1, description="ID vật phẩm (xem trong /shop view)"),
+        quantity: int = commands.Param(default=1, ge=1, le=99, description="Số lượng muốn mua (mặc định: 1)"),
     ):
         if not await self._ensure_enabled(inter):
             return
@@ -394,27 +395,41 @@ class ShopCommands(commands.Cog):
 
         try:
             purchase = await asyncio.to_thread(
-                self.db.buy_shop_item, inter.guild.id, inter.author.id, item_id, discount_pct=discount_pct
+                self.db.buy_shop_item,
+                inter.guild.id,
+                inter.author.id,
+                item_id,
+                quantity=quantity,
+                discount_pct=discount_pct,
             )
         except EconomyError as exc:
             await send_error(inter, str(exc))
             return
 
         item = purchase["item"]
+        qty = int(purchase.get("quantity", 1))
+        unit_price = int(purchase.get("unit_price", item["price"]))
+        total_price = int(purchase.get("total_price", unit_price * qty))
+        orig_total = int(purchase.get("original_total_price", item.get("original_price", unit_price) * qty))
+
         extra_note = ""
         if purchase.get("discount_applied", 0) > 0:
-            extra_note += f"\n*(Khí Vận giảm **{purchase['discount_applied']}%** — giá gốc {fmt_coins(item.get('original_price', item['price']))})*"
+            extra_note += f"\n*(Khí Vận giảm **{purchase['discount_applied']}%** — giá gốc {fmt_coins(orig_total)})*"
         if item["item_type"] == "role" and item["role_id"]:
             role = inter.guild.get_role(int(item["role_id"]))
             if role is None:
-                await asyncio.to_thread(self.db.refund_shop_purchase, inter.guild.id, inter.author.id, item_id, item["price"])
+                await asyncio.to_thread(
+                    self.db.refund_shop_purchase, inter.guild.id, inter.author.id, item_id, total_price, qty
+                )
                 await send_error(inter, "Role gắn với vật phẩm không còn tồn tại trong server. Đã hoàn tiền 100%.")
                 return
             try:
                 await inter.author.add_roles(role, reason=f"Mua từ Server Shop (#{item_id})")
-                extra_note = f"\nĐã tự động trao vai trò {role.mention} cho bạn!"
+                extra_note += f"\nĐã tự động trao vai trò {role.mention} cho bạn!"
             except (disnake.Forbidden, disnake.HTTPException):
-                await asyncio.to_thread(self.db.refund_shop_purchase, inter.guild.id, inter.author.id, item_id, item["price"])
+                await asyncio.to_thread(
+                    self.db.refund_shop_purchase, inter.guild.id, inter.author.id, item_id, total_price, qty
+                )
                 await send_error(
                     inter,
                     f"Bot không đủ quyền để trao vai trò {role.mention} (hãy đặt Role của bot cao hơn). Đã hoàn tiền 100%.",
@@ -424,17 +439,37 @@ class ShopCommands(commands.Cog):
         elif item["item_type"] == "powerup":
             ecode = item.get("effect_code") or ""
             if ecode in ("rob_shield", "cccd_shield", "streak_freeze", "casino_insurance", "rob_charm"):
-                extra_note = "\n*Vật phẩm này sẽ **tự động kích hoạt** khi đủ điều kiện (xem số lượng tại `/inv`).*"
+                extra_note += "\n*Vật phẩm này sẽ **tự động kích hoạt** khi đủ điều kiện (xem số lượng tại `/inv`).*"
             elif ecode == "pathway_switch":
-                extra_note = "\n*Dùng lệnh `/pathway switch` để chuyển sang Con Đường khác trong kho (giữ nguyên Danh Sách).*"
+                extra_note += "\n*Dùng lệnh `/pathway switch` để chuyển sang Con Đường khác trong kho (giữ nguyên Danh Sách).*"
+            elif ecode == "pve_dai_hoan_dan":
+                extra_note += "\n*Dùng trực tiếp trong trận `/pve khieuchien` (xem tại `/pve tui`).*"
+            elif ecode == "pve_thien_cong_phu":
+                extra_note += "\n*Dùng khi cường hóa tại `/phapbao cuonghoa` (xem tại `/pve tui`).*"
+            elif ecode in ("pve_hoi_linh_dan", "pve_chuyen_tu_dan"):
+                extra_note += f"\n*Dùng lệnh `/use` để kích hoạt **{item['name']}** (xem tại `/pve tui`).*"
             else:
-                extra_note = f"\n*Dùng lệnh `/use` để kích hoạt **{item['name']}** bất cứ lúc nào!*"
+                extra_note += f"\n*Dùng lệnh `/use` để kích hoạt **{item['name']}** bất cứ lúc nào!*"
+
+        if qty > 1:
+            buy_desc = (
+                f"Bạn đã mua **{qty}× {item['name']}** với tổng giá **{fmt_coins(total_price)}** "
+                f"*({fmt_coins(unit_price)}/cái)*.{extra_note}"
+            )
+            log_summary = (
+                f"{inter.author.display_name} mua {qty}× '{item['name']}' "
+                f"tổng giá {fmt_coins(total_price)} ({fmt_coins(unit_price)}/cái)."
+            )
+        else:
+            buy_desc = f"Bạn đã mua **{item['name']}** với giá **{fmt_coins(total_price)}**.{extra_note}"
+            log_summary = f"{inter.author.display_name} mua '{item['name']}' giá {fmt_coins(total_price)}."
 
         embed = success_embed(
             "Mua hàng thành công",
-            f"Bạn đã mua **{item['name']}** với giá **{fmt_coins(item['price'])}**.{extra_note}",
+            buy_desc,
             requester=inter.author,
         )
+        embed.add_field(name="Số lượng mua", value=f"**{qty}**", inline=True)
         embed.add_field(name="Ví còn lại", value=f"**{fmt_coins(purchase['balance_after'])}**", inline=True)
         embed.add_field(name="Đang sở hữu", value=f"**{purchase['owned_after']}**", inline=True)
         await inter.response.send_message(embed=embed)
@@ -448,7 +483,7 @@ class ShopCommands(commands.Cog):
             actor=inter.author,
             channel=inter.channel,
             title="Mua vật phẩm Shop",
-            summary=f"{inter.author.display_name} mua '{item['name']}' giá {fmt_coins(item['price'])}.",
+            summary=log_summary,
             details=purchase,
             send_to_discord=False,
             respect_ignore_user=False,
@@ -1207,7 +1242,7 @@ class ShopCommands(commands.Cog):
             color=Theme.PRIMARY,
             author=target,
             requester=inter.author,
-            footer="Xem mô tả tại /shop view • Dùng vật phẩm với /use",
+            footer="Xem mô tả tại /shop view • Dùng với /use • Túi PvE & Bảo Rương: /pve tui",
         )
         # Keep each field within Discord's 1024-character limit even with renamed items.
         for index, group in enumerate(chunk_items(stock, 7)):

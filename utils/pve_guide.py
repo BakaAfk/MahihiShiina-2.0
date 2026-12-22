@@ -47,6 +47,9 @@ def build_pve_guide_embed(
     boss_cost = _cfg_int(pve_cfg, "boss_cost", 20)
     refund_pct = _cfg_int(pve_cfg, "loss_stamina_refund_pct", 50)
     spawn_h = _cfg_int(pve_cfg, "raid_spawn_hour", 12)
+    raw_hunt_raid = pve_cfg.get("hunt_raid_spawn_chance")
+    hunt_raid_chance = 0.5 if raw_hunt_raid is None else float(raw_hunt_raid)
+    hunt_raid_txt = f"{hunt_raid_chance:g}%"
 
     tab_keys = [k for k, _, _ in GUIDE_TABS]
     if tab_key not in tab_keys:
@@ -256,9 +259,9 @@ def build_pve_guide_embed(
         title="Cẩm Nang Trấn Yêu Tháp — 7. Hung Thú Giáng Thế, Tài Nguyên & Câu Lệnh",
         description=(
             f"**Hung Thú Giáng Thế (`/hungthu xem|tancong|muave|thongke`)** là World Boss chung của cả server:\n"
-            f"• Xuất hiện lúc **{spawn_h:02d}:00 giờ VN** hằng ngày, tồn tại 22 giờ (Thứ 2/5 *Bắc Minh Côn*, Thứ 3/6 *Cổ Thạch Cự Thần*, Thứ 4/7 *Hắc Diệm Ma Long*, **Chủ Nhật ngẫu nhiên & thưởng ×1.5**).\n"
-            "• Mỗi người có **3 vé miễn phí/ngày** (mua thêm tối đa 2 vé bằng SC). Điều kiện nhận thưởng tổng kết: **Cảnh Giới ≥ Luyện Khí, Cấp ≥ 10** và tài khoản Discord ≥ 14 ngày.\n"
-            "• Hạ gục nhận **Bảo Rương (Đồng → Ngân → Kim → Thiên Đạo)** + **Điểm Cống Hiến**; người chém đòn kết liễu nhận thêm Ngân Rương + danh hiệu **「Trảm Yêu Giả」**!"
+            f"• Xuất hiện lúc **{spawn_h:02d}:00 giờ VN** hằng ngày (tồn tại 22 giờ), và mỗi lượt `/pve sanyeu` cũng có **{hunt_raid_txt}** cơ hội đánh thức Hung Thú nếu server chưa có kỳ đang hoạt động!\n"
+            "• Mỗi người có **3 vé miễn phí/ngày** (mua thêm tối đa 2 vé bằng SC). Điều kiện nhận thưởng: **Cảnh Giới ≥ Luyện Khí, Cấp ≥ 10** và tài khoản Discord ≥ 14 ngày.\n"
+            "• Hạ gục nhận **Bảo Rương (Đồng → Ngân → Kim → Thiên Đạo)** lưu trong **Túi PvE (`/pve tui`)** để tự khai ấn Gacha bất cứ lúc nào + **Điểm Cống Hiến**; đòn kết liễu nhận thêm Ngân Rương + danh hiệu **「Trảm Yêu Giả」**!"
         ),
         color=Theme.INFO,
         footer=footer_txt,
@@ -279,7 +282,8 @@ def build_pve_guide_embed(
         name="Tra Cứu Nhanh Toàn Bộ Câu Lệnh",
         value=(
             "• `/pve nhanvat` — Hồ sơ Tu Sĩ, chọn Lưu Phái, dùng Hồi Linh Đan\n"
-            "• `/pve sanyeu [tang] [so_lan]` — Săn Yêu tự động 1–5 lượt\n"
+            "• `/pve tui` — Túi Đồ PvE riêng (Bảo Rương chưa mở + khai ấn Gacha, tài nguyên & đan dược PvE)\n"
+            f"• `/pve sanyeu [tang] [so_lan]` — Săn Yêu tự động 1–5 lượt ({hunt_raid_txt}/lượt triệu hồi Hung Thú)\n"
             "• `/pve khieuchien [tang]` — Đánh Yêu Vương theo lượt\n"
             "• `/hungthu xem|tancong|muave|thongke` — Hung Thú Giáng Thế server\n"
             "• `/phapbao kho|xem|mac|thao|tumac|khoa` — Quản lý kho, mặc đồ & tự động mặc\n"

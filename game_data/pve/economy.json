@@ -65,7 +65,7 @@
       "name": "Cam Bảo Rương (Chọn Ô)",
       "cost": 300,
       "weekly_limit": 1,
-      "description": "Mở nhận ngay 1 Pháp Bảo phẩm Cam ở vị trí bạn chọn (iLv theo cấp hiện tại)."
+      "description": "Lưu vào Túi PvE (/pve tui) — khai ấn nhận 1 Pháp Bảo phẩm Cam ở vị trí đã chọn (iLv theo cấp lúc mở)."
     },
     "manh_thien_dao": {
       "id": "manh_thien_dao",
@@ -79,7 +79,7 @@
       "name": "Hồi Linh Đan (Tông Môn)",
       "cost": 25,
       "weekly_limit": 3,
-      "description": "Cộng vào túi tài nguyên PvE (dùng trong /pve nhanvat để hồi Linh Lực theo cấu hình PvE)."
+      "description": "Cộng vào Túi PvE (/pve tui hoặc /pve nhanvat) để hồi Linh Lực theo cấu hình PvE."
     },
     "danh_hieu_do_long_gia": {
       "id": "danh_hieu_do_long_gia",

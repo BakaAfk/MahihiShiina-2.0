@@ -258,6 +258,21 @@ class PveDB:
                     purchases_json TEXT NOT NULL DEFAULT '{{}}',
                     PRIMARY KEY (guild_id, user_id, week)
                 );
+
+                CREATE TABLE IF NOT EXISTS pve_chests (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    guild_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    chest_id TEXT NOT NULL,
+                    raid_level INTEGER NOT NULL DEFAULT 10,
+                    reward_mult REAL NOT NULL DEFAULT 1.0,
+                    chosen_slot TEXT,
+                    source TEXT NOT NULL DEFAULT 'raid',
+                    created_at INTEGER NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_pve_chests_owner
+                    ON pve_chests (guild_id, user_id, chest_id, id);
                 """
             )
             # Migration an toàn cho cột bổ sung
@@ -699,6 +714,7 @@ class PveDB:
             prog = compute_level_progress(int(c_row["exp"]), int(c_row["realm_idx"]))
             sch_id = char_row["school_id"]
             cur_eq = {str(x["slot"]): x for x in self._get_equipped_items_locked(conn, gid, uid)}
+            orig_eq = dict(cur_eq)
             cur_cp = aggregate_character_stats(prog.level, sch_id, cur_eq).combat_power
             any_auto_eq = False
 
@@ -732,9 +748,19 @@ class PveDB:
 
             if any_auto_eq:
                 for it in kept:
-                    if cur_eq.get(it["slot"]) is it:
+                    sl = str(it["slot"])
+                    if cur_eq.get(sl) is it:
                         it["equipped"] = True
                         it["auto_equipped"] = True
+                        prev_it = orig_eq.get(sl)
+                        it["auto_equipped_from"] = prev_it if (prev_it is not None and prev_it.get("id") != it.get("id")) else None
+                        if (
+                            sl == "weapon"
+                            and is_two_handed_weapon(it.get("base_type"))
+                            and orig_eq.get("offhand") is not None
+                            and "offhand" not in cur_eq
+                        ):
+                            it["auto_unequipped_offhand"] = orig_eq["offhand"]
                 self._compute_stats_and_sync_power_locked(conn, gid, uid, char_row, now)
 
         return kept, dismantled, total_dust
@@ -800,6 +826,17 @@ class PveDB:
             )
             dai_hoan_qty = self._count_shop_item_locked(conn, gid, uid, "pve_dai_hoan_dan")
             thien_cong_qty = self._count_shop_item_locked(conn, gid, uid, "pve_thien_cong_phu")
+            chest_rows = conn.execute(
+                """
+                SELECT chest_id, COUNT(*) AS cnt
+                FROM pve_chests
+                WHERE guild_id = ? AND user_id = ?
+                GROUP BY chest_id
+                """,
+                (gid, uid),
+            ).fetchall()
+            chests_by_type = {str(r["chest_id"]): int(r["cnt"]) for r in chest_rows}
+            chests_total = sum(chests_by_type.values())
 
         try:
             cleared = [int(x) for x in json.loads(char_row["cleared_json"] or "[]")]
@@ -835,6 +872,8 @@ class PveDB:
             "ho_phu": int(char_row["ho_phu"]),
             "shop_dai_hoan_dan": dai_hoan_qty,
             "shop_thien_cong_phu": thien_cong_qty,
+            "chests_total": chests_total,
+            "chests_by_type": chests_by_type,
             "tower_floor": int(char_row["tower_floor"]),
             "floor_wins": int(char_row["floor_wins"]),
             "cleared_floors": cleared,
@@ -1639,6 +1678,7 @@ class PveDB:
         floor: int | None = None,
         runs: int = 1,
         player_name: str = "Tu Sĩ",
+        raid_channel_id: int | str | None = None,
         seed: int | None = None,
     ) -> dict[str, Any]:
         gid, uid = str(guild_id), str(user_id)
@@ -1765,6 +1805,22 @@ class PveDB:
             if wins > 0:
                 self._advance_daily_quest_locked(conn, gid, uid, "hunt_wins", wins, now)
 
+            # Mỗi lần săn yêu có 0.5% (cấu hình PVE_CONFIG.hunt_raid_spawn_chance) triệu hồi Hung Thú nếu server chưa có kỳ active
+            spawned_raid: dict[str, Any] | None = None
+            hunt_raid_chance = _cfg_float("hunt_raid_spawn_chance", 0.5)
+            if hunt_raid_chance > 0.0 and encounters:
+                prob = min(1.0, max(0.0, hunt_raid_chance / 100.0))
+                if any(rng.random() < prob for _ in range(len(encounters))):
+                    cfg_raid_ch = _cfg_int("raid_channel_id", 0)
+                    eff_ch_id = cfg_raid_ch if cfg_raid_ch > 0 else raid_channel_id
+                    spawned_raid = self._try_spawn_hunt_raid_locked(
+                        conn,
+                        gid,
+                        channel_id=eff_ch_id,
+                        now=now,
+                        rng=rng,
+                    )
+
             new_prog = compute_level_progress(new_exp, realm_idx)
             return {
                 "floor": target_f,
@@ -1786,6 +1842,7 @@ class PveDB:
                 "unlocked_next_floor": unlocked_next,
                 "new_tower_floor": new_floor,
                 "boss_gate_pending": is_boss_floor(target_f) and target_f not in cleared,
+                "spawned_raid": spawned_raid,
             }
 
     # =========================================================================
@@ -2235,6 +2292,111 @@ class PveDB:
             "settled": bool(row["settled"]),
         }
 
+    def _create_raid_record_locked(
+        self,
+        conn: sqlite3.Connection,
+        gid: str,
+        *,
+        r_date: str,
+        vn_dt: datetime,
+        channel_id: int | str | None,
+        duration_hours: int,
+        now: int,
+        rng: random.Random,
+    ) -> dict[str, Any]:
+        gd = get_game_data()
+        window_sec = int(gd.raids_cfg["active_window_days"]) * 86400
+        active_rows = conn.execute(
+            """
+            SELECT pc.user_id, COALESCE(uc.exp, 0) AS exp, COALESCE(uc.realm_idx, 0) AS realm_idx
+            FROM pve_characters pc
+            LEFT JOIN user_cultivation uc ON uc.guild_id = pc.guild_id AND uc.user_id = pc.user_id
+            WHERE pc.guild_id = ? AND pc.school_id IS NOT NULL AND pc.last_action_ts >= ?
+            """,
+            (gid, now - window_sec),
+        ).fetchall()
+
+        active_levels: list[int] = []
+        for ar in active_rows:
+            lv = compute_level_progress(int(ar["exp"]), int(ar["realm_idx"])).level
+            if lv >= int(gd.raids_cfg["min_level"]):
+                active_levels.append(lv)
+
+        raid_lv = compute_median_raid_level(active_levels)
+        st_row = conn.execute("SELECT hp_mult FROM pve_raid_state WHERE guild_id = ?", (gid,)).fetchone()
+        hp_mult = float(st_row["hp_mult"]) if st_row else 1.0
+        max_hp = compute_initial_raid_hp(len(active_levels), raid_lv, hp_mult)
+
+        boss_id, reward_mult = pick_raid_boss_for_weekday(vn_dt.weekday(), rng)
+        ends_at = now + duration_hours * 3600
+
+        cur = conn.execute(
+            """
+            INSERT INTO pve_raids (
+                guild_id, raid_date, boss_id, level, max_hp, hp, phase, status,
+                reward_mult, spawned_at, ends_at, channel_id, settled
+            ) VALUES (?, ?, ?, ?, ?, ?, 1, 'active', ?, ?, ?, ?, 0)
+            """,
+            (
+                gid,
+                r_date,
+                boss_id,
+                raid_lv,
+                max_hp,
+                max_hp,
+                reward_mult,
+                now,
+                ends_at,
+                str(channel_id) if channel_id else None,
+            ),
+        )
+        created = conn.execute("SELECT * FROM pve_raids WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return self._row_to_raid(created)
+
+    def _try_spawn_hunt_raid_locked(
+        self,
+        conn: sqlite3.Connection,
+        gid: str,
+        *,
+        channel_id: int | str | None,
+        now: int,
+        rng: random.Random,
+    ) -> dict[str, Any] | None:
+        """Triệu hồi Hung Thú từ sự kiện hiếm khi Săn Yêu (chỉ tạo khi server chưa có Hung Thú đang hoạt động)."""
+        active_any = conn.execute(
+            """
+            SELECT id FROM pve_raids
+            WHERE guild_id = ? AND settled = 0 AND status = 'active' AND hp > 0 AND ends_at > ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (gid, now),
+        ).fetchone()
+        if active_any is not None:
+            return None
+
+        vn_dt = _vn_now(now)
+        duration_hours = _cfg_int("raid_duration_hours", 22)
+        base_date = vn_dt.strftime("%Y-%m-%d")
+        r_date = f"{base_date}-hunt-{now}"
+        suffix = 1
+        while conn.execute(
+            "SELECT 1 FROM pve_raids WHERE guild_id = ? AND raid_date = ?",
+            (gid, r_date),
+        ).fetchone():
+            r_date = f"{base_date}-hunt-{now}-{suffix}"
+            suffix += 1
+
+        return self._create_raid_record_locked(
+            conn,
+            gid,
+            r_date=r_date,
+            vn_dt=vn_dt,
+            channel_id=channel_id,
+            duration_hours=duration_hours,
+            now=now,
+            rng=rng,
+        )
+
     def spawn_daily_raid_if_needed(
         self,
         guild_id: int | str,
@@ -2256,8 +2418,6 @@ class PveDB:
 
         r_date = vn_dt.strftime("%Y-%m-%d")
         rng = random.Random(seed if seed is not None else (int(gid) ^ now))
-        gd = get_game_data()
-        window_sec = int(gd.raids_cfg["active_window_days"]) * 86400
 
         # Kiểm tra raid đang hoạt động và tạo raid mới trong CÙNG 1 transaction BEGIN IMMEDIATE
         with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
@@ -2293,52 +2453,16 @@ class PveDB:
                     r_date = f"{vn_dt.strftime('%Y-%m-%d')}-force-{now}-{suffix}"
                     suffix += 1
 
-            active_rows = conn.execute(
-                """
-                SELECT pc.user_id, COALESCE(uc.exp, 0) AS exp, COALESCE(uc.realm_idx, 0) AS realm_idx
-                FROM pve_characters pc
-                LEFT JOIN user_cultivation uc ON uc.guild_id = pc.guild_id AND uc.user_id = pc.user_id
-                WHERE pc.guild_id = ? AND pc.school_id IS NOT NULL AND pc.last_action_ts >= ?
-                """,
-                (gid, now - window_sec),
-            ).fetchall()
-
-            active_levels: list[int] = []
-            for ar in active_rows:
-                lv = compute_level_progress(int(ar["exp"]), int(ar["realm_idx"])).level
-                if lv >= int(gd.raids_cfg["min_level"]):
-                    active_levels.append(lv)
-
-            raid_lv = compute_median_raid_level(active_levels)
-            st_row = conn.execute("SELECT hp_mult FROM pve_raid_state WHERE guild_id = ?", (gid,)).fetchone()
-            hp_mult = float(st_row["hp_mult"]) if st_row else 1.0
-            max_hp = compute_initial_raid_hp(len(active_levels), raid_lv, hp_mult)
-
-            boss_id, reward_mult = pick_raid_boss_for_weekday(vn_dt.weekday(), rng)
-            ends_at = now + duration_hours * 3600
-
-            cur = conn.execute(
-                """
-                INSERT INTO pve_raids (
-                    guild_id, raid_date, boss_id, level, max_hp, hp, phase, status,
-                    reward_mult, spawned_at, ends_at, channel_id, settled
-                ) VALUES (?, ?, ?, ?, ?, ?, 1, 'active', ?, ?, ?, ?, 0)
-                """,
-                (
-                    gid,
-                    r_date,
-                    boss_id,
-                    raid_lv,
-                    max_hp,
-                    max_hp,
-                    reward_mult,
-                    now,
-                    ends_at,
-                    str(channel_id) if channel_id else None,
-                ),
+            return self._create_raid_record_locked(
+                conn,
+                gid,
+                r_date=r_date,
+                vn_dt=vn_dt,
+                channel_id=channel_id,
+                duration_hours=duration_hours,
+                now=now,
+                rng=rng,
             )
-            created = conn.execute("SELECT * FROM pve_raids WHERE id = ?", (cur.lastrowid,)).fetchone()
-            return self._row_to_raid(created)
 
     def bind_raid_message(self, raid_id: int, channel_id: int | str, message_id: int | str) -> None:
         with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
@@ -2714,52 +2838,27 @@ class PveDB:
 
             for rw in settlement_rows:
                 if not rw.eligible:
-                    payouts.append({"reward": rw, "sc": 0, "stones": 0, "shards": 0, "items": []})
+                    payouts.append(
+                        {"reward": rw, "sc": 0, "stones": 0, "shards": 0, "items": [], "chests_stored": []}
+                    )
                     continue
 
                 uid = rw.user_id
                 char_row = self._ensure_character_locked(conn, gid, uid, now)
-                stats, prog, _, _ = self._compute_stats_and_sync_power_locked(conn, gid, uid, char_row, now)
+                self._compute_stats_and_sync_power_locked(conn, gid, uid, char_row, now)
 
-                total_raw_sc = 0
-                total_stones = 0
-                total_shards = 0
-                all_items: list[dict[str, Any]] = []
-                cur_pity = int(char_row["cam_pity"])
-
-                for chest_id in rw.chests:
-                    c_loot = open_raid_chest(
-                        chest_id,
-                        raid_lv,
-                        rng,
-                        player_level=prog.level,
-                        school_id=char_row["school_id"],
-                        mf_pct=stats.mf,
-                        cam_pity=cur_pity,
+                stored_chests = list(rw.chests)
+                if stored_chests:
+                    self._grant_chests_locked(
+                        conn,
+                        gid,
+                        uid,
+                        stored_chests,
+                        raid_level=raid_lv,
                         reward_mult=reward_mult,
-                        now_ts=now,
+                        source=f"hung_thu:{raid_id}:rank_{rw.rank}",
+                        now=now,
                     )
-                    cur_pity = c_loot.cam_pity_after
-                    total_raw_sc += c_loot.raw_sc
-                    total_stones += c_loot.huyen_thiet
-                    total_shards += c_loot.manh_thien_dao
-                    all_items.extend(c_loot.items)
-
-                final_sc, _ = self._credit_sc_locked(
-                    conn,
-                    gid,
-                    uid,
-                    total_raw_sc,
-                    reward_pct=stats.reward_pct,
-                    sc_bonus_pct=stats.sc_bonus_pct,
-                    tx_type="pve_raid_reward",
-                    source=f"hung_thu:{raid_id}:rank_{rw.rank}",
-                    meta={"raid_id": int(raid_id), "rank": rw.rank, "chests": rw.chests},
-                    now=now,
-                )
-                kept_items, dismantled_items, _ = self._store_or_autodismantle_items_locked(
-                    conn, gid, uid, char_row, all_items, now, allow_rare_overcap=True
-                )
 
                 try:
                     titles = json.loads(char_row["titles_json"] or "{}")
@@ -2772,15 +2871,11 @@ class PveDB:
                 conn.execute(
                     """
                     UPDATE pve_characters
-                    SET huyen_thiet = huyen_thiet + ?, cong_hien = cong_hien + ?,
-                        manh_thien_dao = manh_thien_dao + ?, cam_pity = ?, titles_json = ?, updated_at = ?
+                    SET cong_hien = cong_hien + ?, titles_json = ?, updated_at = ?
                     WHERE guild_id = ? AND user_id = ?
                     """,
                     (
-                        total_stones,
                         rw.cong_hien,
-                        total_shards,
-                        cur_pity,
                         json.dumps(titles, ensure_ascii=False),
                         now,
                         gid,
@@ -2790,11 +2885,12 @@ class PveDB:
                 payouts.append(
                     {
                         "reward": rw,
-                        "sc": final_sc,
-                        "stones": total_stones,
-                        "shards": total_shards,
-                        "items": kept_items,
-                        "auto_dismantled": len(dismantled_items),
+                        "sc": 0,
+                        "stones": 0,
+                        "shards": 0,
+                        "items": [],
+                        "auto_dismantled": 0,
+                        "chests_stored": stored_chests,
                     }
                 )
 
@@ -2984,6 +3080,7 @@ class PveDB:
                 raise PveError("Bạn đã sở hữu vĩnh viễn danh hiệu này rồi.")
 
             granted_item: dict[str, Any] | None = None
+            stored_chest: dict[str, Any] | None = None
             if shop_key == "ho_phu":
                 conn.execute(
                     "UPDATE pve_characters SET cong_hien = cong_hien - ?, ho_phu = ho_phu + 1, updated_at = ? WHERE guild_id = ? AND user_id = ?",
@@ -3006,23 +3103,18 @@ class PveDB:
                     (cost, json.dumps(titles, ensure_ascii=False), now, gid, uid),
                 )
             elif shop_key == "cam_ruong_chon_o":
-                cur_count = int(
-                    conn.execute(
-                        "SELECT COUNT(*) AS cnt FROM pve_items WHERE guild_id = ? AND user_id = ?",
-                        (gid, uid),
-                    ).fetchone()["cnt"]
+                self._grant_chests_locked(
+                    conn,
+                    gid,
+                    uid,
+                    ["cam_ruong_chon_o"],
+                    raid_level=max(1, prog.level),
+                    reward_mult=1.0,
+                    chosen_slot=chosen_slot,
+                    source="cong_hien_shop",
+                    now=now,
                 )
-                if cur_count >= int(char_row["inv_cap"]):
-                    raise PveError("Kho Pháp Bảo đã đầy, hãy dọn kho trước khi mua Cam Bảo Rương.")
-                granted_item = generate_item(
-                    prog.level,
-                    "cam",
-                    rng,
-                    slot=chosen_slot,
-                    school_id=char_row["school_id"],
-                    now_ts=now,
-                )
-                self._insert_item_locked(conn, gid, uid, granted_item, now)
+                stored_chest = {"chest_id": "cam_ruong_chon_o", "chosen_slot": chosen_slot}
                 conn.execute(
                     "UPDATE pve_characters SET cong_hien = cong_hien - ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
                     (cost, now, gid, uid),
@@ -3044,7 +3136,314 @@ class PveDB:
                 "cost": cost,
                 "cong_hien_after": int(char_row["cong_hien"]) - cost,
                 "granted_item": granted_item,
+                "stored_chest": stored_chest,
             }
+
+    # =========================================================================
+    # TÚI ĐỒ PvE & BẢO RƯƠNG LƯU KHO (/pve tui)
+    # =========================================================================
+
+    CHEST_DISPLAY_ORDER: tuple[str, ...] = ("thien_dao", "kim", "cam_ruong_chon_o", "ngan", "dong")
+
+    @staticmethod
+    def _chest_display_name(chest_id: str) -> str:
+        gd = get_game_data()
+        if chest_id == "cam_ruong_chon_o":
+            return str(gd.economy["cong_hien_shop"]["cam_ruong_chon_o"]["name"])
+        cfg = gd.drop_tables["chests"].get(chest_id)
+        return str(cfg["name"]) if cfg else str(chest_id)
+
+    def _grant_chests_locked(
+        self,
+        conn: sqlite3.Connection,
+        gid: str,
+        uid: str,
+        chest_ids: list[str],
+        *,
+        raid_level: int = 10,
+        reward_mult: float = 1.0,
+        chosen_slot: str | None = None,
+        source: str = "raid",
+        now: int,
+    ) -> list[int]:
+        inserted_ids: list[int] = []
+        eff_lv = max(1, min(50, int(raid_level)))
+        eff_mult = max(0.1, float(reward_mult))
+        for cid in chest_ids:
+            cur = conn.execute(
+                """
+                INSERT INTO pve_chests (
+                    guild_id, user_id, chest_id, raid_level, reward_mult, chosen_slot, source, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (gid, uid, str(cid), eff_lv, eff_mult, chosen_slot, str(source), now),
+            )
+            inserted_ids.append(int(cur.lastrowid or 0))
+        return inserted_ids
+
+    def get_pve_inventory(self, guild_id: int | str, user_id: int | str) -> dict[str, Any]:
+        """Truy vấn Túi Đồ PvE riêng biệt (Bảo Rương chưa mở, Tài nguyên Lò Rèn/Tông Môn & Đan dược PvE)."""
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
+            char_row = self._ensure_character_locked(conn, gid, uid, now)
+            stamina, _, _ = self._sync_stamina_locked(conn, gid, uid, char_row, now)
+            char_row = self._ensure_character_locked(conn, gid, uid, now)
+            _, prog, realm_info, _ = self._compute_stats_and_sync_power_locked(conn, gid, uid, char_row, now)
+            w_row = self.eco_db._ensure_wallet_row(conn, gid, uid, now)
+            inv_count = int(
+                conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM pve_items WHERE guild_id = ? AND user_id = ?",
+                    (gid, uid),
+                ).fetchone()["cnt"]
+            )
+            chest_rows = conn.execute(
+                """
+                SELECT chest_id, COUNT(*) AS cnt, MIN(raid_level) AS min_lv, MAX(raid_level) AS max_lv,
+                       MAX(reward_mult) AS max_mult
+                FROM pve_chests
+                WHERE guild_id = ? AND user_id = ?
+                GROUP BY chest_id
+                """,
+                (gid, uid),
+            ).fetchall()
+            slot_rows = conn.execute(
+                """
+                SELECT chosen_slot, COUNT(*) AS cnt
+                FROM pve_chests
+                WHERE guild_id = ? AND user_id = ? AND chest_id = 'cam_ruong_chon_o' AND chosen_slot IS NOT NULL
+                GROUP BY chosen_slot
+                """,
+                (gid, uid),
+            ).fetchall()
+            shop_items = {
+                "pve_dai_hoan_dan": self._count_shop_item_locked(conn, gid, uid, "pve_dai_hoan_dan"),
+                "pve_thien_cong_phu": self._count_shop_item_locked(conn, gid, uid, "pve_thien_cong_phu"),
+                "pve_hoi_linh_dan": self._count_shop_item_locked(conn, gid, uid, "pve_hoi_linh_dan"),
+                "pve_chuyen_tu_dan": self._count_shop_item_locked(conn, gid, uid, "pve_chuyen_tu_dan"),
+            }
+
+        raw_by_id = {str(r["chest_id"]): r for r in chest_rows}
+        cam_slots = {str(r["chosen_slot"]): int(r["cnt"]) for r in slot_rows}
+        chests_list: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for cid in list(self.CHEST_DISPLAY_ORDER) + [k for k in raw_by_id if k not in self.CHEST_DISPLAY_ORDER]:
+            if cid in seen:
+                continue
+            seen.add(cid)
+            r = raw_by_id.get(cid)
+            cnt = int(r["cnt"]) if r is not None else 0
+            chests_list.append(
+                {
+                    "chest_id": cid,
+                    "name": self._chest_display_name(cid),
+                    "count": cnt,
+                    "min_level": int(r["min_lv"]) if r is not None else 0,
+                    "max_level": int(r["max_lv"]) if r is not None else 0,
+                    "max_mult": float(r["max_mult"]) if r is not None else 1.0,
+                    "chosen_slots": cam_slots if cid == "cam_ruong_chon_o" else {},
+                }
+            )
+
+        return {
+            "guild_id": gid,
+            "user_id": uid,
+            "school_id": char_row["school_id"],
+            "level": prog.level,
+            "realm": realm_info,
+            "stamina": stamina,
+            "stamina_max": _cfg_int("stamina_max", 120),
+            "wallet_balance": int(w_row["balance"]),
+            "inv_count": inv_count,
+            "inv_cap": int(char_row["inv_cap"]),
+            "cam_pity": int(char_row["cam_pity"]),
+            "chests": chests_list,
+            "chests_by_type": {c["chest_id"]: c["count"] for c in chests_list if c["count"] > 0},
+            "total_chests": sum(c["count"] for c in chests_list),
+            "resources": {
+                "huyen_thiet": int(char_row["huyen_thiet"]),
+                "linh_tran": int(char_row["linh_tran"]),
+                "cong_hien": int(char_row["cong_hien"]),
+                "manh_thien_dao": int(char_row["manh_thien_dao"]),
+                "hoi_linh_dan": int(char_row["hoi_linh_dan"]),
+                "ho_phu": int(char_row["ho_phu"]),
+            },
+            "shop_items": shop_items,
+        }
+
+    def open_stored_chests(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        chest_id: str,
+        count: int = 1,
+        *,
+        seed: int | None = None,
+    ) -> dict[str, Any]:
+        """Mở nguyên tử 1–10 Bảo Rương đang lưu trong Túi PvE (`/pve tui`)."""
+        gd = get_game_data()
+        valid_chests = set(gd.drop_tables["chests"].keys()) | {"cam_ruong_chon_o"}
+        if chest_id not in valid_chests:
+            raise PveError(f"Loại Bảo Rương không hợp lệ: `{chest_id}`.")
+        qty = max(1, min(10, int(count)))
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        rng = random.Random(seed if seed is not None else random.SystemRandom().getrandbits(64))
+        pity_threshold = int(gd.drop_tables["cam_pity_threshold"])
+
+        with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
+            char_row = self._ensure_character_locked(conn, gid, uid, now)
+            if not char_row["school_id"]:
+                raise PveError("Bạn chưa chọn Lưu Phái. Hãy dùng `/pve nhanvat` để nhập môn trước khi khai ấn Bảo Rương!")
+            stats, prog, _, _ = self._compute_stats_and_sync_power_locked(conn, gid, uid, char_row, now)
+
+            rows = conn.execute(
+                """
+                SELECT id, raid_level, reward_mult, chosen_slot, source
+                FROM pve_chests
+                WHERE guild_id = ? AND user_id = ? AND chest_id = ?
+                ORDER BY id ASC
+                LIMIT ?
+                """,
+                (gid, uid, chest_id, qty),
+            ).fetchall()
+            if not rows:
+                raise PveError(f"Bạn không còn **{self._chest_display_name(chest_id)}** nào trong Túi PvE.")
+
+            popped_ids = [int(r["id"]) for r in rows]
+            placeholders = ", ".join("?" for _ in popped_ids)
+            conn.execute(f"DELETE FROM pve_chests WHERE id IN ({placeholders})", popped_ids)
+
+            total_raw_sc = 0
+            total_stones = 0
+            total_shards = 0
+            all_items: list[dict[str, Any]] = []
+            cur_pity = int(char_row["cam_pity"])
+            pity_triggered = False
+            chest_levels: list[int] = []
+            chosen_slots: list[str] = []
+
+            for r in rows:
+                r_lv = int(r["raid_level"])
+                r_mult = float(r["reward_mult"])
+                c_slot = r["chosen_slot"]
+                chest_levels.append(r_lv)
+
+                if chest_id == "cam_ruong_chon_o":
+                    eff_slot = str(c_slot) if c_slot in SLOT_IDS else None
+                    if eff_slot:
+                        chosen_slots.append(eff_slot)
+                    it = generate_item(
+                        max(prog.level, r_lv),
+                        "cam",
+                        rng,
+                        slot=eff_slot,
+                        school_id=char_row["school_id"],
+                        now_ts=now,
+                    )
+                    all_items.append(it)
+                else:
+                    pity_before = cur_pity
+                    c_loot = open_raid_chest(
+                        chest_id,
+                        r_lv,
+                        rng,
+                        player_level=max(prog.level, r_lv),
+                        school_id=char_row["school_id"],
+                        mf_pct=stats.mf,
+                        cam_pity=cur_pity,
+                        reward_mult=r_mult,
+                        now_ts=now,
+                    )
+                    cur_pity = c_loot.cam_pity_after
+                    if pity_before >= pity_threshold - 1 and cur_pity == 0:
+                        pity_triggered = True
+                    total_raw_sc += c_loot.raw_sc
+                    total_stones += c_loot.huyen_thiet
+                    total_shards += c_loot.manh_thien_dao
+                    all_items.extend(c_loot.items)
+
+            opened_count = len(rows)
+            if total_raw_sc > 0:
+                final_sc, bal_after = self._credit_sc_locked(
+                    conn,
+                    gid,
+                    uid,
+                    total_raw_sc,
+                    reward_pct=stats.reward_pct,
+                    sc_bonus_pct=stats.sc_bonus_pct,
+                    tx_type="pve_chest_open",
+                    source=f"pve_tui:{chest_id}:x{opened_count}",
+                    meta={"chest_id": chest_id, "count": opened_count, "levels": chest_levels},
+                    now=now,
+                )
+            else:
+                final_sc = 0
+                w_row = self.eco_db._ensure_wallet_row(conn, gid, uid, now)
+                bal_after = int(w_row["balance"])
+
+            kept_items, dismantled_items, dust_from_auto = self._store_or_autodismantle_items_locked(
+                conn,
+                gid,
+                uid,
+                char_row,
+                all_items,
+                now,
+                allow_rare_overcap=True,
+            )
+
+            conn.execute(
+                """
+                UPDATE pve_characters
+                SET huyen_thiet = huyen_thiet + ?, manh_thien_dao = manh_thien_dao + ?,
+                    cam_pity = ?, last_action_ts = ?, updated_at = ?
+                WHERE guild_id = ? AND user_id = ?
+                """,
+                (total_stones, total_shards, cur_pity, now, now, gid, uid),
+            )
+
+            remaining_of_type = int(
+                conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM pve_chests WHERE guild_id = ? AND user_id = ? AND chest_id = ?",
+                    (gid, uid, chest_id),
+                ).fetchone()["cnt"]
+            )
+            total_chests_after = int(
+                conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM pve_chests WHERE guild_id = ? AND user_id = ?",
+                    (gid, uid),
+                ).fetchone()["cnt"]
+            )
+
+        highest_rarity = "lam"
+        if all_items:
+            highest_rarity = max(
+                (str(it.get("rarity", "pham")) for it in all_items),
+                key=lambda r_id: RARITY_INDEX.get(r_id, 0),
+            )
+        elif chest_id == "cam_ruong_chon_o":
+            highest_rarity = "cam"
+
+        return {
+            "chest_id": chest_id,
+            "chest_name": self._chest_display_name(chest_id),
+            "opened_count": opened_count,
+            "sc_gained": final_sc,
+            "balance_after": bal_after,
+            "stones_gained": total_stones,
+            "shards_gained": total_shards,
+            "auto_dust": dust_from_auto,
+            "kept_items": kept_items,
+            "auto_dismantled": dismantled_items,
+            "all_rolled_items": all_items,
+            "highest_rarity": highest_rarity,
+            "pity_triggered": pity_triggered,
+            "cam_pity_after": cur_pity,
+            "remaining_of_type": remaining_of_type,
+            "total_chests_after": total_chests_after,
+            "chest_levels": chest_levels,
+            "chosen_slots": chosen_slots,
+        }
 
     def _ensure_shop_item_id_locked(self, conn: sqlite3.Connection, gid: str, effect_code: str, now: int) -> int:
         """Tìm ID vật phẩm Shop theo `effect_code` trong guild; tự khởi tạo từ `DEFAULT_SHOP_CATALOG` nếu chưa có."""
@@ -3352,7 +3751,7 @@ class PveDB:
         raid_level: int | None = None,
         seed: int | None = None,
     ) -> dict[str, Any]:
-        """Admin mở và trao trực tiếp 1–10 Bảo Rương Hung Thú cho thành viên (vượt trần kho, không tự Luyện Hóa)."""
+        """Admin trao 1–10 Bảo Rương Hung Thú vào Túi PvE (`/pve tui`) để thành viên tự khai ấn."""
         gd = get_game_data()
         chests_cfg = gd.drop_tables["chests"]
         if chest_id not in chests_cfg:
@@ -3360,60 +3759,33 @@ class PveDB:
         qty = max(1, min(10, int(count)))
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
-        rng = random.Random(seed if seed is not None else random.SystemRandom().getrandbits(64))
 
         with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
             char_row = self._ensure_character_locked(conn, gid, uid, now)
-            stats, prog, _, _ = self._compute_stats_and_sync_power_locked(conn, gid, uid, char_row, now)
+            _, prog, _, _ = self._compute_stats_and_sync_power_locked(conn, gid, uid, char_row, now)
             eff_raid_lv = max(10, min(50, int(raid_level) if raid_level is not None else max(10, prog.level)))
 
-            total_raw_sc = 0
-            total_stones = 0
-            total_shards = 0
-            all_items: list[dict[str, Any]] = []
-            cur_pity = int(char_row["cam_pity"])
-
-            for _ in range(qty):
-                out = open_raid_chest(
-                    chest_id,
-                    eff_raid_lv,
-                    rng,
-                    player_level=max(prog.level, eff_raid_lv),
-                    school_id=char_row["school_id"],
-                    mf_pct=stats.mf,
-                    cam_pity=cur_pity,
-                    reward_mult=1.0,
-                    now_ts=now,
-                )
-                cur_pity = out.cam_pity_after
-                total_raw_sc += out.raw_sc
-                total_stones += out.huyen_thiet
-                total_shards += out.manh_thien_dao
-                all_items.extend(out.items)
-
-            final_sc, bal_after = self._credit_sc_locked(
+            self._grant_chests_locked(
                 conn,
                 gid,
                 uid,
-                total_raw_sc,
-                reward_pct=0.0,
-                sc_bonus_pct=0.0,
-                tx_type="admin_give",
-                source=f"pve_admin_chest:{chest_id}:x{qty}",
-                meta={"chest_id": chest_id, "count": qty, "raid_level": eff_raid_lv},
+                [chest_id] * qty,
+                raid_level=eff_raid_lv,
+                reward_mult=1.0,
+                source=f"admin_givechest:{chest_id}",
                 now=now,
             )
-            for it in all_items:
-                self._insert_item_locked(conn, gid, uid, it, now)
-
-            conn.execute(
-                """
-                UPDATE pve_characters
-                SET huyen_thiet = huyen_thiet + ?, manh_thien_dao = manh_thien_dao + ?,
-                    cam_pity = ?, updated_at = ?
-                WHERE guild_id = ? AND user_id = ?
-                """,
-                (total_stones, total_shards, cur_pity, now, gid, uid),
+            total_of_type = int(
+                conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM pve_chests WHERE guild_id = ? AND user_id = ? AND chest_id = ?",
+                    (gid, uid, chest_id),
+                ).fetchone()["cnt"]
+            )
+            total_chests = int(
+                conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM pve_chests WHERE guild_id = ? AND user_id = ?",
+                    (gid, uid),
+                ).fetchone()["cnt"]
             )
 
         return {
@@ -3421,12 +3793,9 @@ class PveDB:
             "chest_name": str(chests_cfg[chest_id]["name"]),
             "count": qty,
             "raid_level": eff_raid_lv,
-            "sc_gained": final_sc,
-            "balance_after": bal_after,
-            "huyen_thiet": total_stones,
-            "manh_thien_dao": total_shards,
-            "items": all_items,
-            "cam_pity_after": cur_pity,
+            "stored": True,
+            "total_of_type": total_of_type,
+            "total_chests": total_chests,
         }
 
     def admin_manage_title(
@@ -3465,6 +3834,7 @@ class PveDB:
         gid, uid = str(guild_id), str(user_id)
         with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
             conn.execute("DELETE FROM pve_items WHERE guild_id = ? AND user_id = ?", (gid, uid))
+            conn.execute("DELETE FROM pve_chests WHERE guild_id = ? AND user_id = ?", (gid, uid))
             conn.execute("DELETE FROM pve_boss_sessions WHERE guild_id = ? AND user_id = ?", (gid, uid))
             conn.execute("DELETE FROM pve_daily WHERE guild_id = ? AND user_id = ?", (gid, uid))
             conn.execute("DELETE FROM pve_characters WHERE guild_id = ? AND user_id = ?", (gid, uid))

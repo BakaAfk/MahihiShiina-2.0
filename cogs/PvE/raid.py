@@ -124,7 +124,7 @@ async def build_raid_settlement_embed(
         status_line = f"**Hết thời gian!** {bcfg['name']} rút về vực thẳm (còn `{raid['hp']:,}` Sinh Lực). Mọi rương thưởng hạ 1 bậc, Cống Hiến ×0.5."
         color = Theme.WARNING
 
-    lines = [status_line, "\n**Tổng kết phần thưởng (đã chuyển thẳng vào tài khoản):**"]
+    lines = [status_line, "\n**Tổng kết phần thưởng (Bảo Rương đã cất vào `/pve tui` để bạn tự khai ấn):**"]
     chest_names = {k: v["name"] for k, v in gd.drop_tables["chests"].items()}
 
     for p in summary["payouts"][:10]:
@@ -136,17 +136,17 @@ async def build_raid_settlement_embed(
         c_txt = ", ".join(chest_names.get(c, c) for c in rw.chests) or "Không có rương"
         lh_txt = " • **[Kết liễu +Trảm Yêu Giả 24h]**" if rw.is_last_hit else ""
         lines.append(
-            f"`#{rw.rank:02d}` **{uname}** — **{rw.damage:,}** ({rw.share_pct:.1f}%) → {c_txt}, **+{rw.cong_hien} Cống Hiến**, +{fmt_coins(p['sc'])}{lh_txt}"
+            f"`#{rw.rank:02d}` **{uname}** — **{rw.damage:,}** ({rw.share_pct:.1f}%) → {c_txt} *(đã lưu `/pve tui`)*, **+{rw.cong_hien} Cống Hiến**{lh_txt}"
         )
 
     if len(summary["payouts"]) > 10:
-        lines.append(f"*...cùng {len(summary['payouts']) - 10} tu sĩ khác đã nhận thưởng vào tài khoản.*")
+        lines.append(f"*...cùng {len(summary['payouts']) - 10} tu sĩ khác đã nhận Bảo Rương vào `/pve tui`.*")
 
     return make_embed(
         title=f"Tổng Kết Hung Thú — {bcfg['name']} (Cấp {raid['level']})",
         description="\n".join(lines),
         color=color,
-        footer=f"Hệ số co giãn Sinh Lực kỳ tới: ×{summary['next_hp_mult']:.2f}",
+        footer=f"Gõ /pve tui để khai ấn Bảo Rương • Hệ số co giãn Sinh Lực kỳ tới: ×{summary['next_hp_mult']:.2f}",
     )
 
 
@@ -260,13 +260,28 @@ class PveRaid(commands.Cog):
         except Exception:
             logger.exception("Lỗi khi triệu hồi Hung Thú hằng ngày")
 
-    async def announce_spawned_raid(self, guild: disnake.Guild, channel: Any, raid_id: int) -> None:
+    async def announce_spawned_raid(
+        self,
+        guild: disnake.Guild,
+        channel: Any,
+        raid_id: int,
+        *,
+        triggered_by: disnake.abc.User | None = None,
+    ) -> None:
         overview = await asyncio.to_thread(self.pve_db.get_current_raid_overview, guild.id, raid_id=raid_id)
         if not overview:
             return
         embed = await build_raid_public_embed(self.bot, guild, overview)
+        send_kwargs: dict[str, Any] = {"embed": embed, "view": self._get_persistent_view()}
+        if triggered_by is not None:
+            gd = get_game_data()
+            bcfg = gd.raid_bosses[overview["raid"]["boss_id"]]
+            send_kwargs["content"] = (
+                f"**[Dị Tượng Trấn Yêu Tháp]** Trong lúc Săn Yêu, {triggered_by.mention} đã vô tình triệu hồi "
+                f"Hung Thú Giáng Thế **{bcfg['name']} (Cấp {overview['raid']['level']})**!"
+            )
         try:
-            msg = await channel.send(embed=embed, view=self._get_persistent_view())
+            msg = await channel.send(**send_kwargs)
             await asyncio.to_thread(self.pve_db.bind_raid_message, raid_id, channel.id, msg.id)
         except (disnake.Forbidden, disnake.HTTPException):
             logger.warning("Không thể gửi thông báo Hung Thú vào kênh %s", getattr(channel, "id", 0))

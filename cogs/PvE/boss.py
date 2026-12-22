@@ -16,7 +16,7 @@ from pve.items import format_item_label
 from utils.audit_logger import emit_log
 from utils.economy_db import EconomyError, fmt_coins
 from utils.pve_db import get_pve_db
-from utils.pve_ui import ensure_pve_access, get_pve_user_lock, hp_bar, record_and_gate_captcha
+from utils.pve_ui import ensure_pve_access, format_auto_equip_drop_tag, get_pve_user_lock, hp_bar, record_and_gate_captcha
 from utils.ui import Theme, disable_all_buttons, make_embed, send_error, warning_embed
 
 
@@ -120,7 +120,7 @@ def build_boss_battle_embed(
             shard_txt = f" • **+{settlement['shards_gained']} Mảnh Thiên Đạo**" if settlement["shards_gained"] else ""
             drop_lines = [
                 f"• {format_item_label(it, include_short_id=True)} *(iLv {it['ilv']})*"
-                + (" **[Đã tự mặc]**" if it.get("auto_equipped") else "")
+                + format_auto_equip_drop_tag(it)
                 for it in settlement["kept_items"]
             ]
             for it, dust, _ in settlement["auto_dismantled"]:

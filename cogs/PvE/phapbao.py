@@ -28,6 +28,7 @@ from utils.pve_ui import (
     STAT_LABELS,
     autocomplete_user_items,
     ensure_pve_access,
+    format_auto_equip_change_lines,
     format_item_detail_embed,
     get_pve_user_lock,
     record_and_gate_captcha,
@@ -1028,9 +1029,11 @@ class PhapBaoInventoryView(disnake.ui.View):
         if res["changed"]:
             delta = int(res["combat_power_delta"])
             delta_txt = f" (`{delta:+,}`)" if delta != 0 else ""
+            change_lines = format_auto_equip_change_lines(res["changes"], include_short_id=False)
             self.status_note = (
                 f"**Tự Động Mặc Thành Công!** Đã cập nhật **{len(res['changes'])} ô** trang bị • "
-                f"Chiến Lực: **{res['stats'].combat_power:,}**{delta_txt}"
+                f"Chiến Lực: **{res['old_stats'].combat_power:,} → {res['stats'].combat_power:,}**{delta_txt}\n"
+                + "\n".join(change_lines)
             )
         else:
             self.status_note = (
@@ -1347,9 +1350,11 @@ class QuickOpenEquipView(disnake.ui.View):
         if res["changed"]:
             delta = int(res["combat_power_delta"])
             delta_txt = f" (`{delta:+,}`)" if delta != 0 else ""
+            change_lines = format_auto_equip_change_lines(res["changes"], include_short_id=False)
             view.status_note = (
                 f"**Tự Động Mặc Thành Công!** Đã cập nhật **{len(res['changes'])} ô** • "
-                f"Chiến Lực: **{res['stats'].combat_power:,}**{delta_txt}"
+                f"Chiến Lực: **{res['old_stats'].combat_power:,} → {res['stats'].combat_power:,}**{delta_txt}\n"
+                + "\n".join(change_lines)
             )
         else:
             view.status_note = f"Bạn đang mặc bộ Pháp Bảo tối ưu nhất rồi! *(Chiến Lực: **{res['stats'].combat_power:,}**)*"
@@ -1606,17 +1611,7 @@ class PvePhapBao(commands.Cog):
             )
             return
 
-        change_lines: list[str] = []
-        for chg in res["changes"]:
-            s_name = gd.slots[chg["slot"]]["name"]
-            old_it = chg["old_item"]
-            new_it = chg["new_item"]
-            if new_it is None and old_it is not None:
-                change_lines.append(f"• `{s_name:<12}` Tháo {format_item_label(old_it)} *(chuyển sang vũ khí Song Thủ)*")
-            elif old_it is None and new_it is not None:
-                change_lines.append(f"• `{s_name:<12}` Mặc mới {format_item_label(new_it, include_short_id=True)} *(iLv {new_it['ilv']})*")
-            elif new_it is not None:
-                change_lines.append(f"• `{s_name:<12}` Đổi sang {format_item_label(new_it, include_short_id=True)} *(iLv {new_it['ilv']})*")
+        change_lines = format_auto_equip_change_lines(res["changes"], include_short_id=True)
 
         set_parts = [
             f"{gd.sets[sid]['name']} ({cnt}/4)"

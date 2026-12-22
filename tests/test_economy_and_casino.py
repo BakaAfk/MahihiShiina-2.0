@@ -8,7 +8,7 @@ from pathlib import Path
 import tempfile
 import types
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import disnake
 
@@ -638,6 +638,92 @@ class TestEconomyDB(unittest.TestCase):
             self.assertEqual(self.db.due_reminders(), [])
         with patch("utils.economy_db.time.time", return_value=w["last_rob_ts"] + 4680):
             self.assertEqual(self.db.due_reminders(), [(self.gid, uid, "rob", w["last_rob_ts"])])
+
+    def test_shop_bulk_buy_discount_limits_role_guard_and_refund(self):
+        """Mua số lượng lớn trong /shop buy: tính tổng giá giảm giá, kiểm tra stock/max_per_user, chặn Role >1 & hoàn tiền."""
+        from cogs.Economy.shop import ShopCommands
+
+        uid = 909
+        self.db.credit(self.gid, uid, 50_000)
+        potion = self.db.create_shop_item(
+            self.gid,
+            name="Đại Hoàn Đan Test",
+            price=1000,
+            item_type="powerup",
+            effect_code="pve_dai_hoan_dan",
+            stock=6,
+            max_per_user=8,
+        )
+        vip_role = self.db.create_shop_item(
+            self.gid,
+            name="VIP Role Bulk Guard",
+            price=500,
+            item_type="role",
+            role_id=888,
+            stock=5,
+            max_per_user=5,
+        )
+
+        # Role item tuyệt đối không cho mua số lượng > 1
+        with self.assertRaises(ShopError):
+            self.db.buy_shop_item(self.gid, uid, vip_role["id"], quantity=2)
+
+        # Vượt stock (muốn mua 7 khi kho chỉ còn 6) -> lỗi sạch, không trừ tiền
+        with self.assertRaises(ShopError):
+            self.db.buy_shop_item(self.gid, uid, potion["id"], quantity=7)
+        self.assertEqual(self.db.get_wallet(self.gid, uid)["balance"], 50_000)
+
+        # Mua số lượng lớn x4 có giảm giá Khí Vận 10% -> đơn giá 900, tổng 3,600, kho còn 2
+        buy = self.db.buy_shop_item(self.gid, uid, potion["id"], quantity=4, discount_pct=10)
+        self.assertEqual(buy["quantity"], 4)
+        self.assertEqual(buy["unit_price"], 900)
+        self.assertEqual(buy["total_price"], 3600)
+        self.assertEqual(buy["original_total_price"], 4000)
+        self.assertEqual(buy["owned_after"], 4)
+        self.assertEqual(buy["balance_after"], 46_400)
+        item_after = next(it for it in self.db.list_shop_items(self.gid) if it["id"] == potion["id"])
+        self.assertEqual(item_after["stock"], 2)
+
+        # Kiểm tra /shop buy slash command với quantity=2 và discount note không bị ghi đè bởi extra_note
+        inter = MagicMock()
+        inter.guild = MagicMock(id=self.gid)
+        inter.author = MagicMock(id=uid, display_name="BulkBuyer")
+        inter.channel = MagicMock(id=1234)
+        inter.response = MagicMock()
+        inter.response.send_message = AsyncMock()
+
+        async def _run_cmd():
+            fake_bot = MagicMock()
+            fake_bot.wait_until_ready = AsyncMock()
+            cog = ShopCommands(fake_bot)
+            cog.db = self.db
+            try:
+                with patch.object(cog, "_ensure_enabled", new_callable=AsyncMock, return_value=True), patch.object(
+                    self.db, "get_destiny_modifiers", return_value={"shop_discount_pct": 10}
+                ), patch("cogs.Economy.shop.emit_log", new_callable=AsyncMock):
+                    await cog.shop_buy.callback(cog, inter, item_id=potion["id"], quantity=2)
+            finally:
+                cog.restore_expired_nicks.cancel()
+
+        asyncio.run(_run_cmd())
+        embed = inter.response.send_message.await_args.kwargs["embed"]
+        self.assertIn("2× Đại Hoàn Đan Test", embed.description or "")
+        self.assertIn("Khí Vận giảm **10%**", embed.description or "")
+        self.assertIn("/pve khieuchien", embed.description or "")
+        self.assertEqual(self.db.count_inventory_by_effect(self.gid, uid, "pve_dai_hoan_dan"), 6)
+
+        # Kiểm tra giới hạn max_per_user (tăng stock lên 10, đang có 6/8 -> mua 3 phải bị chặn)
+        self.db.update_shop_item(self.gid, potion["id"], stock=10)
+        with self.assertRaises(ShopError):
+            self.db.buy_shop_item(self.gid, uid, potion["id"], quantity=3)
+
+        # Hoàn tiền bulk quantity=4 trả lại đủ tiền, kho và trừ đúng 4 khỏi inventory
+        bal_before_ref = self.db.get_wallet(self.gid, uid)["balance"]
+        self.db.refund_shop_purchase(self.gid, uid, potion["id"], 3600, quantity=4)
+        self.assertEqual(self.db.get_wallet(self.gid, uid)["balance"], bal_before_ref + 3600)
+        self.assertEqual(self.db.count_inventory_by_effect(self.gid, uid, "pve_dai_hoan_dan"), 2)
+        item_ref = next(it for it in self.db.list_shop_items(self.gid) if it["id"] == potion["id"])
+        self.assertEqual(item_ref["stock"], 14)
 
 
 class TestCasinoGameLogic(unittest.TestCase):

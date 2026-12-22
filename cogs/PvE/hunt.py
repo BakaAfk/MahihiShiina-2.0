@@ -9,12 +9,13 @@ import disnake
 from disnake.ext import commands
 
 import config
+from pve.data import get_game_data
 from pve.items import format_item_label
 from pve.world import get_floor_info
 from utils.audit_logger import emit_log
 from utils.economy_db import EconomyError, fmt_coins
 from utils.pve_db import get_pve_db
-from utils.pve_ui import ensure_pve_access, get_pve_user_lock, record_and_gate_captcha
+from utils.pve_ui import ensure_pve_access, format_auto_equip_drop_tag, get_pve_user_lock, record_and_gate_captcha
 from utils.ui import Theme, make_embed, send_error, warning_embed
 
 
@@ -49,7 +50,7 @@ def _build_hunt_result_embed(
 
     drop_lines: list[str] = []
     for it in res["kept_items"]:
-        auto_tag = " **[Đã tự mặc]**" if it.get("auto_equipped") else ""
+        auto_tag = format_auto_equip_drop_tag(it)
         drop_lines.append(f"• {format_item_label(it, include_short_id=True)} *(iLv {it['ilv']})*{auto_tag}")
     for it, dust, reason in res["auto_dismantled"]:
         why = "kho đầy" if reason == "inventory_full" else "tự Luyện Hóa"
@@ -78,6 +79,22 @@ def _build_hunt_result_embed(
     embed.add_field(name="Thu hoạch", value=" • ".join(reward_parts), inline=False)
     if drop_lines:
         embed.add_field(name="Pháp Bảo rơi ra", value="\n".join(drop_lines[:10]), inline=False)
+
+    spawned_raid = res.get("spawned_raid")
+    if spawned_raid:
+        gd = get_game_data()
+        bcfg = gd.raid_bosses.get(spawned_raid["boss_id"], {})
+        b_name = bcfg.get("name", spawned_raid["boss_id"])
+        ch_id = res.get("spawned_raid_channel_id") or spawned_raid.get("channel_id")
+        ch_txt = f" tại <#{ch_id}>" if ch_id else ""
+        embed.add_field(
+            name="Dị Tượng — Hung Thú Giáng Thế!",
+            value=(
+                f"Khí tức Săn Yêu của bạn đã đánh thức **{b_name} (Cấp {spawned_raid['level']})**{ch_txt}!\n"
+                "Dùng `/hungthu xem` hoặc bấm nút tại kênh Hung Thú để cùng toàn server tiêu diệt."
+            ),
+            inline=False,
+        )
     return embed
 
 
@@ -135,10 +152,25 @@ class PveHunt(commands.Cog):
                     floor=tang,
                     runs=so_lan,
                     player_name=inter.author.display_name,
+                    raid_channel_id=getattr(inter.channel, "id", None),
                 )
             except EconomyError as exc:
                 await send_error(inter, str(exc))
                 return
+
+        spawned_raid = res.get("spawned_raid")
+        raid_target_ch = None
+        if spawned_raid is not None:
+            cfg_ch_id = int(config.get_nested("PVE_CONFIG.raid_channel_id", 0) or 0)
+            if cfg_ch_id > 0:
+                raid_target_ch = (
+                    (inter.guild.get_channel(cfg_ch_id) if inter.guild else None)
+                    or self.bot.get_channel(cfg_ch_id)
+                )
+            if raid_target_ch is None:
+                raid_target_ch = inter.channel
+            if raid_target_ch is not None:
+                res["spawned_raid_channel_id"] = getattr(raid_target_ch, "id", None)
 
         next_floor = res["new_tower_floor"] if (tang is None and res["unlocked_next_floor"]) else res["floor"]
         view = HuntAgainView(self, inter.guild.id, inter.author, next_floor, so_lan)
@@ -148,6 +180,41 @@ class PveHunt(commands.Cog):
             await inter.followup.send(embed=embed, view=view)
         else:
             await inter.response.send_message(embed=embed, view=view)
+
+        if spawned_raid is not None and raid_target_ch is not None:
+            raid_cog = self.bot.get_cog("PveRaid")
+            if raid_cog is None:
+                from cogs.PvE.raid import PveRaid
+
+                raid_cog = PveRaid(self.bot)
+                raid_cog.pve_db = self.pve_db
+            await raid_cog.announce_spawned_raid(
+                inter.guild,
+                raid_target_ch,
+                spawned_raid["id"],
+                triggered_by=inter.author,
+            )
+            gd = get_game_data()
+            bcfg = gd.raid_bosses.get(spawned_raid["boss_id"], {})
+            await emit_log(
+                self.bot,
+                guild_id=inter.guild.id,
+                category="economy",
+                action="pve_hunt_spawn_raid",
+                actor=inter.author,
+                channel=raid_target_ch,
+                title="Triệu Hồi Hung Thú Khi Săn Yêu!",
+                summary=(
+                    f"{inter.author.display_name} đã kích hoạt tỉ lệ hiếm khi Săn Yêu ở Tầng {res['floor']}, "
+                    f"triệu hồi **{bcfg.get('name', spawned_raid['boss_id'])} (Cấp {spawned_raid['level']})**!"
+                ),
+                details={
+                    "raid_id": spawned_raid["id"],
+                    "boss_id": spawned_raid["boss_id"],
+                    "level": spawned_raid["level"],
+                    "channel_id": getattr(raid_target_ch, "id", None),
+                },
+            )
 
         # Log nếu rơi Pháp Bảo Đỏ và thử kích hoạt Kỳ Ngộ cho mỗi lượt săn thắng
         for it in res["kept_items"]:

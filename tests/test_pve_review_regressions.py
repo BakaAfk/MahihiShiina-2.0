@@ -1170,13 +1170,20 @@ class TestPveReviewRegressions(unittest.TestCase):
                 self.assertEqual({it["slot"] for it in set_items}, {"helmet", "armor", "boots", "necklace"})
                 self.assertTrue(all(it["enhance"] == 8 for it in set_items))
 
-                # 4. /pve admin givechest (Thiên Đạo Bảo Rương x2)
+                # 4. /pve admin givechest (Thiên Đạo Bảo Rương x2 -> lưu vào Túi PvE, chưa tự mở)
                 bal_before_ch = self.pve_db.get_character_state(self.gid, self.uid)["wallet_balance"]
                 inter_gc = _make_strict_disnake_interaction(self.gid, self.uid)
                 inter_gc.author.guild_permissions = MagicMock(administrator=True)
                 await misc_cog.admin_givechest.callback(
                     misc_cog, inter_gc, member=target, ruong="thien_dao", so_luong=2, cap_ruong=45
                 )
+                inv_after_gc = self.pve_db.get_pve_inventory(self.gid, self.uid)
+                self.assertEqual(inv_after_gc["chests_by_type"].get("thien_dao"), 2)
+                self.assertEqual(inv_after_gc["wallet_balance"], bal_before_ch)
+                # Khi người chơi khai ấn 2 rương từ Túi PvE -> cộng SC & Mảnh Thiên Đạo, rương về 0
+                opened_ch = self.pve_db.open_stored_chests(self.gid, self.uid, "thien_dao", 2, seed=42)
+                self.assertEqual(opened_ch["opened_count"], 2)
+                self.assertEqual(opened_ch["remaining_of_type"], 0)
                 st_after_ch = self.pve_db.get_character_state(self.gid, self.uid)
                 self.assertGreater(st_after_ch["wallet_balance"], bal_before_ch)
                 self.assertGreaterEqual(st_after_ch["manh_thien_dao"], 2)
@@ -1429,6 +1436,355 @@ class TestPveReviewRegressions(unittest.TestCase):
             self.assertTrue(done3["auto_used_big_potion"])
             self.assertEqual(done3["shop_dai_hoan_dan"], 0)
             self.assertEqual(self.pve_db.get_character_state(self.gid, self.uid)["shop_dai_hoan_dan"], 0)
+
+        asyncio.run(_run())
+
+    def test_auto_equip_diff_shows_old_to_new_everywhere(self):
+        """Tự động mặc (/phapbao tumac, nút UI, và tự mặc khi nhặt đồ) phải hiển thị rõ đổi từ món cũ sang món mới."""
+        from cogs.PvE.boss import build_boss_battle_embed
+        from cogs.PvE.hunt import _build_hunt_result_embed
+        from cogs.PvE.phapbao import PhapBaoInventoryView, PvePhapBao, QuickOpenEquipView
+        from pve.items import get_item_display_name
+
+        async def _run():
+            st0 = self.pve_db.choose_initial_school(self.gid, self.uid, "kiem_tu")
+            starter_weapon = st0["equipped"][0]
+            starter_name = get_item_display_name(starter_weapon)
+
+            better_weapon = self.pve_db.admin_give_items(
+                self.gid, self.uid, rarity="cam", slot="weapon", base_type="truong_kiem", ilv=35, enhance=6, seed=101
+            )[0]
+            better_name = get_item_display_name(better_weapon)
+            offhand_it = self.pve_db.admin_give_items(
+                self.gid, self.uid, rarity="tim", slot="offhand", base_type="ho_thuan", ilv=20, seed=102
+            )[0]
+            offhand_name = get_item_display_name(offhand_it)
+
+            bot = MagicMock()
+            pb_cog = PvePhapBao(bot)
+            pb_cog.pve_db = self.pve_db
+
+            # 1. /phapbao tumac: hiển thị rõ món cũ -> món mới (starter -> better_weapon) và ô trống -> offhand
+            inter_tm = _make_strict_disnake_interaction(self.gid, self.uid)
+            await pb_cog.tumac.callback(pb_cog, inter_tm, uu_tien="combat_power")
+            tm_emb = inter_tm._sent_payloads[0]["embed"]
+            tm_desc = tm_emb.description or ""
+            self.assertIn(starter_name, tm_desc)
+            self.assertIn("→", tm_desc)
+            self.assertIn(better_name, tm_desc)
+            self.assertIn("(Trống)", tm_desc)
+            self.assertIn(offhand_name, tm_desc)
+
+            # 2. Bấm nút Tự Động Mặc trên PhapBaoInventoryView khi có vũ khí Song Thủ mạnh hơn -> hiện đổi vũ khí & tháo phụ khí
+            strong_2h = self.pve_db.admin_give_items(
+                self.gid, self.uid, rarity="cam", slot="weapon", base_type="trong_kiem", ilv=50, enhance=15, seed=103
+            )[0]
+            strong_2h_name = get_item_display_name(strong_2h)
+            st1 = self.pve_db.get_character_state(self.gid, self.uid)
+            view = PhapBaoInventoryView(
+                bot, self.gid, _make_fake_member(self.uid), st1, self.pve_db.list_items(self.gid, self.uid), mode="trangbi", pve_db=self.pve_db
+            )
+            inter_btn = _make_strict_disnake_interaction(self.gid, self.uid)
+            await view._on_auto_equip_best(inter_btn)
+            self.assertIn(better_name, view.status_note or "")
+            self.assertIn(strong_2h_name, view.status_note or "")
+            self.assertIn(offhand_name, view.status_note or "")
+            self.assertIn("Tháo", view.status_note or "")
+            view.stop()
+
+            # 3. Bấm nút QuickOpenEquipView.auto_equip_btn khi có Áo mạnh hơn -> status_note hiện đổi áo cũ -> áo mới
+            weak_armor = self.pve_db.admin_give_items(self.gid, self.uid, rarity="luc", slot="armor", ilv=5, seed=104)[0]
+            self.pve_db.equip_item(self.gid, self.uid, weak_armor["id"])
+            strong_armor = self.pve_db.admin_give_items(self.gid, self.uid, rarity="cam", slot="armor", ilv=45, seed=105)[0]
+            q_view = QuickOpenEquipView(bot, self.gid, _make_fake_member(self.uid), pve_db=self.pve_db)
+            inter_q = _make_strict_disnake_interaction(self.gid, self.uid)
+            await q_view.auto_equip_btn.callback(inter_q)
+            edited_emb = inter_q.response.edit_message.await_args.kwargs["embed"]
+            self.assertIn(get_item_display_name(weak_armor), edited_emb.description or "")
+            self.assertIn(get_item_display_name(strong_armor), edited_emb.description or "")
+            self.assertIn("→", edited_emb.description or "")
+            q_view.stop()
+
+            # 4. Tự mặc khi nhặt đồ (auto_equip = "on") ghi nhận auto_equipped_from và hiển thị old -> new trong Hunt & Boss embed
+            self.pve_db.update_character_settings(self.gid, self.uid, auto_equip="on")
+            old_ring = self.pve_db.admin_give_items(self.gid, self.uid, rarity="luc", slot="ring", ilv=5, seed=106)[0]
+            self.pve_db.equip_item(self.gid, self.uid, old_ring["id"])
+            now = int(time.time())
+            new_ring = generate_item(48, "cam", random.Random(107), slot="ring", now_ts=now)
+            with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
+                char_row = self.pve_db._ensure_character_locked(conn, str(self.gid), str(self.uid), now)
+                kept, _, _ = self.pve_db._store_or_autodismantle_items_locked(
+                    conn, str(self.gid), str(self.uid), char_row, [new_ring], now
+                )
+            self.assertTrue(kept[0].get("auto_equipped"))
+            self.assertEqual(kept[0]["auto_equipped_from"]["id"], old_ring["id"])
+
+            hunt_emb = _build_hunt_result_embed(
+                _make_fake_member(self.uid),
+                {
+                    "floor": 1,
+                    "runs_executed": 1,
+                    "wins": 1,
+                    "encounters": [{"monster_name": "Hoang Lang", "is_elite": False, "won": True, "turns": 2, "hp_pct": 100.0}],
+                    "last_hp_pct": 100.0,
+                    "stamina_spent": 5,
+                    "stamina_after": 115,
+                    "refund_pct": 50,
+                    "sc_gained": 24,
+                    "balance_after": 24,
+                    "tuvi_gained": 11,
+                    "level_after": 1,
+                    "stones_gained": 0,
+                    "kept_items": kept,
+                    "auto_dismantled": [],
+                    "auto_dust": 0,
+                    "unlocked_next_floor": False,
+                    "new_tower_floor": 1,
+                    "boss_gate_pending": False,
+                    "spawned_raid": None,
+                },
+            )
+            drop_val = next(f.value for f in hunt_emb.fields if f.name == "Pháp Bảo rơi ra")
+            self.assertIn("[Đã tự mặc]", drop_val)
+            self.assertIn(get_item_display_name(old_ring), drop_val)
+            self.assertIn("→", drop_val)
+            self.assertIn(get_item_display_name(new_ring), drop_val)
+
+            # Kiểm tra Boss embed cũng hiển thị diff đổi từ món cũ -> món mới
+            self.pve_db.admin_give_resource(self.gid, self.uid, "tower_floor", 4)
+            sess = self.pve_db.start_or_resume_boss_session(self.gid, self.uid, floor=5, player_name="Tester", seed=108)
+            sess["state"].status = "won"
+            sess["settlement"] = {
+                "won": True,
+                "first_clear": False,
+                "unlocked_next_floor": False,
+                "new_tower_floor": 5,
+                "tuvi_gained": 100,
+                "sc_gained": 200,
+                "stones_gained": 2,
+                "shards_gained": 0,
+                "kept_items": kept,
+                "auto_dismantled": [],
+                "cam_pity_after": 1,
+            }
+            boss_emb = build_boss_battle_embed("Tester", sess)
+            boss_loot_val = next(f.value for f in boss_emb.fields if f.name == "Chiến Lợi Phẩm")
+            self.assertIn("[Đã tự mặc]", boss_loot_val)
+            self.assertIn(get_item_display_name(old_ring), boss_loot_val)
+            self.assertIn("→", boss_loot_val)
+
+        asyncio.run(_run())
+
+    def test_hunt_rare_raid_summon_and_channel_announcement(self):
+        """Mỗi lượt /pve sanyeu có 0.5% (cấu hình) triệu hồi Hung Thú và gửi thông báo lên kênh raid; không spawn trùng khi đang có raid."""
+        from cogs.PvE.hunt import PveHunt
+        from cogs.PvE.raid import PveRaid
+
+        self.assertAlmostEqual(float(config.DEFAULT_SETTINGS["PVE_CONFIG"]["hunt_raid_spawn_chance"]), 0.5, places=4)
+
+        async def _run():
+            self.pve_db.choose_initial_school(self.gid, self.uid, "kiem_tu")
+            raid_ch = MagicMock(id=777888)
+            raid_ch.send = AsyncMock(return_value=MagicMock(id=555666))
+
+            bot = MagicMock()
+            raid_cog = PveRaid(bot)
+            raid_cog.pve_db = self.pve_db
+            hunt_cog = PveHunt(bot)
+            hunt_cog.pve_db = self.pve_db
+            bot.get_cog.side_effect = lambda name: raid_cog if name == "PveRaid" else None
+            bot.get_channel.side_effect = lambda cid: raid_ch if int(cid) == 777888 else None
+
+            self._set_cfg_in_mem("PVE_CONFIG.raid_channel_id", 777888)
+            self._set_cfg_in_mem("PVE_CONFIG.hunt_raid_spawn_chance", 100.0)
+
+            inter1 = _make_strict_disnake_interaction(self.gid, self.uid)
+            inter1.guild.get_channel.side_effect = lambda cid: raid_ch if int(cid) == 777888 else None
+
+            with patch("cogs.PvE.hunt.record_and_gate_captcha", new_callable=AsyncMock, return_value=True), patch(
+                "cogs.PvE.hunt.emit_log", new_callable=AsyncMock
+            ) as mock_log:
+                await hunt_cog._execute_hunt_interaction(inter1, tang=1, so_lan=1)
+
+            # Hung Thú đã được tạo trong DB và gắn với raid_ch
+            ov = self.pve_db.get_current_raid_overview(self.gid)
+            self.assertIsNotNone(ov)
+            self.assertEqual(ov["raid"]["status"], "active")
+            self.assertIn("-hunt-", ov["raid"]["raid_date"])
+            self.assertEqual(str(ov["raid"]["channel_id"]), "777888")
+            self.assertEqual(str(ov["raid"]["message_id"]), "555666")
+
+            # Kênh raid đã nhận thông báo công khai kèm mention người triệu hồi + nút RaidPersistentView
+            raid_ch.send.assert_awaited_once()
+            send_kw = raid_ch.send.await_args.kwargs
+            self.assertIn(inter1.author.mention, send_kw.get("content", ""))
+            self.assertIsNotNone(send_kw.get("embed"))
+            self.assertIsNotNone(send_kw.get("view"))
+
+            # Embed kết quả Săn Yêu cũng báo Dị Tượng Hung Thú & nhắc kênh <#777888>
+            hunt_emb = inter1._sent_payloads[0]["embed"]
+            raid_field = next((f for f in hunt_emb.fields if "Hung Thú" in f.name), None)
+            self.assertIsNotNone(raid_field)
+            self.assertIn("<#777888>", raid_field.value)
+            self.assertTrue(any(c.kwargs.get("action") == "pve_hunt_spawn_raid" for c in mock_log.await_args_list))
+
+            # Săn tiếp khi Hung Thú vẫn đang active -> tuyệt đối không spawn trùng kỳ thứ 2!
+            inter2 = _make_strict_disnake_interaction(self.gid, self.uid)
+            inter2.guild.get_channel.side_effect = lambda cid: raid_ch if int(cid) == 777888 else None
+            with patch("cogs.PvE.hunt.record_and_gate_captcha", new_callable=AsyncMock, return_value=True), patch(
+                "cogs.PvE.hunt.emit_log", new_callable=AsyncMock
+            ):
+                await hunt_cog._execute_hunt_interaction(inter2, tang=1, so_lan=2)
+
+            self.assertEqual(raid_ch.send.await_count, 1, "Không được spawn thêm Hung Thú khi đã có kỳ active")
+            with self.eco_db._lock, self.eco_db._connect(write=False) as conn:
+                cnt = int(conn.execute("SELECT COUNT(*) FROM pve_raids WHERE guild_id = ?", (str(self.gid),)).fetchone()[0])
+            self.assertEqual(cnt, 1)
+
+        asyncio.run(_run())
+
+    def test_pve_inventory_stored_chests_and_genshin_gacha_animation(self):
+        """Túi PvE riêng (/pve tui), lưu Bảo Rương không tự mở (Hung Thú, Shop Cống Hiến, Admin) & animation Gacha hiện dần."""
+        from cogs.PvE.character import CharacterProfileView
+        from cogs.PvE.misc import PveMisc
+        from cogs.PvE.raid import build_raid_settlement_embed
+        from utils.pve_chest_ui import (
+            ChestResultView,
+            PveInventoryView,
+            build_gacha_animation_frames,
+            play_chest_gacha_open,
+        )
+
+        async def _run():
+            self.pve_db.choose_initial_school(self.gid, self.uid, "kiem_tu")
+            self.eco_db.add_cultivation_exp(self.gid, self.uid, 15_000)
+            with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
+                conn.execute(
+                    "UPDATE user_cultivation SET realm_idx = 1 WHERE guild_id = ? AND user_id = ?",
+                    (str(self.gid), str(self.uid)),
+                )
+
+            # 1. Chốt thưởng Hung Thú lưu Bảo Rương vào pve_chests thay vì tự mở ngay
+            bal_before = self.eco_db.get_wallet(self.gid, self.uid)["balance"]
+            items_before = len(self.pve_db.list_items(self.gid, self.uid))
+            raid = self.pve_db.spawn_daily_raid_if_needed(self.gid, channel_id=555, force=True, seed=11)
+            self.pve_db.attack_raid_boss(self.gid, self.uid, raid_id=raid["id"], raw_damage_override=raid["hp"], seed=12)
+            summary = self.pve_db.settle_raid_if_due(raid["id"], account_ages_days={str(self.uid): 30.0}, seed=13)
+            self.assertIsNotNone(summary)
+            self.assertTrue(summary["killed"])
+            self.assertGreater(len(summary["payouts"][0]["chests_stored"]), 0)
+            self.assertEqual(self.eco_db.get_wallet(self.gid, self.uid)["balance"], bal_before)
+            self.assertEqual(len(self.pve_db.list_items(self.gid, self.uid)), items_before)
+
+            settle_emb = await build_raid_settlement_embed(MagicMock(), None, summary)
+            self.assertIn("/pve tui", settle_emb.description or "")
+
+            # 2. Đổi Cam Bảo Rương (Chọn Ô) tại Shop Cống Hiến cũng lưu vào Túi PvE thay vì tự mở ngay
+            self.pve_db.admin_give_resource(self.gid, self.uid, "cong_hien", 500)
+            shop_buy = self.pve_db.buy_cong_hien_item(self.gid, self.uid, "cam_ruong_chon_o", chosen_slot="necklace")
+            self.assertIsNone(shop_buy["granted_item"])
+            self.assertEqual(shop_buy["stored_chest"]["chest_id"], "cam_ruong_chon_o")
+            self.assertEqual(shop_buy["stored_chest"]["chosen_slot"], "necklace")
+
+            # 3. /pve tui hiển thị đủ Bảo Rương, Tài nguyên Lò Rèn & Đan dược Shop PvE
+            self.pve_db.admin_give_resource(self.gid, self.uid, "pve_dai_hoan_dan", 2)
+            bot = MagicMock()
+            misc_cog = PveMisc(bot)
+            misc_cog.pve_db = self.pve_db
+            inter_tui = _make_strict_disnake_interaction(self.gid, self.uid)
+            await misc_cog.pve_tui.callback(misc_cog, inter_tui, member=None)
+            tui_view = inter_tui._sent_payloads[0]["view"]
+            tui_emb = inter_tui._sent_payloads[0]["embed"]
+            self.assertIsInstance(tui_view, PveInventoryView)
+            self.assertIn("Bảo Rương Chưa Mở", tui_emb.fields[0].name)
+            self.assertIn("Tài Nguyên Lò Rèn", tui_emb.fields[1].name)
+            self.assertIn("Đan Dược & Phù Chú PvE", tui_emb.fields[2].name)
+            tui_view.stop()
+
+            # Nút "Túi PvE" trên CharacterProfileView hiện số rương chưa mở và mở được PveInventoryView
+            char_st = self.pve_db.get_character_state(self.gid, self.uid)
+            self.assertGreater(char_st["chests_total"], 0)
+            prof_view = CharacterProfileView(self.gid, _make_fake_member(self.uid), self.uid, char_st)
+            self.assertIn("rương", prof_view.pve_tui_btn.label)
+            inter_prof = _make_strict_disnake_interaction(self.gid, self.uid)
+            inter_prof.client = bot
+            with patch("cogs.PvE.character.get_pve_db", return_value=self.pve_db):
+                await prof_view.pve_tui_btn.callback(inter_prof)
+            self.assertIsInstance(inter_prof._sent_payloads[0]["view"], PveInventoryView)
+            inter_prof._sent_payloads[0]["view"].stop()
+            prof_view.stop()
+
+            # 4. Mở Cam Bảo Rương (Chọn Ô) bằng animation Gacha -> xác minh pha Tử Quang -> Kim Quang (5★) & đúng ô Dây Chuyền!
+            inter_cam = _make_strict_disnake_interaction(self.gid, self.uid)
+            inter_cam.edit_original_response = AsyncMock()
+            res_cam = await play_chest_gacha_open(
+                inter_cam,
+                bot,
+                self.gid,
+                _make_fake_member(self.uid),
+                "cam_ruong_chon_o",
+                1,
+                pve_db=self.pve_db,
+                delay_sec=0.0,
+                seed=2025,
+            )
+            self.assertIsNotNone(res_cam)
+            self.assertEqual(res_cam["highest_rarity"], "cam")
+            self.assertEqual(len(res_cam["kept_items"]), 1)
+            self.assertEqual(res_cam["kept_items"][0]["slot"], "necklace")
+            self.assertEqual(res_cam["kept_items"][0]["rarity"], "cam")
+
+            # Khung đầu qua edit_message, các khung hiện dần + tổng kết qua edit_original_response
+            inter_cam.response.edit_message.assert_awaited_once()
+            self.assertIsNone(inter_cam.response.edit_message.await_args.kwargs["view"])
+            self.assertGreaterEqual(inter_cam.edit_original_response.await_count, 4)
+            frames_sent = [inter_cam.response.edit_message.await_args.kwargs["embed"]] + [
+                c.kwargs["embed"] for c in inter_cam.edit_original_response.await_args_list
+            ]
+            # Có pha tím (0x9B59B6) -> pha kim quang (0xF1C40F) -> khung lộ diện -> khung tổng kết kèm ChestResultView
+            colors = [e.color.value for e in frames_sent]
+            self.assertIn(0x9B59B6, colors)
+            self.assertIn(0xF1C40F, colors)
+            self.assertTrue(any("Lộ Diện" in (e.title or "") for e in frames_sent))
+            final_view = inter_cam.edit_original_response.await_args_list[-1].kwargs["view"]
+            self.assertIsInstance(final_view, ChestResultView)
+            final_view.stop()
+
+            # Mở lại Cam Bảo Rương khi đã hết -> báo lỗi, không mở trùng
+            with self.assertRaises(PveError):
+                self.pve_db.open_stored_chests(self.gid, self.uid, "cam_ruong_chon_o", 1)
+
+            # 5. Mở Kim Rương (từ Hung Thú) với auto_equip = "on" -> nhận SC, Huyền Thiết, Pháp Bảo & tự mặc kèm diff
+            self.pve_db.update_character_settings(self.gid, self.uid, auto_equip="on")
+            self.pve_db.admin_give_raid_chests(self.gid, self.uid, "kim", count=3, raid_level=45)
+            inter_kim = _make_strict_disnake_interaction(self.gid, self.uid)
+            inter_kim.edit_original_response = AsyncMock()
+            with patch("utils.pve_chest_ui.emit_log", new_callable=AsyncMock):
+                res_kim = await play_chest_gacha_open(
+                    inter_kim,
+                    bot,
+                    self.gid,
+                    _make_fake_member(self.uid),
+                    "kim",
+                    3,
+                    pve_db=self.pve_db,
+                    delay_sec=0.0,
+                    seed=777,
+                )
+            self.assertEqual(res_kim["opened_count"], 3)
+            self.assertGreater(res_kim["sc_gained"], 0)
+            self.assertGreater(res_kim["stones_gained"], 0)
+            self.assertGreaterEqual(len(res_kim["all_rolled_items"]), 3)
+            frames_kim = build_gacha_animation_frames(_make_fake_member(self.uid), res_kim)
+            self.assertGreaterEqual(len(frames_kim), 4)
+            final_kim_view = inter_kim.edit_original_response.await_args_list[-1].kwargs["view"]
+            final_kim_view.stop()
+
+            # 6. admin_reset_character phải dọn sạch cả pve_chests
+            self.pve_db.admin_give_raid_chests(self.gid, self.uid, "dong", count=2, raid_level=10)
+            self.assertGreater(self.pve_db.get_pve_inventory(self.gid, self.uid)["total_chests"], 0)
+            self.pve_db.admin_reset_character(self.gid, self.uid)
+            self.assertEqual(self.pve_db.get_pve_inventory(self.gid, self.uid)["total_chests"], 0)
 
         asyncio.run(_run())
 

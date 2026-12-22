@@ -14,6 +14,7 @@ from pve.forge import ForgeError
 from pve.items import format_item_label
 from utils.audit_logger import emit_log
 from utils.economy_db import EconomyError, fmt_coins
+from utils.pve_chest_ui import PveInventoryView
 from utils.pve_db import get_pve_db
 from utils.pve_guide import GUIDE_TAB_CHOICES, PveGuideView, build_pve_guide_embed
 from utils.pve_ui import (
@@ -286,7 +287,14 @@ class CongHienShopView(disnake.ui.View):
             opt.label = f"{scfg['name']} — {scfg['cost']} Cống Hiến ({bought}/{scfg['weekly_limit']})"[:100]
 
         await interaction.response.edit_message(embed=self.build_embed(), view=self)
-        item_note = f"\nNhận được: {format_item_label(res['granted_item'], include_short_id=True)}" if res["granted_item"] else ""
+        item_note = ""
+        if res.get("granted_item"):
+            item_note = f"\nNhận được: {format_item_label(res['granted_item'], include_short_id=True)}"
+        elif res.get("stored_chest"):
+            gd = get_game_data()
+            sl_id = res["stored_chest"].get("chosen_slot")
+            sl_name = gd.slots[sl_id]["name"] if sl_id in gd.slots else "Ngẫu nhiên"
+            item_note = f"\nĐã lưu **Cam Bảo Rương (Ô: {sl_name})** vào Túi PvE — dùng `/pve tui` để khai ấn!"
         await interaction.followup.send(
             embed=success_embed(
                 "Đổi Thưởng Cống Hiến Thành Công",
@@ -353,6 +361,33 @@ class PveMisc(commands.Cog):
     ):
         cog = self._get_or_create_cog("PveBoss")
         await cog._run_khieuchien(inter, tang)
+
+    @pve.sub_command(name="tui", description="Mở Túi Đồ PvE riêng — xem Bảo Rương chưa mở, Tài nguyên Lò Rèn, Đan dược & khai ấn Gacha")
+    async def pve_tui(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        member: disnake.Member = commands.Param(default=None, description="Thành viên muốn xem Túi Đồ PvE"),
+    ):
+        if not await ensure_pve_access(inter, check_jail=False):
+            return
+        target = member or inter.author
+        if target.bot:
+            await send_error(inter, "Bot không có Túi Đồ PvE.")
+            return
+        inv_state = await asyncio.to_thread(self.pve_db.get_pve_inventory, inter.guild.id, target.id)
+        if not inv_state["school_id"] and target.id != inter.author.id and inv_state["total_chests"] == 0:
+            await send_error(inter, f"**{target.display_name}** chưa nhập môn Trấn Yêu Tháp.")
+            return
+        view = PveInventoryView(
+            self.bot,
+            inter.guild.id,
+            target,
+            inter.author.id,
+            inv_state,
+            pve_db=self.pve_db,
+        )
+        send_view = view if view.is_owner else disnake.utils.MISSING
+        await inter.response.send_message(embed=view.build_embed(), view=send_view)
 
     @pve.sub_command(name="huongdan", description="Mở Cẩm Nang Tân Thủ & bảng hướng dẫn toàn bộ tính năng Trấn Yêu Tháp")
     async def huongdan(
@@ -843,13 +878,13 @@ class PveMisc(commands.Cog):
             details={"set_id": bo_set, "ilv": items[0]["ilv"] if items else ilv, "enhance": cuong_hoa},
         )
 
-    @admin_group.sub_command(name="givechest", description="Mở và trao thẳng 1–10 Bảo Rương Hung Thú cho thành viên (Admin)")
+    @admin_group.sub_command(name="givechest", description="Trao 1–10 Bảo Rương Hung Thú vào Túi PvE (/pve tui) của thành viên (Admin)")
     async def admin_givechest(
         self,
         inter: disnake.ApplicationCommandInteraction,
         member: disnake.Member = commands.Param(description="Thành viên nhận rương"),
         ruong: str = commands.Param(choices=ADMIN_CHEST_CHOICES, description="Loại Bảo Rương Hung Thú"),
-        so_luong: int = commands.Param(default=1, ge=1, le=10, description="Số lượng rương mở (1–10)"),
+        so_luong: int = commands.Param(default=1, ge=1, le=10, description="Số lượng rương trao (1–10)"),
         cap_ruong: int = commands.Param(default=None, ge=10, le=50, description="Cấp rương 10–50 (mặc định: theo cấp thành viên)"),
     ):
         if not await self._ensure_admin(inter):
@@ -867,16 +902,12 @@ class PveMisc(commands.Cog):
             await send_error(inter, str(exc))
             return
 
-        item_lines = [f"• {format_item_label(it, include_short_id=True)} *(iLv {it['ilv']})*" for it in res["items"][:12]]
-        if len(res["items"]) > 12:
-            item_lines.append(f"*...và {len(res['items']) - 12} Pháp Bảo khác trong kho.*")
-        shard_txt = f" • **+{res['manh_thien_dao']} Mảnh Thiên Đạo**" if res["manh_thien_dao"] else ""
         await inter.response.send_message(
             embed=success_embed(
                 f"Đã Trao {res['count']}× {res['chest_name']}",
                 f"Người nhận: {member.mention} *(Cấp rương {res['raid_level']})*\n"
-                f"Thu hoạch: **+{fmt_coins(res['sc_gained'])}** • **+{res['huyen_thiet']} Huyền Thiết**{shard_txt}\n\n"
-                + ("\n".join(item_lines) or "*(Không có trang bị rơi ra)*"),
+                f"Bảo Rương đã được lưu vào **Túi PvE (`/pve tui`)** của người chơi để tự khai ấn.\n"
+                f"Hiện đang sở hữu: **{res['total_of_type']}× {res['chest_name']}** *(tổng {res['total_chests']} rương chưa mở)*.",
                 requester=inter.author,
             ),
             ephemeral=True,
@@ -890,8 +921,8 @@ class PveMisc(commands.Cog):
             target=member,
             channel=inter.channel,
             title=f"Admin trao {res['count']}× {res['chest_name']}",
-            summary=f"{inter.author.display_name} đã trao {res['count']}× **{res['chest_name']}** cho {member.display_name} (+{res['sc_gained']:,} SC, {len(res['items'])} món).",
-            details={"chest_id": ruong, "count": res["count"], "sc_gained": res["sc_gained"], "items": len(res["items"])},
+            summary=f"{inter.author.display_name} đã trao {res['count']}× **{res['chest_name']}** (Cấp {res['raid_level']}) vào Túi PvE của {member.display_name}.",
+            details={"chest_id": ruong, "count": res["count"], "raid_level": res["raid_level"], "stored": True},
         )
 
     @admin_group.sub_command(name="givetitle", description="Trao hoặc gỡ Danh Hiệu Trấn Yêu Tháp cho thành viên (Admin)")
@@ -975,7 +1006,7 @@ class PveMisc(commands.Cog):
             channel=inter.channel,
             title="Admin đặt lại dữ liệu nhân vật PvE",
             summary=f"{inter.author.display_name} đã xóa và đặt lại toàn bộ dữ liệu Trấn Yêu Tháp của {member.display_name} (`{member.id}`).",
-            details={"target_id": str(member.id), "tables_cleared": ["pve_items", "pve_boss_sessions", "pve_daily", "pve_characters"]},
+            details={"target_id": str(member.id), "tables_cleared": ["pve_items", "pve_chests", "pve_boss_sessions", "pve_daily", "pve_characters"]},
         )
 
     @admin_group.sub_command(name="info", description="Xem hồ sơ chi tiết dữ liệu PvE của thành viên (Admin)")

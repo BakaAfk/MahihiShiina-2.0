@@ -3360,10 +3360,16 @@ class EconomyDB:
         user_id: int | str,
         item_id: int,
         *,
+        quantity: int = 1,
         discount_pct: int = 0,
     ) -> dict[str, Any]:
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
+        qty = int(quantity)
+        if qty < 1:
+            raise ShopError("Số lượng mua phải lớn hơn hoặc bằng 1.")
+        if qty > 99:
+            raise ShopError("Chỉ có thể mua tối đa **99** vật phẩm mỗi lần.")
 
         with self._lock, self._connect(write=True) as conn:
             item = conn.execute(
@@ -3373,9 +3379,14 @@ class EconomyDB:
             if item is None:
                 raise ShopError("Không tìm thấy vật phẩm này trong cửa hàng.")
 
+            if item["item_type"] == "role" and qty > 1:
+                raise ShopError("Vật phẩm loại Role chỉ có thể mua số lượng **1** mỗi lần.")
+
             stock = int(item["stock"])
             if stock == 0:
                 raise ShopError("Vật phẩm này đã hết hàng.")
+            if stock > 0 and stock < qty:
+                raise ShopError(f"Kho chỉ còn **{stock}** vật phẩm này (bạn muốn mua **{qty}**).")
 
             inv_row = conn.execute(
                 "SELECT quantity FROM user_inventory WHERE guild_id = ? AND user_id = ? AND item_id = ?",
@@ -3385,43 +3396,57 @@ class EconomyDB:
             max_per = int(item["max_per_user"])
             if owned >= max_per:
                 raise ShopError(f"Bạn đã sở hữu tối đa ({owned}/{max_per}) vật phẩm này.")
+            if owned + qty > max_per:
+                remain = max(0, max_per - owned)
+                raise ShopError(
+                    f"Bạn chỉ có thể mua thêm tối đa **{remain}** vật phẩm này (đang sở hữu {owned}/{max_per})."
+                )
 
             raw_price = int(item["price"])
             eff_discount = 0 if item["effect_code"] == "mute_special_30m" else max(0, min(15, int(discount_pct or 0)))
-            price = max(1, (raw_price * (100 - eff_discount)) // 100) if eff_discount > 0 else raw_price
+            unit_price = max(1, (raw_price * (100 - eff_discount)) // 100) if eff_discount > 0 else raw_price
+            total_price = unit_price * qty
+            original_total_price = raw_price * qty
+
             wallet = self._ensure_wallet_row(conn, gid, uid, now)
             bal = int(wallet["balance"])
-            if bal < price:
-                raise InsufficientFundsError(bal, price)
+            if bal < total_price:
+                raise InsufficientFundsError(bal, total_price)
 
-            new_bal = bal - price
+            new_bal = bal - total_price
             conn.execute(
                 "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
                 (new_bal, now, gid, uid),
             )
             if stock > 0:
                 conn.execute(
-                    "UPDATE shop_items SET stock = stock - 1 WHERE id = ?",
-                    (int(item_id),),
+                    "UPDATE shop_items SET stock = stock - ? WHERE id = ?",
+                    (qty, int(item_id)),
                 )
             conn.execute(
                 """
                 INSERT INTO user_inventory (guild_id, user_id, item_id, quantity, acquired_at)
-                VALUES (?, ?, ?, 1, ?)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(guild_id, user_id, item_id)
-                DO UPDATE SET quantity = quantity + 1, acquired_at = excluded.acquired_at
+                DO UPDATE SET quantity = quantity + excluded.quantity, acquired_at = excluded.acquired_at
                 """,
-                (gid, uid, int(item_id), now),
+                (gid, uid, int(item_id), qty, now),
             )
             self._insert_tx(
                 conn,
                 gid=gid,
                 uid=uid,
-                delta=-price,
+                delta=-total_price,
                 balance_after=new_bal,
                 tx_type="shop_buy",
                 source="shop",
-                meta={"item_id": int(item_id), "item_name": item["name"], "discount_pct": eff_discount},
+                meta={
+                    "item_id": int(item_id),
+                    "item_name": item["name"],
+                    "quantity": qty,
+                    "unit_price": unit_price,
+                    "discount_pct": eff_discount,
+                },
                 now=now,
             )
             return {
@@ -3429,21 +3454,34 @@ class EconomyDB:
                     "id": int(item["id"]),
                     "name": item["name"],
                     "description": item["description"],
-                    "price": price,
+                    "price": unit_price,
                     "original_price": raw_price,
                     "item_type": item["item_type"],
                     "role_id": item["role_id"],
                     "effect_code": item["effect_code"],
                 },
+                "quantity": qty,
+                "unit_price": unit_price,
+                "total_price": total_price,
+                "original_unit_price": raw_price,
+                "original_total_price": original_total_price,
                 "discount_applied": eff_discount,
                 "balance_after": new_bal,
-                "owned_after": owned + 1,
+                "owned_after": owned + qty,
             }
 
-    def refund_shop_purchase(self, guild_id: int | str, user_id: int | str, item_id: int, price: int) -> None:
+    def refund_shop_purchase(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        item_id: int,
+        price: int,
+        quantity: int = 1,
+    ) -> None:
         """Roll back a shop purchase if Discord role assignment fails."""
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
+        qty = max(1, int(quantity))
         with self._lock, self._connect(write=True) as conn:
             wallet = self._ensure_wallet_row(conn, gid, uid, now)
             new_bal = int(wallet["balance"]) + int(price)
@@ -3452,15 +3490,15 @@ class EconomyDB:
                 (new_bal, now, gid, uid),
             )
             conn.execute(
-                "UPDATE shop_items SET stock = CASE WHEN stock >= 0 THEN stock + 1 ELSE stock END WHERE id = ?",
-                (int(item_id),),
+                "UPDATE shop_items SET stock = CASE WHEN stock >= 0 THEN stock + ? ELSE stock END WHERE id = ?",
+                (qty, int(item_id)),
             )
             conn.execute(
                 """
-                UPDATE user_inventory SET quantity = MAX(0, quantity - 1)
+                UPDATE user_inventory SET quantity = MAX(0, quantity - ?)
                 WHERE guild_id = ? AND user_id = ? AND item_id = ?
                 """,
-                (gid, uid, int(item_id)),
+                (qty, gid, uid, int(item_id)),
             )
             conn.execute(
                 "DELETE FROM user_inventory WHERE guild_id = ? AND user_id = ? AND item_id = ? AND quantity <= 0",
@@ -3474,7 +3512,7 @@ class EconomyDB:
                 balance_after=new_bal,
                 tx_type="shop_refund",
                 source="shop",
-                meta={"item_id": int(item_id), "reason": "role_assign_failed"},
+                meta={"item_id": int(item_id), "quantity": qty, "reason": "role_assign_failed"},
                 now=now,
             )
 
