@@ -1,0 +1,273 @@
+{
+  "name": "Tâm Ma Vực",
+  "unlock_cleared_floor": 50,
+  "start_floor": 51,
+  "stamina_cost": 15,
+  "loss_stamina_refund_pct": 0.50,
+  "potions_per_run": 3,
+  "between_wave_heal_pct": 0.10,
+  "normal_waves": 2,
+  "boss_floor_interval": 5,
+  "boss_waves": 3,
+  "normal_max_player_turns": 40,
+  "normal_enrage_turn": 28,
+  "boss_max_player_turns": 50,
+  "boss_enrage_turn": 35,
+  "affix_count_base": 2,
+  "affix_count_deep": 3,
+  "deep_affix_min_floor": 70,
+  "scaling": {
+    "elite_base": {
+      "hp": 2850,
+      "atk": 385,
+      "def": 205,
+      "spd": 100,
+      "crit": 6.0,
+      "cdmg": 150.0
+    },
+    "mini_boss_base": {
+      "hp": 5200,
+      "atk": 530,
+      "def": 245,
+      "spd": 102,
+      "crit": 7.0,
+      "cdmg": 155.0
+    },
+    "abyss_boss_base": {
+      "hp": 7600,
+      "atk": 635,
+      "def": 270,
+      "spd": 102,
+      "crit": 8.0,
+      "cdmg": 160.0
+    },
+    "hp_growth_per_depth": 1.064,
+    "atk_growth_per_depth": 1.038,
+    "def_growth_per_depth": 1.038,
+    "spd_per_depth": 0.8,
+    "spd_bonus_cap": 55,
+    "crit_per_depth": 0.25,
+    "crit_cap": 35.0
+  },
+  "elite_names": {
+    "tank": [
+      "Tâm Ma Thạch Vệ",
+      "Huyết Thiết Cự Khôi",
+      "Huyền Minh Ma Giáp"
+    ],
+    "fast": [
+      "Ảnh Ma Sát Lang",
+      "U Minh Dạ Ưng",
+      "Tật Ảnh Huyết Báo"
+    ],
+    "mystic": [
+      "Huyết Sát Quỷ Pháp",
+      "U Hồn Dị Linh",
+      "Tâm Ma Phệ Hồn Sư"
+    ],
+    "balanced": [
+      "Vực Thâm Ma Vệ",
+      "Tâm Ma Kiếm Nô",
+      "Hắc Ngục Chấp Pháp"
+    ]
+  },
+  "mini_boss_names": [
+    "Ma Vực Thống Lĩnh",
+    "Huyết Ảnh Ma Tướng",
+    "U Minh Phán Quan",
+    "Thất Tâm Ma Hầu",
+    "Cửu U Hành Giả",
+    "Huyền Sát Yêu Tướng"
+  ],
+  "affixes": {
+    "bang_tam": {
+      "id": "bang_tam",
+      "name": "Băng Tâm",
+      "short": "Địch miễn Bỏng & Độc",
+      "description": "Kẻ địch trong Tâm Ma Vực hoàn toàn miễn nhiễm hiệu ứng Bỏng và Độc."
+    },
+    "thiet_giap": {
+      "id": "thiet_giap",
+      "name": "Thiết Giáp",
+      "short": "Địch +120% Thủ hiệu lực",
+      "description": "Kẻ địch nhận +120% Thủ hiệu lực (nên ưu tiên Phá Giáp và Giảm Thủ)."
+    },
+    "huyet_kho": {
+      "id": "huyet_kho",
+      "name": "Huyết Khô",
+      "short": "Hồi máu người chơi −65%",
+      "description": "Mọi hiệu ứng hồi Sinh Lực của người chơi (Đan, Hấp Huyết, Hồi Nguyên, kỹ năng, nghỉ giữa đợt) giảm 65%."
+    },
+    "phan_chan": {
+      "id": "phan_chan",
+      "name": "Phản Chấn",
+      "short": "Địch phản 15% đòn đánh thường",
+      "description": "Kẻ địch phản lại 15% sát thương từ đòn đánh thường của người chơi."
+    },
+    "tat_phong": {
+      "id": "tat_phong",
+      "name": "Tật Phong",
+      "short": "Địch +35 Tốc",
+      "description": "Tốc độ hành động của toàn bộ kẻ địch tăng thêm +35."
+    },
+    "cuong_bao": {
+      "id": "cuong_bao",
+      "name": "Cuồng Bạo",
+      "short": "Địch +25% Công & +15% Bạo Kích",
+      "description": "Kẻ địch tăng +25% Công và +15% tỷ lệ Bạo Kích trong toàn bộ trận."
+    },
+    "loi_kiep": {
+      "id": "loi_kiep",
+      "name": "Lôi Kiếp",
+      "short": "Mỗi 3 lượt giáng Lôi 12% SL tối đa",
+      "description": "Cuối mỗi 3 lượt người chơi, Thiên Lôi giáng xuống gây 12% Sinh Lực tối đa (đi qua Thủ Thế / Khôi Lỗi / Khiên)."
+    },
+    "hu_vo_giap": {
+      "id": "hu_vo_giap",
+      "name": "Hư Vô Giáp",
+      "short": "Địch khởi đầu mỗi đợt có Khiên 20% SL",
+      "description": "Kẻ địch bắt đầu mỗi đợt chiến đấu với Khiên bằng 20% Sinh Lực tối đa."
+    }
+  },
+  "rewards": {
+    "normal_sc_mult_base": 7.0,
+    "normal_sc_mult_per_depth": 0.35,
+    "normal_tuvi_mult_base": 5.0,
+    "normal_tuvi_mult_per_depth": 0.25,
+    "boss_floor_reward_mult": 1.35,
+    "first_season_clear_mult": 1.50,
+    "normal_drop_table": {
+      "lam": 48.0,
+      "tim": 45.5,
+      "cam": 6.0,
+      "do": 0.5
+    },
+    "boss_drop_table": {
+      "lam": 26.0,
+      "tim": 61.0,
+      "cam": 11.5,
+      "do": 1.5
+    },
+    "cam_depth_bonus_per_5": 0.6,
+    "do_depth_bonus_per_5": 0.2,
+    "boss_shard_chance_base": 0.12,
+    "boss_shard_chance_per_depth": 0.01,
+    "boss_shard_chance_cap": 0.50,
+    "deep_normal_shard_min_depth": 15,
+    "deep_normal_shard_chance": 0.02
+  },
+  "milestones": [
+    {
+      "floor": 55,
+      "name": "Sơ Nhập Ma Vực",
+      "rewards": {
+        "sc": 3500,
+        "huyen_thiet": 10,
+        "linh_tran": 60,
+        "linh_van_thach": 5,
+        "manh_thien_dao": 1,
+        "cong_hien": 50
+      },
+      "title_id": null,
+      "title_name": null
+    },
+    {
+      "floor": 60,
+      "name": "Vượt Ngưỡng Vô Tận",
+      "rewards": {
+        "sc": 6000,
+        "huyen_thiet": 15,
+        "linh_tran": 100,
+        "linh_van_thach": 8,
+        "manh_thien_dao": 2,
+        "cong_hien": 80
+      },
+      "title_id": "tam_ma_hanh_gia",
+      "title_name": "Tâm Ma Hành Giả"
+    },
+    {
+      "floor": 65,
+      "name": "Trảm Ma Phá Chướng",
+      "rewards": {
+        "sc": 8500,
+        "huyen_thiet": 20,
+        "linh_tran": 140,
+        "linh_van_thach": 10,
+        "manh_thien_dao": 2,
+        "cong_hien": 100
+      },
+      "title_id": null,
+      "title_name": null
+    },
+    {
+      "floor": 70,
+      "name": "Tam Kiếp Đồng Lâm",
+      "rewards": {
+        "sc": 12000,
+        "huyen_thiet": 25,
+        "linh_tran": 180,
+        "linh_van_thach": 14,
+        "manh_thien_dao": 3,
+        "cong_hien": 140
+      },
+      "title_id": null,
+      "title_name": null
+    },
+    {
+      "floor": 75,
+      "name": "Phá Vực Đăng Phong",
+      "rewards": {
+        "sc": 16000,
+        "huyen_thiet": 32,
+        "linh_tran": 240,
+        "linh_van_thach": 18,
+        "manh_thien_dao": 4,
+        "cong_hien": 180
+      },
+      "title_id": "pha_vuc_ton_gia",
+      "title_name": "Phá Vực Tôn Giả"
+    },
+    {
+      "floor": 80,
+      "name": "Bát Thập Ma Quan",
+      "rewards": {
+        "sc": 22000,
+        "huyen_thiet": 40,
+        "linh_tran": 320,
+        "linh_van_thach": 24,
+        "manh_thien_dao": 5,
+        "cong_hien": 240
+      },
+      "title_id": null,
+      "title_name": null
+    },
+    {
+      "floor": 90,
+      "name": "Cửu Trọng Ma Uyên",
+      "rewards": {
+        "sc": 32000,
+        "huyen_thiet": 55,
+        "linh_tran": 450,
+        "linh_van_thach": 35,
+        "manh_thien_dao": 7,
+        "cong_hien": 350
+      },
+      "title_id": "ma_vuc_chi_chu",
+      "title_name": "Ma Vực Chi Chủ"
+    },
+    {
+      "floor": 100,
+      "name": "Bách Tầng Bất Diệt",
+      "rewards": {
+        "sc": 50000,
+        "huyen_thiet": 80,
+        "linh_tran": 650,
+        "linh_van_thach": 50,
+        "manh_thien_dao": 10,
+        "cong_hien": 500
+      },
+      "title_id": "thien_kiep_bat_diet",
+      "title_name": "Thiên Kiếp Bất Diệt"
+    }
+  ]
+}

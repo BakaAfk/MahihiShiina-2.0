@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import functools
 import json
 from pathlib import Path
 from typing import Any
 
-from pve.constants import RARITY_IDS, SCHOOL_IDS, SLOT_IDS
+from pve.constants import ABYSS_AFFIX_IDS, ENGRAVING_IDS, RARITY_IDS, SCHOOL_IDS, SLOT_IDS
 
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "game_data" / "pve"
@@ -39,6 +39,9 @@ class GameData:
     enhance: dict[str, Any]
     drop_tables: dict[str, Any]
     quests: dict[str, Any]
+    endgame_forge: dict[str, Any] = field(default_factory=dict)
+    abyss: dict[str, Any] = field(default_factory=dict)
+    coop: dict[str, Any] = field(default_factory=dict)
 
 
 def _read_json(base_dir: Path, filename: str) -> dict[str, Any]:
@@ -50,6 +53,33 @@ def _read_json(base_dir: Path, filename: str) -> dict[str, Any]:
     if not isinstance(loaded, dict):
         raise ValueError(f"File dữ liệu PvE phải là JSON object: {file_path}")
     return loaded
+
+
+def _read_optional_json(base_dir: Path, filename: str) -> dict[str, Any]:
+    """Đọc file JSON endgame tùy chọn; rơi về DATA_DIR hoặc `{}` nếu thư mục kiểm thử thiếu file."""
+    file_path = base_dir / filename
+    if file_path.is_file():
+        return _read_json(base_dir, filename)
+    if base_dir != DATA_DIR and (DATA_DIR / filename).is_file():
+        return _read_json(DATA_DIR, filename)
+    return {}
+
+
+def _extract_engraving_id_set(endgame_forge: dict[str, Any]) -> set[str] | None:
+    """Trích tập mã Linh Văn từ `endgame_forge.json` (hỗ trợ cả dạng bọc pool/items lẫn map trực tiếp)."""
+    eng = endgame_forge.get("engravings")
+    if not isinstance(eng, dict):
+        return None
+    for subkey in ("pool", "items", "definitions", "list", "engravings"):
+        sub = eng.get(subkey)
+        if isinstance(sub, dict):
+            return set(sub.keys())
+        if isinstance(sub, list):
+            return {str(x["id"]) for x in sub if isinstance(x, dict) and "id" in x}
+    lv_keys = {k for k in eng.keys() if isinstance(k, str) and k.startswith("lv_")}
+    if lv_keys:
+        return lv_keys
+    return None
 
 
 def _validate_game_data(gd: GameData) -> None:
@@ -91,6 +121,32 @@ def _validate_game_data(gd: GameData) -> None:
         if slot == "offhand" and btype not in gd.offhands:
             raise ValueError(f"Unique offhand '{uid}' có base_type không tồn tại: {btype}")
 
+    # Kiểm tra các cấu hình Endgame khi có mặt
+    if gd.abyss:
+        abyss_affixes = gd.abyss.get("affixes")
+        if not isinstance(abyss_affixes, dict) or set(abyss_affixes.keys()) != set(ABYSS_AFFIX_IDS):
+            raise ValueError(
+                f"abyss.json phải có đúng 8 Thiên Kiếp {list(ABYSS_AFFIX_IDS)}, hiện có: "
+                f"{list(abyss_affixes.keys()) if isinstance(abyss_affixes, dict) else type(abyss_affixes)}"
+            )
+        if int(gd.abyss.get("start_floor", 0)) < 51:
+            raise ValueError("abyss.json start_floor phải >= 51")
+        milestones = gd.abyss.get("milestones")
+        if not isinstance(milestones, list) or not milestones:
+            raise ValueError("abyss.json phải có danh sách milestones hợp lệ")
+
+    if gd.endgame_forge:
+        eng_ids = _extract_engraving_id_set(gd.endgame_forge)
+        if eng_ids is not None and eng_ids != set(ENGRAVING_IDS):
+            raise ValueError(
+                f"endgame_forge.json phải có đúng 12 Linh Văn {list(ENGRAVING_IDS)}, hiện có: {sorted(eng_ids)}"
+            )
+
+    if gd.coop:
+        dungeons = gd.coop.get("dungeons")
+        if not isinstance(dungeons, (dict, list)) or len(dungeons) != 3:
+            raise ValueError("coop.json phải có đúng 3 Bí Cảnh Tổ Đội")
+
 
 @functools.lru_cache(maxsize=1)
 def get_game_data(data_dir: str | Path | None = None) -> GameData:
@@ -111,6 +167,9 @@ def get_game_data(data_dir: str | Path | None = None) -> GameData:
     enhance_raw = _read_json(base, "enhance.json")
     drop_tables_raw = _read_json(base, "drop_tables.json")
     quests_raw = _read_json(base, "quests.json")
+    endgame_forge_raw = _read_optional_json(base, "endgame_forge.json")
+    abyss_raw = _read_optional_json(base, "abyss.json")
+    coop_raw = _read_optional_json(base, "coop.json")
 
     zones_by_id = {int(z["id"]): z for z in zones_raw.get("zones", [])}
     bosses_by_floor = {int(k): v for k, v in (bosses_raw.get("bosses") or {}).items()}
@@ -139,6 +198,9 @@ def get_game_data(data_dir: str | Path | None = None) -> GameData:
         enhance=enhance_raw,
         drop_tables=drop_tables_raw,
         quests=quests_raw,
+        endgame_forge=endgame_forge_raw,
+        abyss=abyss_raw,
+        coop=coop_raw,
     )
     _validate_game_data(gd)
     return gd

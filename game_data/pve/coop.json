@@ -1,0 +1,237 @@
+{
+  "unlock_min_level": 40,
+  "unlock_cleared_floor": 40,
+  "min_party_size": 2,
+  "max_party_size": 4,
+  "weekly_free_tickets": 3,
+  "refund_ticket_on_defeat": true,
+  "max_rounds": 25,
+  "enrage_round": 18,
+  "enrage_atk_mult": 1.40,
+  "party_size_hp_mult": {
+    "2": 0.75,
+    "3": 1.00,
+    "4": 1.25
+  },
+  "party_size_atk_mult": {
+    "2": 0.84,
+    "3": 1.00,
+    "4": 1.08
+  },
+  "mvp_bonus": {
+    "linh_van_thach": 1,
+    "cong_hien": 10
+  },
+  "dungeons": {
+    "cuu_u_ma_vuc": {
+      "id": "cuu_u_ma_vuc",
+      "order": 1,
+      "name": "Cửu U Ma Vực",
+      "difficulty_tier": 1,
+      "difficulty_label": "Độ khó I",
+      "recommended_text": "Lv 40–45",
+      "recommended_cp": 1500,
+      "description": "Ma khí cuồn cuộn dưới đáy Cửu U. Cần cả tổ đội phối hợp phá Ma Thuẫn kịp thời và cắt hồi máu ở giai đoạn cuối.",
+      "boss": {
+        "id": "cuu_u_ma_chu",
+        "name": "Cửu U Ma Chủ",
+        "level": 43,
+        "hp": 16500,
+        "atk": 660,
+        "def": 225,
+        "spd": 106,
+        "crit": 10,
+        "cdmg": 160,
+        "mechanic_code": "cuu_u_ma_chu",
+        "phases": [
+          {
+            "phase": 1,
+            "hp_threshold": 1.0,
+            "name": "Ma Trảo Hoành Tảo",
+            "cleave_every_actions": 2,
+            "cleave_targets": 2,
+            "cleave_mult": 0.80,
+            "weaken_chance": 0.30,
+            "weaken_atk_down": 0.12,
+            "weaken_turns": 2,
+            "description": "Cứ 2 hành động quét ngang tối đa 2 mục tiêu (ưu tiên Tank chịu đòn chính), kèm cơ hội gây Suy Nhược (−12% Công)."
+          },
+          {
+            "phase": 2,
+            "hp_threshold": 0.65,
+            "name": "Cửu U Ma Thuẫn",
+            "shield_hp_pct": 0.20,
+            "shield_timer_actions": 3,
+            "explode_member_hp_pct": 0.38,
+            "break_def_down": 0.15,
+            "break_def_down_turns": 2,
+            "description": "Dưới 65% SL: dựng Ma Thuẫn (20% SL tối đa) cần cả tổ đội phá trong 3 hành động Boss. Phá kịp: Boss bị Choáng & −15% Thủ; không kịp: nổ AoE 38% SL toàn đội."
+          },
+          {
+            "phase": 3,
+            "hp_threshold": 0.30,
+            "name": "Cuồng Nộ & Hút Hồn",
+            "atk_bonus_pct": 0.30,
+            "spd_bonus": 12,
+            "aoe_mult": 0.62,
+            "drain_heal_pct": 0.45,
+            "description": "Dưới 30% SL: +30% Công, +12 Tốc, tung Hút Hồn toàn đội và tự hồi 45% sát thương gây ra (Cấm Hồi Máu có thể khắc chế)."
+          }
+        ]
+      },
+      "rewards": {
+        "sc": 1800,
+        "tu_vi": 900,
+        "huyen_thiet": 6,
+        "linh_tran": 40,
+        "cong_hien": 35,
+        "linh_van_thach": 2,
+        "manh_thien_dao_chance": 0.15,
+        "item_drop_weights": {
+          "tim": 82.0,
+          "cam": 17.5,
+          "do": 0.5
+        },
+        "title_id": null,
+        "title_name": null
+      }
+    },
+    "thai_co_kiem_mo": {
+      "id": "thai_co_kiem_mo",
+      "order": 2,
+      "name": "Thái Cổ Kiếm Mộ",
+      "difficulty_tier": 2,
+      "difficulty_label": "Độ khó II",
+      "recommended_text": "Lv 45–50",
+      "recommended_cp": 2050,
+      "description": "Nghĩa địa vạn kiếm thượng cổ. Cần Tank khiêu khích che chắn mục tiêu yếu máu và Như Ý giải Đóng Băng cho đồng đội.",
+      "boss": {
+        "id": "thai_co_kiem_linh",
+        "name": "Kiếm Linh Thái Cổ",
+        "level": 48,
+        "hp": 24000,
+        "atk": 940,
+        "def": 285,
+        "spd": 112,
+        "crit": 14,
+        "cdmg": 165,
+        "mechanic_code": "thai_co_kiem_linh",
+        "phases": [
+          {
+            "phase": 1,
+            "hp_threshold": 1.0,
+            "name": "Kiếm Khí Xuyên Phá",
+            "snipe_mult": 1.45,
+            "snipe_extra_pen": 0.35,
+            "taunted_mult": 1.00,
+            "taunted_extra_pen": 0.10,
+            "description": "Nếu không có Tank khiêu khích (Binh Gia / Mặc Gia / Hộ Thuẫn / Giáp Hoàn), Kiếm Linh sẽ ngắm mục tiêu thấp máu nhất với Kiếm Khí xuyên 35% Thủ (145% Công)."
+          },
+          {
+            "phase": 2,
+            "hp_threshold": 0.60,
+            "name": "Hàn Kiếm Phong Băng",
+            "freeze_every_actions": 3,
+            "freeze_chance": 0.90,
+            "description": "Dưới 60% SL: cứ 3 hành động Boss sẽ Đóng Băng 1 thành viên ngẫu nhiên (mất 1 lượt & chịu +20% sát thương). Như Ý có thể giải cho toàn đội."
+          },
+          {
+            "phase": 3,
+            "hp_threshold": 0.25,
+            "name": "Vạn Kiếm Quy Tông",
+            "atk_bonus_pct": 0.25,
+            "aoe_mult": 0.72,
+            "dmg_taken_amp": 0.25,
+            "description": "Dưới 25% SL: tung Vạn Kiếm Quy Tông AoE toàn đội (+25% Công), nhưng kiếm thể lộ sơ hở nên chịu thêm +25% sát thương từ cả tổ đội."
+          }
+        ]
+      },
+      "rewards": {
+        "sc": 3000,
+        "tu_vi": 1500,
+        "huyen_thiet": 10,
+        "linh_tran": 75,
+        "cong_hien": 55,
+        "linh_van_thach": 4,
+        "manh_thien_dao_chance": 0.30,
+        "item_drop_weights": {
+          "tim": 58.0,
+          "cam": 40.0,
+          "do": 2.0
+        },
+        "title_id": null,
+        "title_name": null
+      }
+    },
+    "thien_dao_cam_dia": {
+      "id": "thien_dao_cam_dia",
+      "order": 3,
+      "name": "Thiên Đạo Cấm Địa",
+      "difficulty_tier": 3,
+      "difficulty_label": "Độ khó III",
+      "recommended_text": "Lv 50 • Endgame / Đồ Đỏ",
+      "recommended_cp": 2500,
+      "description": "Thử thách tối thượng của tổ đội 6 Lưu Phái: Nho Gia phá Thần Giáp ×2.2, Khiên/Hồi máu chống Phản & Bỏng, rồi dồn sát thương vượt qua 6 vòng Diệt Thế!",
+      "boss": {
+        "id": "hon_don_co_than",
+        "name": "Hỗn Độn Cổ Thần",
+        "level": 50,
+        "hp": 34500,
+        "atk": 1060,
+        "def": 320,
+        "spd": 116,
+        "crit": 15,
+        "cdmg": 170,
+        "mechanic_code": "hon_don_co_than",
+        "phases": [
+          {
+            "phase": 1,
+            "hp_threshold": 1.0,
+            "name": "Hỗn Độn Thần Giáp",
+            "def_mult": 2.20,
+            "cleave_every_actions": 2,
+            "cleave_targets": 2,
+            "cleave_mult": 0.85,
+            "description": "Thủ cực dày ×2.2 — rất cần Nho Gia phá giáp (−25% Thủ cho cả đội) và vũ khí Phá Giáp để xuyên thủng!"
+          },
+          {
+            "phase": 2,
+            "hp_threshold": 0.65,
+            "name": "Phản Chấn & Hỗn Độn Viêm",
+            "reflect_pct": 0.15,
+            "burn_every_actions": 2,
+            "burn_atk_pct": 0.14,
+            "burn_turns": 2,
+            "aoe_mult": 0.58,
+            "description": "Dưới 65% SL: Thần Giáp vỡ (Thủ về ×1.0), phản 15% sát thương đòn trực tiếp và gây Bỏng toàn đội mỗi 2 hành động — cần hồi máu, tịnh hóa và khiên nhóm."
+          },
+          {
+            "phase": 3,
+            "hp_threshold": 0.30,
+            "name": "Thiên Đạo Diệt Thế",
+            "doom_actions": 6,
+            "party_dmg_amp": 0.20,
+            "aoe_mult": 0.68,
+            "description": "Dưới 30% SL: Tắt phản đòn nhưng đếm ngược Diệt Thế 6 hành động Boss! Toàn đội +20% sát thương — phải kết liễu trong 6 vòng trước khi Diệt Thế quét sạch!"
+          }
+        ]
+      },
+      "rewards": {
+        "sc": 4800,
+        "tu_vi": 2400,
+        "huyen_thiet": 15,
+        "linh_tran": 120,
+        "cong_hien": 80,
+        "linh_van_thach": 6,
+        "manh_thien_dao_chance": 0.50,
+        "item_drop_weights": {
+          "tim": 25.0,
+          "cam": 70.0,
+          "do": 5.0
+        },
+        "title_id": "cam_dia_chien_tu",
+        "title_name": "Cấm Địa Chiến Tử"
+      }
+    }
+  }
+}

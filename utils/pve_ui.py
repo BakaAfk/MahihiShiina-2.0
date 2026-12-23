@@ -13,6 +13,12 @@ import disnake
 import config
 from pve.captcha import CaptchaChallenge, create_captcha_challenge, should_trigger_captcha
 from pve.data import get_game_data
+from pve.forge import (
+    format_engraving_description,
+    format_mythic_refine_description,
+    get_endgame_forge_config,
+    get_engraving_info,
+)
 from pve.items import compute_item_main_stats, format_item_label, get_item_display_name
 from utils.audit_logger import emit_log
 from utils.economy_db import fmt_coins
@@ -353,8 +359,10 @@ def format_item_detail_embed(
         main_parts.append(f"**{STAT_LABELS.get(sk, sk)}:** `{val_txt}`")
 
     q_pct = round(float(item.get("quality", 0.5)) * 100)
-    enh = int(item.get("enhance", 0))
+    enh = int(item.get("enhance", 0) or 0)
     max_enh = int(rcfg["max_enhance"])
+    ref = max(0, int(item.get("refine_level", 0) or 0))
+    ref_badge = f" [R{ref + 1}]" if ref > 0 else ""
 
     type_line = slot_cfg["name"]
     skill_block: str | None = None
@@ -373,17 +381,18 @@ def format_item_detail_embed(
         sk_cfg = o["skill"]
         skill_block = f"**{sk_cfg['name']}** *(Hồi {sk_cfg['cd']} lượt)* — {sk_cfg['description']}"
 
+    ref_line_note = f" • Tinh Luyện: **Bậc {ref + 1}/5**" if rarity == "do" else ""
     desc_lines = [
         f"Mã ID: `{str(item['id'])[:8]}` *(đầy đủ: `{item['id']}`)*",
         f"Vị trí: **{type_line}**",
-        f"Cấp vật phẩm: **iLv {item['ilv']}** • Phẩm Chất: **{q_pct}%** • Cường Hóa: **+{enh}/{max_enh}**",
+        f"Cấp vật phẩm: **iLv {item['ilv']}** • Phẩm Chất: **{q_pct}%** • Cường Hóa: **+{enh}/{max_enh}**{ref_line_note}",
         "Trạng thái: "
         + ("**Đang trang bị** " if item.get("equipped") else "Trong kho ")
         + ("• **Đã khóa**" if item.get("locked") else ""),
     ]
 
     embed = make_embed(
-        title=f"{rcfg['emoji']} [{rcfg['name']}] {get_item_display_name(item)}" + (f" +{enh}" if enh > 0 else ""),
+        title=f"{rcfg['emoji']} [{rcfg['name']}] {get_item_display_name(item)}" + (f" +{enh}" if enh > 0 else "") + ref_badge,
         description="\n".join(desc_lines),
         color=int(rcfg["color"]),
         requester=requester,
@@ -430,13 +439,35 @@ def format_item_detail_embed(
     if skill_block:
         embed.add_field(name="Kỹ năng Binh Khí", value=skill_block, inline=False)
 
+    eng = item.get("engraving")
+    if isinstance(eng, dict) and eng.get("id"):
+        eng_info = get_engraving_info(eng)
+        if eng_info is not None:
+            lo, hi = eng_info["range"][0], eng_info["range"][1]
+            unit = eng_info.get("unit", "")
+            val = eng.get("val", 0)
+            val_disp = f"{val:g}" if isinstance(val, float) else str(val)
+            embed.add_field(
+                name=f"Linh Văn — {eng_info['name']}",
+                value=(
+                    f"**{eng_info['name']}** (`+{val_disp}{unit}`, khoảng {lo}–{hi}{unit})\n"
+                    f"{format_engraving_description(eng)}"
+                ),
+                inline=False,
+            )
+
     uid = item.get("unique_id")
     if uid and uid in gd.uniques:
         ucfg = gd.uniques[uid]
-        header = "Thiên Ấn (Đỏ)" if rarity == "do" else "Dòng Truyền Thuyết (Cam)"
+        if rarity == "do":
+            header = f"Thiên Ấn (Đỏ) — Tinh Luyện Bậc {ref + 1}/5"
+            eff_desc = format_mythic_refine_description(str(uid), ref)
+        else:
+            header = "Dòng Truyền Thuyết (Cam)"
+            eff_desc = str(ucfg["description"])
         embed.add_field(
             name=header,
-            value=f"**{ucfg['effect_name']}** — {ucfg['description']}",
+            value=f"**{ucfg['effect_name']}** — {eff_desc}",
             inline=False,
         )
 
@@ -488,7 +519,17 @@ def build_character_profile_embed(
     for tid, tmeta in (char_state.get("titles") or {}).items():
         exp_ts = int((tmeta or {}).get("expires_at", 0))
         if exp_ts == 0 or exp_ts > now:
-            label = "Đồ Long Giả" if tid == "do_long_gia" else ("Trảm Yêu Giả" if tid == "tram_yeu_gia" else tid)
+            meta_name = (tmeta or {}).get("name")
+            if meta_name:
+                label = str(meta_name)
+            elif tid == "do_long_gia":
+                label = "Đồ Long Giả"
+            elif tid == "tram_yeu_gia":
+                label = "Trảm Yêu Giả"
+            elif tid == "cam_dia_chien_tu":
+                label = "Cấm Địa Chiến Tu"
+            else:
+                label = str(tid)
             active_titles.append(f"「{label}」")
     title_str = (" • " + " ".join(active_titles)) if active_titles else ""
 
@@ -524,6 +565,19 @@ def build_character_profile_embed(
         if sch:
             sig = sch["signature"]
             stat_lines.append(f"Thần Thông: **{sig['name']}** — {sig['description']}")
+        eng_codes = list(getattr(stats, "engraving_codes", None) or [])
+        eng_vals = dict(getattr(stats, "engraving_vals", None) or {})
+        if eng_codes:
+            ef_engs = get_endgame_forge_config().get("engravings") or {}
+            eng_tags: list[str] = []
+            for eid in eng_codes:
+                ec = ef_engs.get(eid)
+                if ec:
+                    v = eng_vals.get(eid, 0)
+                    v_str = f"{v:g}" if isinstance(v, float) else str(v)
+                    eng_tags.append(f"{ec['name']} (+{v_str}{ec.get('unit', '')})")
+            if eng_tags:
+                stat_lines.append("Linh Văn: " + ", ".join(eng_tags))
     embed.add_field(name="1. Chỉ số chiến đấu", value="\n".join(stat_lines), inline=False)
 
     by_slot = {str(it["slot"]): it for it in char_state["equipped"]}
@@ -544,10 +598,12 @@ def build_character_profile_embed(
 
     z_id = ((char_state["tower_floor"] - 1) // 10) + 1
     z_cfg = gd.zones[z_id]
+    linh_van_thach = int(char_state.get("linh_van_thach", 0) or 0)
     res_lines = [
         f"**{z_cfg['name']}** — Tầng **{char_state['tower_floor']}/50** (Thắng tầng: {char_state['floor_wins']}/3)",
         f"Huyền Thiết: **{char_state['huyen_thiet']:,}** • Linh Trần: **{char_state['linh_tran']:,}** • Cống Hiến: **{char_state['cong_hien']:,}**",
-        f"Mảnh Thiên Đạo: **{char_state['manh_thien_dao']}/15** • Hồi Linh Đan: **{char_state['hoi_linh_dan']}** • Hộ Phù: **{char_state['ho_phu']}**",
+        f"Linh Văn Thạch: **{linh_van_thach:,}** • Mảnh Thiên Đạo: **{char_state['manh_thien_dao']}/15**",
+        f"Hồi Linh Đan: **{char_state['hoi_linh_dan']}** • Hộ Phù: **{char_state['ho_phu']}**",
     ]
     chests_total = int(char_state.get("chests_total", 0) or 0)
     if chests_total > 0:
@@ -624,9 +680,11 @@ async def autocomplete_user_items(
         short_id = str(it["id"])[:6]
         rcfg = gd.rarities[it["rarity"]]
         name = get_item_display_name(it)
-        enh = f" +{it['enhance']}" if int(it.get("enhance", 0)) > 0 else ""
+        enh = f" +{it['enhance']}" if int(it.get("enhance", 0) or 0) > 0 else ""
+        ref = max(0, int(it.get("refine_level", 0) or 0))
+        ref_tag = f" [R{ref + 1}]" if ref > 0 else ""
         eq_tag = "[Mặc] " if it.get("equipped") else ""
-        label = f"{eq_tag}[{short_id}] [{rcfg['name']}] {name}{enh} (iLv{it['ilv']})"[:100]
+        label = f"{eq_tag}[{short_id}] [{rcfg['name']}] {name}{enh}{ref_tag} (iLv{it['ilv']})"[:100]
         if q and (q not in short_id.lower()) and (q not in label.lower()):
             continue
         choices[label] = short_id

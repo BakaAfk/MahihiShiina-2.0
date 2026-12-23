@@ -3,11 +3,32 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import functools
+import json
+from pathlib import Path
 from typing import Any
 
 from pve.constants import SCHOOL_IDS, SET_SLOT_IDS, SLOT_IDS, STAT_CAPS
 from pve.data import get_game_data
 from pve.items import compute_item_main_stats, is_two_handed_weapon
+
+
+@functools.lru_cache(maxsize=1)
+def _load_endgame_forge_fallback() -> dict[str, Any]:
+    path = Path(__file__).resolve().parent.parent / "game_data" / "pve" / "endgame_forge.json"
+    if not path.is_file():
+        return {}
+    with path.open("r", encoding="utf-8") as fp:
+        loaded = json.load(fp)
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _get_endgame_forge_cfg() -> dict[str, Any]:
+    gd = get_game_data()
+    cfg = getattr(gd, "endgame_forge", None)
+    if isinstance(cfg, dict) and cfg:
+        return cfg
+    return _load_endgame_forge_fallback()
 
 
 @dataclass
@@ -38,6 +59,9 @@ class CharacterStats:
     effect_codes: list[str] = field(default_factory=list)
     unique_ids: list[str] = field(default_factory=list)
     combat_power: int = 0
+    engraving_codes: list[str] = field(default_factory=list)
+    engraving_vals: dict[str, float] = field(default_factory=dict)
+    refine_map: dict[str, int] = field(default_factory=dict)
 
 
 def compute_combat_power(
@@ -161,10 +185,23 @@ def aggregate_character_stats(
         for tk, tv in (gd.weapons[weapon_id].get("traits") or {}).items():
             _add_mod(tk, float(tv))
 
-    # 4. Chỉ số chính, Affix, Set và Unique trên từng món trang bị
+    # 4. Chỉ số chính, Affix, Set, Unique, Tinh Luyện Đỏ và Linh Văn trên từng món trang bị
     set_counts: dict[str, int] = {}
     effect_codes: list[str] = []
     unique_ids: list[str] = []
+    engraving_codes: list[str] = []
+    engraving_vals: dict[str, float] = {}
+    refine_map: dict[str, int] = {}
+
+    ef_cfg = _get_endgame_forge_cfg()
+    ef_engravings = ef_cfg.get("engravings") or {}
+    ef_mythic_cfg = ef_cfg.get("mythic_refine") or {}
+    max_refine = int(ef_mythic_cfg.get("max_refine", 4))
+    thoi_khong_per_lv_spd = float(
+        ((ef_mythic_cfg.get("uniques") or {}).get("thoi_khong_gioi_chi") or {})
+        .get("per_level", {})
+        .get("extra_spd", 3.0)
+    )
 
     for item in by_slot.values():
         mains = compute_item_main_stats(item, school_id=sch, apply_weapon_bonuses=True)
@@ -187,6 +224,24 @@ def aggregate_character_stats(
             ecode = ucfg.get("effect_code")
             if ecode and ecode not in effect_codes:
                 effect_codes.append(str(ecode))
+            if str(item.get("rarity")) == "do":
+                ref_lv = max(0, min(max_refine, int(item.get("refine_level", 0) or 0)))
+                refine_map[str(uid)] = max(refine_map.get(str(uid), 0), ref_lv)
+                if uid == "thoi_khong_gioi_chi" and ref_lv > 0:
+                    _add_mod("spd", thoi_khong_per_lv_spd * ref_lv)
+
+        eng = item.get("engraving")
+        if isinstance(eng, dict) and eng.get("id"):
+            eid = str(eng["id"])
+            eng_cfg = ef_engravings.get(eid)
+            if eng_cfg is not None:
+                eval_num = float(eng.get("val", 0.0) or 0.0)
+                if eid not in engraving_codes:
+                    engraving_codes.append(eid)
+                engraving_vals[eid] = round(engraving_vals.get(eid, 0.0) + eval_num, 4)
+                stat_key = eng_cfg.get("stat_key")
+                if stat_key:
+                    _add_mod(str(stat_key), eval_num)
 
     # 5. Kích hoạt hiệu ứng Set 2 món / 4 món
     for sid, cnt in set_counts.items():
@@ -251,6 +306,9 @@ def aggregate_character_stats(
         effect_codes=effect_codes,
         unique_ids=unique_ids,
         combat_power=cp,
+        engraving_codes=engraving_codes,
+        engraving_vals=engraving_vals,
+        refine_map=refine_map,
     )
 
 
