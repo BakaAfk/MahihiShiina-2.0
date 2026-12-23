@@ -3,9 +3,10 @@
   "unlock_cleared_floor": 50,
   "start_floor": 51,
   "stamina_cost": 15,
-  "loss_stamina_refund_pct": 0.50,
+  "loss_stamina_refund_pct": 0.5,
   "potions_per_run": 3,
-  "between_wave_heal_pct": 0.10,
+  "between_wave_heal_pct": 0.1,
+  "between_wave_puppet_repair_pct": 0.65,
   "normal_waves": 2,
   "boss_floor_interval": 5,
   "boss_waves": 3,
@@ -19,35 +20,67 @@
   "scaling": {
     "elite_base": {
       "hp": 2850,
-      "atk": 385,
+      "atk": 392,
       "def": 205,
       "spd": 100,
-      "crit": 6.0,
-      "cdmg": 150.0
+      "crit": 18,
+      "cdmg": 195
     },
     "mini_boss_base": {
       "hp": 5200,
-      "atk": 530,
+      "atk": 548,
       "def": 245,
       "spd": 102,
-      "crit": 7.0,
-      "cdmg": 155.0
+      "crit": 18,
+      "cdmg": 195
     },
     "abyss_boss_base": {
       "hp": 7600,
-      "atk": 635,
+      "atk": 626,
       "def": 270,
       "spd": 102,
-      "crit": 8.0,
-      "cdmg": 160.0
+      "crit": 18,
+      "cdmg": 195
     },
-    "hp_growth_per_depth": 1.064,
-    "atk_growth_per_depth": 1.038,
-    "def_growth_per_depth": 1.038,
-    "spd_per_depth": 0.8,
+    "spd_per_depth": 0.1,
     "spd_bonus_cap": 55,
-    "crit_per_depth": 0.25,
-    "crit_cap": 35.0
+    "crit_per_depth": 0.04,
+    "crit_cap": 35.0,
+    "hp_curve": {
+      "51": 1.426,
+      "54": 1.498,
+      "56": 1.52,
+      "59": 1.54,
+      "61": 1.59,
+      "69": 1.684,
+      "71": 1.686,
+      "76": 1.705,
+      "79": 1.747,
+      "81": 1.795,
+      "84": 1.84,
+      "87": 1.875,
+      "89": 1.98,
+      "91": 2.45,
+      "100": 2.7
+    },
+    "atk_growth_per_depth": 1.002,
+    "def_growth_per_depth": 1.001,
+    "boss_elite_hp_mult": 0.48,
+    "boss_elite_atk_mult": 0.85,
+    "boss_hp_mult": 0.72,
+    "post_100_hp_growth": 1.012,
+    "boss_hp_curve": {
+      "55": 1.42,
+      "60": 1.5,
+      "65": 1.55,
+      "70": 1.92,
+      "75": 1.49,
+      "80": 1.401,
+      "85": 1.49,
+      "90": 2.12,
+      "95": 2.32,
+      "100": 2.7
+    }
   },
   "elite_names": {
     "tank": [
@@ -83,50 +116,51 @@
     "bang_tam": {
       "id": "bang_tam",
       "name": "Băng Tâm",
-      "short": "Địch miễn Bỏng & Độc",
-      "description": "Kẻ địch trong Tâm Ma Vực hoàn toàn miễn nhiễm hiệu ứng Bỏng và Độc."
+      "short": "Địch giảm {reduction}% sát thương Bỏng và Độc nhận vào",
+      "reduction": 30
     },
     "thiet_giap": {
       "id": "thiet_giap",
       "name": "Thiết Giáp",
-      "short": "Địch +120% Thủ hiệu lực",
-      "description": "Kẻ địch nhận +120% Thủ hiệu lực (nên ưu tiên Phá Giáp và Giảm Thủ)."
+      "short": "Địch +{def_pct}% Thủ hiệu lực",
+      "def_pct": 5
     },
     "huyet_kho": {
       "id": "huyet_kho",
       "name": "Huyết Khô",
-      "short": "Hồi máu người chơi −65%",
-      "description": "Mọi hiệu ứng hồi Sinh Lực của người chơi (Đan, Hấp Huyết, Hồi Nguyên, kỹ năng, nghỉ giữa đợt) giảm 65%."
+      "short": "Giảm {reduction}% mọi hiệu ứng hồi máu của người chơi",
+      "reduction": 3
     },
     "phan_chan": {
       "id": "phan_chan",
       "name": "Phản Chấn",
-      "short": "Địch phản 15% đòn đánh thường",
-      "description": "Kẻ địch phản lại 15% sát thương từ đòn đánh thường của người chơi."
+      "short": "Địch phản {reflect_pct}% sát thương đòn đánh thường",
+      "reflect_pct": 2
     },
     "tat_phong": {
       "id": "tat_phong",
       "name": "Tật Phong",
-      "short": "Địch +35 Tốc",
-      "description": "Tốc độ hành động của toàn bộ kẻ địch tăng thêm +35."
+      "short": "Địch +{speed} Tốc",
+      "speed": 1
     },
     "cuong_bao": {
       "id": "cuong_bao",
       "name": "Cuồng Bạo",
-      "short": "Địch +25% Công & +15% Bạo Kích",
-      "description": "Kẻ địch tăng +25% Công và +15% tỷ lệ Bạo Kích trong toàn bộ trận."
+      "short": "Địch +{atk_pct}% Công và +{crit}% Bạo Kích",
+      "atk_pct": 1,
+      "crit": 1
     },
     "loi_kiep": {
       "id": "loi_kiep",
       "name": "Lôi Kiếp",
-      "short": "Mỗi 3 lượt giáng Lôi 12% SL tối đa",
-      "description": "Cuối mỗi 3 lượt người chơi, Thiên Lôi giáng xuống gây 12% Sinh Lực tối đa (đi qua Thủ Thế / Khôi Lỗi / Khiên)."
+      "short": "Mỗi 3 lượt giáng Lôi gây {hp_pct}% Sinh Lực tối đa",
+      "hp_pct": 0.5
     },
     "hu_vo_giap": {
       "id": "hu_vo_giap",
       "name": "Hư Vô Giáp",
-      "short": "Địch khởi đầu mỗi đợt có Khiên 20% SL",
-      "description": "Kẻ địch bắt đầu mỗi đợt chiến đấu với Khiên bằng 20% Sinh Lực tối đa."
+      "short": "Địch có Khiên bằng {shield_pct}% Sinh Lực tối đa đầu mỗi đợt",
+      "shield_pct": 2
     }
   },
   "rewards": {
@@ -135,7 +169,7 @@
     "normal_tuvi_mult_base": 5.0,
     "normal_tuvi_mult_per_depth": 0.25,
     "boss_floor_reward_mult": 1.35,
-    "first_season_clear_mult": 1.50,
+    "first_season_clear_mult": 1.5,
     "normal_drop_table": {
       "lam": 48.0,
       "tim": 45.5,
@@ -152,7 +186,7 @@
     "do_depth_bonus_per_5": 0.2,
     "boss_shard_chance_base": 0.12,
     "boss_shard_chance_per_depth": 0.01,
-    "boss_shard_chance_cap": 0.50,
+    "boss_shard_chance_cap": 0.5,
     "deep_normal_shard_min_depth": 15,
     "deep_normal_shard_chance": 0.02
   },

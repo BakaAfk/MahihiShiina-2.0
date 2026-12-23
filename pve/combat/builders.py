@@ -6,7 +6,7 @@ import copy
 import random
 from typing import Any
 
-from pve.abyss import compute_abyss_wave_configs, is_abyss_boss_floor
+from pve.abyss import affix_value, compute_abyss_wave_configs, is_abyss_boss_floor
 from pve.combat.model import BattleState, Combatant, DotEffect, PuppetState
 from pve.constants import ABYSS_AFFIX_IDS
 from pve.data import get_game_data
@@ -389,8 +389,8 @@ def build_abyss_wave_combatant(
 
     m_data = copy.deepcopy(wave_cfg.get("mechanic_data") or {})
     if "cuong_bao" in affixes and not m_data.get("cuong_bao_applied"):
-        atk_val = max(1, round(atk_val * 1.25))
-        crit_val = min(100.0, round(crit_val + 15.0, 2))
+        atk_val = max(1, round(atk_val * (1 + affix_value("cuong_bao", "atk_pct") / 100)))
+        crit_val = min(100.0, round(crit_val + affix_value("cuong_bao", "crit"), 2))
         m_data["cuong_bao_applied"] = True
 
     enemy = Combatant(
@@ -412,7 +412,7 @@ def build_abyss_wave_combatant(
     )
 
     if "hu_vo_giap" in affixes:
-        enemy.shield = max(enemy.shield, max(1, round(enemy.max_hp * 0.20)))
+        enemy.shield = max(enemy.shield, max(1, round(enemy.max_hp * affix_value("hu_vo_giap", "shield_pct") / 100)))
 
     return enemy
 

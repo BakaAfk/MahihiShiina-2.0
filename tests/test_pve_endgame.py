@@ -32,7 +32,10 @@ from pve.combat import (
 )
 from pve.combat.ai import _estimate_hit_damage
 from pve.combat.builders import build_abyss_battle, build_player_combatant, build_raid_battle
-from pve.combat.engine import _apply_damage_to_player, _effective_spd, _effective_unit_def, _heal_unit, calc_hit_damage
+from pve.combat.engine import (
+    _apply_damage_to_player, _apply_poison_to_unit as _apply_solo_poison, _effective_spd, _effective_unit_def,
+    _execute_enemy_turn, _heal_unit, calc_hit_damage,
+)
 from pve.constants import ABYSS_AFFIX_IDS, ENGRAVING_IDS
 from pve.coop import (
     _CoopBattleRunner,
@@ -881,9 +884,43 @@ class TestIdea1TamMaVucAbyss(unittest.TestCase):
         for it in rw51["items"]:
             self.assertEqual(it["ilv"], 50)
 
+    def test_abyss_hp_curve_and_boss_overrides(self):
+        from pve.abyss import _abyss_hp_scale
+
+        scaling = get_game_data().abyss["scaling"]
+        regular = [f for f in range(51, 112) if not is_abyss_boss_floor(f)]
+        hp = [compute_abyss_wave_configs(f, random.Random(10))[-1]["max_hp"] for f in regular]
+        self.assertTrue(all(a < b for a, b in zip(hp, hp[1:])))
+        for f in (55, 60, 65, 70, 80):
+            self.assertEqual(_abyss_hp_scale(f, scaling), scaling["boss_hp_curve"][str(f)])
+        self.assertAlmostEqual(
+            _abyss_hp_scale(54, scaling) + _abyss_hp_scale(56, scaling),
+            2 * _abyss_hp_scale(55, dict(scaling, boss_hp_curve={})),
+        )
+        for affix in get_weekly_abyss_affixes("2026-W52", floor=70):
+            self.assertNotIn("{", affix["short"])
+            self.assertTrue(affix["description"])
+
+    def test_abyss_respite_repairs_only_innate_puppet_once(self):
+        from pve.combat.engine import _handle_enemy_defeated
+        from pve.combat.model import PuppetState
+
+        stats = build_expected_player_stats(50, "mac_gia", "co_quan_no", "khoi_loi_ti")
+        state = build_abyss_battle(stats, 55, [], random.Random(8))
+        innate = state.player.puppets[0]
+        innate.cur_hp = 0
+        state.player.puppets.append(PuppetState("expired", 100, 0, 0.2, 0.1))
+        self.assertTrue(_handle_enemy_defeated(state))
+        restored = BattleState.from_dict(state.to_dict())
+        self.assertEqual(restored.player.puppets[0].cur_hp, round(innate.max_hp * 0.65))
+        self.assertEqual(restored.player.puppets[1].cur_hp, 0)
+        restored.player.puppets[0].cur_hp = innate.max_hp - 1
+        self.assertTrue(_handle_enemy_defeated(restored))
+        self.assertEqual(restored.player.puppets[0].cur_hp, innate.max_hp)
+
     def test_all_8_abyss_affixes_and_multiwave_progression(self):
         """Kiểm chứng TẤT CẢ 8 Thiên Kiếp trong combat engine & chuyển đợt đa wave."""
-        # 1. bang_tam: enemy immune to burn & poison
+        # 1. bang_tam: burn and poison remain active, reduced only on damage ticks
         p = Combatant(
             name="P", level=50, max_hp=2000, cur_hp=2000, atk=250, def_=120, spd=120, crit=100.0,
             school_id="kiem_tu", weapon_id="truong_kiem", offhand_id="phu_hap",
@@ -892,19 +929,30 @@ class TestIdea1TamMaVucAbyss(unittest.TestCase):
         e = Combatant(name="E", level=51, max_hp=50000, cur_hp=50000, atk=100, def_=100, spd=100, is_boss=True)
         st_bt = BattleState(mode="abyss", player=p, enemy=e, player_turn=1, abyss_floor=51, abyss_affixes=["bang_tam"])
         execute_player_action(st_bt, "offhand_skill", random.Random(1), auto_advance=False)
-        self.assertEqual(e.dots, [], "Băng Tâm phải miễn nhiễm Bỏng & Độc")
 
-        # 2. thiet_giap: enemy +120% effective DEF (x2.2)
+        self.assertTrue(any(dot.kind == "burn" for dot in e.dots))
+        self.assertTrue(_apply_solo_poison(e, 40, 3, is_enemy=True, abyss_affixes=["bang_tam"]))
+        restored = BattleState.from_dict(st_bt.to_dict())
+        for turn in range(2):
+            enemy = restored.enemy
+            before = enemy.cur_hp
+            raw = sum(dot.damage for dot in enemy.dots)
+            _execute_enemy_turn(restored, random.Random(turn))
+            self.assertEqual(before - enemy.cur_hp, round(raw * 0.70))
+        e.mechanic_code = "tam_dau"
+        self.assertFalse(_apply_solo_poison(e, 40, 3, is_enemy=True, abyss_affixes=["bang_tam"]))
+
+        # 2. thiet_giap: enemy +5% effective DEF
         d_norm = _effective_unit_def(e, is_enemy=True, abyss_affixes=[])
         d_tg = _effective_unit_def(e, is_enemy=True, abyss_affixes=["thiet_giap"])
-        self.assertAlmostEqual(d_tg, d_norm * 2.20, places=2)
+        self.assertAlmostEqual(d_tg, d_norm * 1.05, places=2)
 
-        # 3. huyet_kho: player healing reduced 65% (x0.35)
+        # 3. huyet_kho: player healing reduced 3%
         p_hk = Combatant(name="P", level=50, max_hp=1000, cur_hp=200, atk=200, def_=100, spd=100, school_id="kiem_tu")
         healed = _heal_unit(p_hk, 200, is_player=True, abyss_affixes=["huyet_kho"])
-        self.assertEqual(healed, 70)
+        self.assertEqual(healed, 194)
 
-        # 4. phan_chan: reflects 15% on basic attack ONLY, NOT on skills
+        # 4. phan_chan: reflects 2% on basic attack ONLY, NOT on skills
         p_pc = Combatant(name="P", level=50, max_hp=5000, cur_hp=5000, atk=300, def_=100, spd=100, crit=0.0, school_id="vo_phu", weapon_id="quyen_sao")
         e_pc = Combatant(name="E", level=51, max_hp=50000, cur_hp=50000, atk=10, def_=100, spd=100, is_boss=True)
         st_pc = BattleState(mode="abyss", player=p_pc, enemy=e_pc, player_turn=1, abyss_floor=51, abyss_affixes=["phan_chan"])
@@ -914,27 +962,27 @@ class TestIdea1TamMaVucAbyss(unittest.TestCase):
         execute_player_action(st_pc, "weapon_skill", random.Random(3), auto_advance=False)
         self.assertEqual(p_pc.cur_hp, hp_after_basic, "Phản Chấn KHÔNG được phản kỹ năng")
 
-        # 5. tat_phong: enemy +35 SPD
+        # 5. tat_phong: enemy +1 SPD
         self.assertEqual(
             _effective_spd(e, is_enemy=True, abyss_affixes=["tat_phong"]) - _effective_spd(e, is_enemy=True, abyss_affixes=[]),
-            35.0,
+            1.0,
         )
 
         # 6. cuong_bao & 8. hu_vo_giap applied on battle build and wave transitions
         stats = build_expected_player_stats(50, "binh_gia", "dai_dao", "ho_thuan")
         b_plain = build_abyss_battle(stats, 51, [], random.Random(10))
         b_aff = build_abyss_battle(stats, 51, ["cuong_bao", "hu_vo_giap"], random.Random(10))
-        self.assertEqual(b_aff.enemy.atk, round(b_plain.enemy.atk * 1.25))
-        self.assertAlmostEqual(b_aff.enemy.crit, b_plain.enemy.crit + 15.0, places=2)
-        self.assertEqual(b_aff.enemy.shield, round(b_aff.enemy.max_hp * 0.20))
+        self.assertEqual(b_aff.enemy.atk, round(b_plain.enemy.atk * 1.01))
+        self.assertAlmostEqual(b_aff.enemy.crit, b_plain.enemy.crit + 1.0, places=2)
+        self.assertEqual(b_aff.enemy.shield, round(b_aff.enemy.max_hp * 0.02))
 
-        # 7. loi_kiep: end of every 3rd player turn deals 12% Max HP (goes through guard/shield)
+        # 7. loi_kiep: end of every 3rd player turn deals 0.5% Max HP (goes through guard/shield)
         p_lk = Combatant(name="P", level=50, max_hp=1000, cur_hp=1000, atk=100, def_=100, spd=100, school_id="binh_gia")
         e_lk = Combatant(name="E", level=51, max_hp=50000, cur_hp=50000, atk=10, def_=100, spd=100, is_boss=True)
         st_lk = BattleState(mode="abyss", player=p_lk, enemy=e_lk, player_turn=3, abyss_floor=51, abyss_affixes=["loi_kiep"])
-        # Guard halves incoming 120 -> 60 (guard heals 50 first, capped at 1000 -> ends at 940)
+        # Guard halves incoming 5 -> 2 (rounded to even)
         execute_player_action(st_lk, "guard", random.Random(4), auto_advance=False)
-        self.assertEqual(p_lk.cur_hp, 940)
+        self.assertEqual(p_lk.cur_hp, 998)
 
         # Multi-wave progression: kill wave 1 -> wave 2 spawns with hu_vo_giap shield, player HP/CD carried over + 10% heal
         mw = build_abyss_battle(stats, 51, ["hu_vo_giap"], random.Random(20))
@@ -950,7 +998,7 @@ class TestIdea1TamMaVucAbyss(unittest.TestCase):
         self.assertEqual(mw.wave_index, 2)
         self.assertEqual(mw.total_waves, 2)
         self.assertEqual(mw.enemy.gauge, 0)
-        self.assertEqual(mw.enemy.shield, round(mw.enemy.max_hp * 0.20))
+        self.assertEqual(mw.enemy.shield, round(mw.enemy.max_hp * 0.02))
         self.assertEqual(mw.player.weapon_cd, 2)
         self.assertEqual(mw.player.cur_hp, hp_before_transition + round(mw.player.max_hp * 0.10))
 

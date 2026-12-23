@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 from typing import Any
 
+from pve.abyss import affix_value, enemy_dot_damage
 from pve.combat.ai import choose_ai_action
 from pve.combat.builders import build_abyss_wave_combatant
 from pve.combat.model import BattleState, Combatant, DotEffect, PuppetState
@@ -123,7 +124,7 @@ def _effective_spd(
 ) -> float:
     spd = float(unit.spd + unit.spd_bonus_battle)
     if is_enemy and abyss_affixes and "tat_phong" in abyss_affixes:
-        spd += 35.0
+        spd += affix_value("tat_phong", "speed")
     if unit.mechanic_code == "han_bang_3_phase":
         mcfg = unit.mechanic_data.get("cfg") or {}
         if unit.cur_hp < unit.max_hp * float(mcfg.get("p3_hp_threshold", 0.25)):
@@ -142,14 +143,14 @@ def _heal_unit(
     is_player: bool = False,
     abyss_affixes: list[str] | tuple[str, ...] | None = None,
 ) -> int:
-    """Hồi Sinh Lực có xét cấm hồi máu, Bỏng (-50%) và Thiên Kiếp Huyết Khô (-65% cho người chơi)."""
+    """Hồi Sinh Lực có xét cấm hồi máu, Bỏng (-50%) và Thiên Kiếp Huyết Khô."""
     if raw_amount <= 0 or unit.cur_hp <= 0 or unit.no_heal_turns > 0:
         return 0
     amt = float(raw_amount)
     if _is_burning(unit):
         amt *= 0.5
     if is_player and abyss_affixes and "huyet_kho" in abyss_affixes:
-        amt *= 0.35
+        amt *= 1 - affix_value("huyet_kho", "reduction") / 100
     healed = max(0, round(amt))
     if healed <= 0:
         return 0
@@ -171,8 +172,6 @@ def _apply_burn_to_enemy(
     *,
     abyss_affixes: list[str] | tuple[str, ...] | None = None,
 ) -> bool:
-    if abyss_affixes and "bang_tam" in abyss_affixes:
-        return False
     turns = _debuff_turns_from_player(player, base_turns)
     base_dmg = max(1, round(_effective_player_atk(player) * atk_pct))
     existing_burns = [d for d in enemy.dots if d.kind == "burn"]
@@ -209,8 +208,6 @@ def _apply_poison_to_unit(
     is_enemy: bool = False,
     abyss_affixes: list[str] | tuple[str, ...] | None = None,
 ) -> bool:
-    if is_enemy and abyss_affixes and "bang_tam" in abyss_affixes:
-        return False
     if target.mechanic_code == "tam_dau":
         mcfg = target.mechanic_data.get("cfg") or {}
         if mcfg.get("poison_immune", True):
@@ -303,9 +300,8 @@ def _effective_unit_def(
     if unit.school_id == "binh_gia" and unit.giap_hoan_turns > 0:
         d *= 1.20
 
-    # Thiên Kiếp Thiết Giáp: Địch +120% Thủ hiệu lực
     if is_enemy and abyss_affixes and "thiet_giap" in abyss_affixes:
-        d *= 2.20
+        d *= 1 + affix_value("thiet_giap", "def_pct") / 100
 
     # Cơ chế Thủ riêng của Boss
     if unit.mechanic_code == "vo_giap":
@@ -367,8 +363,8 @@ def calc_hit_damage(
         and "cuong_bao" in abyss_affixes
         and not attacker.mechanic_data.get("cuong_bao_applied")
     ):
-        eff_atk *= 1.25
-        eff_crit = min(100.0, eff_crit + 15.0)
+        eff_atk *= 1 + affix_value("cuong_bao", "atk_pct") / 100
+        eff_crit = min(100.0, eff_crit + affix_value("cuong_bao", "crit"))
 
     total_pen = max(0.0, min(1.0, float(attacker.pen) + float(extra_pen)))
     raw_def = _effective_unit_def(
@@ -500,6 +496,14 @@ def _handle_enemy_defeated(state: BattleState) -> bool:
             is_player=True,
             abyss_affixes=state.abyss_affixes,
         )
+        # Bản Mệnh luôn ở vị trí đầu. Khôi Lỗi tạm thời hết hạn cũng có temp_turns = 0.
+        if state.player.school_id == "mac_gia" and state.player.puppets:
+            puppet = state.player.puppets[0]
+            repair_pct = get_game_data().abyss["between_wave_puppet_repair_pct"]
+            repaired = min(puppet.max_hp - puppet.cur_hp, round(puppet.max_hp * repair_pct))
+            if repaired > 0:
+                puppet.cur_hp += repaired
+                state.add_log(f"Nghỉ giữa đợt, sửa Bản Mệnh Khôi Lỗi hồi {repaired} SL.")
         _update_boss_charging_flag(state)
         shield_note = f", khiên {next_enemy.shield}" if next_enemy.shield > 0 else ""
         state.add_log(
@@ -637,7 +641,7 @@ def _apply_damage_to_enemy(
         if b.reflect_turns > 0 and b.reflect_val > 0:
             ref_rate += b.reflect_val
         if is_basic and "phan_chan" in state.abyss_affixes:
-            ref_rate += 0.15
+            ref_rate += affix_value("phan_chan", "reflect_pct") / 100
         if ref_rate > 0:
             ref_dmg = max(1, round(actual * ref_rate))
             _apply_damage_to_player(state, ref_dmg, allow_reflect=False, rng=r)
@@ -848,6 +852,7 @@ def _execute_enemy_turn(state: BattleState, rng: random.Random) -> None:
             d.turns -= 1
             if d.turns > 0:
                 next_dots.append(d)
+        dot_total = enemy_dot_damage(dot_total, state.abyss_affixes)
         b.dots = next_dots
         if dot_total > 0:
             b.cur_hp = max(0, b.cur_hp - dot_total)
@@ -1624,14 +1629,14 @@ def execute_player_action(
         state.enemy.silenced_turns = max(state.enemy.silenced_turns, 1)
         state.add_log(f"Thánh Ngôn phong ấn {state.enemy.name} (Câm Lặng 1 lượt)!")
 
-    # Thiên Kiếp Lôi Kiếp: cuối mỗi 3 lượt người chơi, giáng Thiên Lôi gây 12% SL tối đa (đi qua Thủ Thế/Khôi Lỗi/Khiên)
+    # Thiên Kiếp Lôi Kiếp: cuối mỗi 3 lượt người chơi, giáng Thiên Lôi theo SL tối đa (đi qua Thủ Thế/Khôi Lỗi/Khiên)
     if (
         "loi_kiep" in state.abyss_affixes
         and state.player_turn > 0
         and state.player_turn % 3 == 0
         and state.status == "active"
     ):
-        thunder_raw = max(1, round(p.max_hp * 0.12))
+        thunder_raw = max(1, round(p.max_hp * affix_value("loi_kiep", "hp_pct") / 100))
         dealt_th = _apply_damage_to_player(state, thunder_raw, allow_reflect=False, rng=rng)
         state.add_log(f"Thiên Kiếp [Lôi Kiếp] giáng xuống → {dealt_th} sát thương!")
 
