@@ -41,8 +41,8 @@ def _resolve_affix_dicts(raw_affixes: list[Any], gd: Any) -> list[dict[str, Any]
     for entry in raw_affixes or []:
         if isinstance(entry, dict):
             aid = str(entry.get("id", ""))
-            merged = dict(catalog.get(aid) or {})
-            merged.update(entry)
+            merged = dict(entry)
+            merged.update(catalog.get(aid) or {})
             if not merged.get("name"):
                 merged["name"] = aid or "Thiên Kiếp"
             out.append(merged)
@@ -133,11 +133,15 @@ def build_abyss_hub_embed(
                 f"\n**[Trận Đang Dở Dang]** Bạn đang chiến đấu tại **Tầng {active_sess['floor']}** (Đợt **{w_idx}/{w_tot}**) — bấm **Tiếp Tục Trận** bên dưới!"
             )
 
+    repair = gd.abyss["between_wave_puppet_repair_pct"]
     embed = make_embed(
         title=f"Tâm Ma Vực — Vô Tận Thí Luyện (Mùa {season_id})",
         description=truncate("\n".join(desc_lines), 4000),
         color=Theme.GAME if unlocked else Theme.WARNING,
-        footer="Đánh nhiều đợt giữ nguyên SL/Khiên/CD (hồi 10% SL giữa đợt) • Rơi Linh Văn Thạch & Pháp Bảo iLv 50",
+        footer=(
+            f"Giữa đợt hồi 10% SL, sửa {repair:.0%} SL Bản Mệnh Khôi Lỗi • Giữ Khiên và hồi chiêu"
+            " • Rơi Linh Văn Thạch & Pháp Bảo iLv 50"
+        ),
         requester=author,
     )
 

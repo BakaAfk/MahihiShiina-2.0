@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from pve.abyss import affix_value, enemy_dot_damage
 from pve.combat.model import BattleState, Combatant
 from pve.data import get_game_data
 
@@ -95,7 +96,7 @@ def _effective_spd(
 ) -> float:
     spd = float(unit.spd + unit.spd_bonus_battle)
     if is_enemy and abyss_affixes and "tat_phong" in abyss_affixes:
-        spd += 35.0
+        spd += affix_value("tat_phong", "speed")
     if unit.mechanic_code == "han_bang_3_phase":
         mcfg = unit.mechanic_data.get("cfg") or {}
         if unit.cur_hp < unit.max_hp * float(mcfg.get("p3_hp_threshold", 0.25)):
@@ -143,7 +144,7 @@ def _effective_unit_def(
         d *= 1.20
     d *= extra_def_mult
     if is_enemy and abyss_affixes and "thiet_giap" in abyss_affixes:
-        d *= 2.20
+        d *= 1 + affix_value("thiet_giap", "def_pct") / 100
 
     if unit.mechanic_code == "vo_giap":
         mcfg = unit.mechanic_data.get("cfg") or {}
@@ -203,8 +204,8 @@ def _estimate_hit_damage(
         and "cuong_bao" in abyss_affixes
         and not attacker.mechanic_data.get("cuong_bao_applied")
     ):
-        eff_atk *= 1.25
-        eff_crit = min(100.0, eff_crit + 15.0)
+        eff_atk *= 1 + affix_value("cuong_bao", "atk_pct") / 100
+        eff_crit = min(100.0, eff_crit + affix_value("cuong_bao", "crit"))
 
     total_pen = max(0.0, min(1.0, float(attacker.pen) + float(extra_pen)))
     raw_def = _effective_unit_def(
@@ -748,7 +749,7 @@ def _estimate_incoming_hp_loss(
         return d
 
     enemy_hp_sim = float(b.cur_hp)
-    enemy_dot_per_turn = sum(d.damage for d in b.dots if d.turns > 0)
+    enemy_dot_per_turn = enemy_dot_damage(sum(d.damage for d in b.dots if d.turns > 0), state.abyss_affixes)
     hp_loss_enemy = 0.0
     raw_direct_total = 0.0
     has_charge = False
@@ -849,7 +850,7 @@ def _estimate_incoming_hp_loss(
 
     # Thiên Kiếp Lôi Kiếp cuối lượt 3, 6, 9, ...
     if "loi_kiep" in state.abyss_affixes and state.player_turn > 0 and state.player_turn % 3 == 0:
-        hp_loss_enemy += _absorb(max(1.0, round(p.max_hp * 0.12)), can_guard=True)
+        hp_loss_enemy += _absorb(max(1.0, round(p.max_hp * affix_value("loi_kiep", "hp_pct") / 100)), can_guard=True)
 
     # Đầu lượt kế của ta: hồi máu -> Độc/Bỏng (chạy theo thứ tự đó)
     next_dots = 0.0 if clear_player_dots else float(sum(d.damage for d in p.dots if d.turns > 0))
@@ -859,7 +860,7 @@ def _estimate_incoming_hp_loss(
         regen_pct += lv_hoi
     next_heal_mult = 1.0 if clear_player_dots else (0.5 if _is_burning(p) else 1.0)
     if "huyet_kho" in state.abyss_affixes:
-        next_heal_mult *= 0.35
+        next_heal_mult *= 1 - affix_value("huyet_kho", "reduction") / 100
     next_regen = 0.0 if (p.no_heal_turns > 1 or regen_pct <= 0) else (p.max_hp * regen_pct * next_heal_mult)
 
     loss_after_dots = max(0.0, hp_loss_enemy - next_regen + next_dots)
@@ -880,7 +881,7 @@ def _estimate_reflect_self_loss(
     if b.reflect_turns > 0 and b.reflect_val > 0:
         ref_rate += b.reflect_val
     if is_basic and "phan_chan" in state.abyss_affixes:
-        ref_rate += 0.15
+        ref_rate += affix_value("phan_chan", "reflect_pct") / 100
     if ref_rate <= 0 or direct_dmg <= 0:
         return 0.0
     ref_raw = max(1.0, round(direct_dmg * ref_rate))
@@ -953,7 +954,9 @@ def choose_ai_action(
 
     can_heal = p.no_heal_turns == 0
     is_burning = _is_burning(p)
-    heal_mult = (0.5 if is_burning else 1.0) * (0.35 if "huyet_kho" in state.abyss_affixes else 1.0)
+    heal_mult = 0.5 if is_burning else 1.0
+    if "huyet_kho" in state.abyss_affixes:
+        heal_mult *= 1 - affix_value("huyet_kho", "reduction") / 100
     heal_potion = round(p.max_hp * 0.30 * heal_mult) if can_heal else 0
     heal_big = round(p.max_hp * 0.50 * heal_mult) if can_heal else 0
     heal_guard = round(p.max_hp * 0.05 * heal_mult) if can_heal else 0
@@ -1475,7 +1478,7 @@ def choose_ai_action(
 
     # 5.2. Tam Đầu Độc Giao: gây Bỏng TRƯỚC khi đẩy máu qua mốc 2/3 hoặc 1/3 để ngăn mọc đầu phụ!
     bang_tam_active = "bang_tam" in state.abyss_affixes
-    if b.mechanic_code == "tam_dau" and not _is_burning(b) and not bang_tam_active:
+    if b.mechanic_code == "tam_dau" and not _is_burning(b):
         # Ước lượng sát thương kỹ năng mạnh nhất để biết liệu sắp chạm ngưỡng hay chưa
         max_est = max(
             (_offense(a, pr)[1] for a, pr in offensive_candidates),
@@ -1487,7 +1490,7 @@ def choose_ai_action(
 
     # 5.3. Thụ Yêu Ngàn Năm: giữ Bỏng hoặc Cấm hồi máu để triệt tiêu Hút Linh Mộc
     if b.mechanic_code == "hut_linh_moc" and (not _is_burning(b)) and b.no_heal_turns == 0:
-        if offhand_ready and off_type == "dmg" and not bang_tam_active:
+        if offhand_ready and off_type == "dmg":
             return "offhand_skill", None
         if p.school_id == "phu_luc" and p.talisman_cd == 0 and p.talismans.get("cam", 0) > 0:
             return "signature", "cam"
@@ -1581,17 +1584,18 @@ def choose_ai_action(
         elif act == "offhand_skill" and off_cfg is not None:
             os_cfg = off_cfg["skill"]
             if off_type == "dmg":
-                if not bang_tam_active:
-                    # Bỏng 15% Công × 2–3 lượt (+ Phần Thiên Phù Hạp / Set Viêm Ma)
-                    burn_turns = int(os_cfg.get("burn_turns", 2)) + (1 if p.school_id == "nho_gia" else 0)
-                    burn_val = eff_atk * float(os_cfg.get("burn_atk_pct", 0.15)) * burn_turns
-                    if "unique_phan_thien_phu_hap" in p.effect_codes:
-                        burn_val *= 1.35
-                    if "set_viem_ma_4" in p.effect_codes and not _is_burning(b):
-                        burn_val += basic_ref_dmg * 0.35
-                    if debuff_amp_build and not _is_burning(b):
-                        burn_val += basic_ref_dmg * 0.30
-                    score += burn_val
+                # Bỏng 15% Công × 2–3 lượt (+ Phần Thiên Phù Hạp / Set Viêm Ma)
+                burn_turns = int(os_cfg.get("burn_turns", 2)) + (1 if p.school_id == "nho_gia" else 0)
+                burn_val = eff_atk * float(os_cfg.get("burn_atk_pct", 0.15)) * burn_turns
+                if "unique_phan_thien_phu_hap" in p.effect_codes:
+                    burn_val *= 1.35
+                if bang_tam_active:
+                    burn_val *= 1 - affix_value("bang_tam", "reduction") / 100
+                if "set_viem_ma_4" in p.effect_codes and not _is_burning(b):
+                    burn_val += basic_ref_dmg * 0.35
+                if debuff_amp_build and not _is_burning(b):
+                    burn_val += basic_ref_dmg * 0.30
+                score += burn_val
             elif off_type == "stun":
                 if b.cc_immune_turns == 0:
                     score += basic_ref_dmg * float(os_cfg.get("stun", 0.40)) * (1.1 if has_charge_now else 0.65)

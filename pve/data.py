@@ -169,6 +169,9 @@ def get_game_data(data_dir: str | Path | None = None) -> GameData:
     quests_raw = _read_json(base, "quests.json")
     endgame_forge_raw = _read_optional_json(base, "endgame_forge.json")
     abyss_raw = _read_optional_json(base, "abyss.json")
+    for affix in abyss_raw.get("affixes", {}).values():
+        affix["short"] = affix["short"].format_map(affix)
+        affix.setdefault("description", affix["short"])
     coop_raw = _read_optional_json(base, "coop.json")
 
     zones_by_id = {int(z["id"]): z for z in zones_raw.get("zones", [])}

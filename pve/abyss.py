@@ -57,6 +57,17 @@ def get_abyss_stamina_cost() -> int:
     return int(get_game_data().abyss.get("stamina_cost", 15))
 
 
+def affix_value(affix_id: str, field: str) -> float:
+    return get_game_data().abyss["affixes"][affix_id][field]
+
+
+def enemy_dot_damage(raw: int, affixes: list[str]) -> int:
+    """Băng Tâm chỉ giảm tổng sát thương mỗi lượt, giữ nguyên các cộng dồn."""
+    if raw > 0 and "bang_tam" in affixes:
+        return max(1, round(raw * (1 - affix_value("bang_tam", "reduction") / 100)))
+    return raw
+
+
 def get_abyss_affix_info(affix_id: str) -> dict[str, Any] | None:
     """Lấy thông tin cấu hình của 1 Thiên Kiếp theo mã."""
     raw = (get_game_data().abyss.get("affixes") or {}).get(str(affix_id))
@@ -125,6 +136,19 @@ def _scale_boss_mechanic_for_abyss(mech: dict[str, Any], depth: int) -> dict[str
     return out
 
 
+def _abyss_hp_scale(floor: int, scaling: dict[str, Any]) -> float:
+    """Nội suy hệ số máu của tầng thường, tách riêng tầng boss vì có thêm một đợt."""
+    if str(floor) in scaling["boss_hp_curve"]:
+        return scaling["boss_hp_curve"][str(floor)]
+    points = sorted((int(f), value) for f, value in scaling["hp_curve"].items())
+    prev, start = points[0]
+    for end, value in points[1:]:
+        if floor <= end:
+            return start + (value - start) * (floor - prev) / (end - prev)
+        prev, start = end, value
+    return start * scaling["post_100_hp_growth"] ** (floor - prev)
+
+
 def compute_abyss_wave_configs(floor: int, rng: random.Random) -> list[dict[str, Any]]:
     """Sinh cấu hình danh sách đợt địch cho Tâm Ma Vực tầng `floor` (`>= 51`).
 
@@ -139,7 +163,7 @@ def compute_abyss_wave_configs(floor: int, rng: random.Random) -> list[dict[str,
 
     depth = f - 50
     sc = gd.abyss["scaling"]
-    hp_scale = float(sc["hp_growth_per_depth"]) ** depth
+    hp_scale = _abyss_hp_scale(f, sc)
     atk_scale = float(sc["atk_growth_per_depth"]) ** depth
     def_scale = float(sc["def_growth_per_depth"]) ** depth
     spd_bonus = min(int(sc.get("spd_bonus_cap", 55)), round(float(sc.get("spd_per_depth", 0.8)) * depth))
@@ -253,7 +277,13 @@ def compute_abyss_wave_configs(floor: int, rng: random.Random) -> list[dict[str,
         }
 
     if is_abyss_boss_floor(f):
-        return [_make_elite_wave(1), _make_elite_wave(2), _make_abyss_boss_wave(3)]
+        elites = [_make_elite_wave(1), _make_elite_wave(2)]
+        for elite in elites:
+            elite["max_hp"] = round(elite["max_hp"] * sc["boss_elite_hp_mult"])
+            elite["atk"] = round(elite["atk"] * sc["boss_elite_atk_mult"])
+        boss = _make_abyss_boss_wave(3)
+        boss["max_hp"] = round(boss["max_hp"] * sc["boss_hp_mult"])
+        return [*elites, boss]
     return [_make_elite_wave(1), _make_mini_boss_wave(2)]
 
 
