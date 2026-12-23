@@ -95,3 +95,31 @@ ALL_REGISTERED_EFFECT_CODES: frozenset[str] = frozenset(
         "unique_niet_ban_ngoc_boi",
     }
 )
+
+# 8 Thiên Kiếp tuần của Tâm Ma Vực (Tầng 51 → ∞)
+ABYSS_AFFIX_IDS: tuple[str, ...] = (
+    "bang_tam",
+    "thiet_giap",
+    "huyet_kho",
+    "phan_chan",
+    "tat_phong",
+    "cuong_bao",
+    "loi_kiep",
+    "hu_vo_giap",
+)
+
+# 12 Linh Văn Khắc Linh (mở khóa ở Cường Hóa +12 sau khi qua Tầng 50)
+ENGRAVING_IDS: tuple[str, ...] = (
+    "lv_cuong_cong",
+    "lv_pha_khien",
+    "lv_truy_menh",
+    "lv_bao_liet",
+    "lv_khai_thuan",
+    "lv_phan_thu",
+    "lv_bat_khuat",
+    "lv_ho_than",
+    "lv_toc_hanh",
+    "lv_cam_lieu",
+    "lv_khoi_linh",
+    "lv_linh_van_hoi",
+)

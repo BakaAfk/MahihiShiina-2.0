@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -11,6 +12,7 @@ class DotEffect:
     kind: str  # "poison" | "burn"
     damage: int
     turns: int
+    source_user_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -21,6 +23,7 @@ class DotEffect:
             kind=str(raw["kind"]),
             damage=int(raw["damage"]),
             turns=int(raw["turns"]),
+            source_user_id=raw.get("source_user_id"),
         )
 
 
@@ -83,6 +86,9 @@ class Combatant:
     offhand_id: str | None = None
     two_handed: bool = False
     effect_codes: list[str] = field(default_factory=list)
+    engraving_codes: list[str] = field(default_factory=list)
+    engraving_vals: dict[str, float] = field(default_factory=dict)
+    refine_map: dict[str, int] = field(default_factory=dict)
 
     # Trạng thái động trong trận
     gauge: int = 0
@@ -138,6 +144,12 @@ class Combatant:
     mechanic_code: str | None = None
     mechanic_data: dict[str, Any] = field(default_factory=dict)
 
+    def below_hp_fraction(self, threshold: float) -> bool:
+        """Bỏ phần SL đệm của Hung Thú khi xét ngưỡng kích hoạt trang bị."""
+        offset = self.mechanic_data.get("raid_hp_offset", 0)
+        maximum = self.mechanic_data.get("raid_max_hp", self.max_hp)
+        return self.cur_hp - offset < maximum * threshold
+
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         d["dots"] = [x.to_dict() for x in self.dots]
@@ -149,7 +161,19 @@ class Combatant:
         copied = dict(raw)
         dots = [DotEffect.from_dict(x) for x in (copied.pop("dots", None) or [])]
         puppets = [PuppetState.from_dict(p) for p in (copied.pop("puppets", None) or [])]
-        obj = cls(**copied)
+        engraving_codes = [str(x) for x in (copied.pop("engraving_codes", None) or [])]
+        engraving_vals = {
+            str(k): float(v) for k, v in (copied.pop("engraving_vals", None) or {}).items()
+        }
+        refine_map = {
+            str(k): int(v) for k, v in (copied.pop("refine_map", None) or {}).items()
+        }
+        obj = cls(
+            **copied,
+            engraving_codes=engraving_codes,
+            engraving_vals=engraving_vals,
+            refine_map=refine_map,
+        )
         obj.dots = dots
         obj.puppets = puppets
         return obj
@@ -157,7 +181,7 @@ class Combatant:
 
 @dataclass
 class BattleState:
-    mode: str  # "hunt" | "boss" | "raid"
+    mode: str  # "hunt" | "boss" | "raid" | "abyss"
     player: Combatant
     enemy: Combatant
     player_turn: int = 0
@@ -170,6 +194,11 @@ class BattleState:
     last_turn_logs: list[str] = field(default_factory=list)
     raid_effect: str | None = None
     raid_params: dict[str, Any] = field(default_factory=dict)
+    abyss_floor: int = 0
+    abyss_affixes: list[str] = field(default_factory=list)
+    wave_index: int = 1
+    total_waves: int = 1
+    wave_queue: list[dict[str, Any]] = field(default_factory=list)
 
     def add_log(self, text: str) -> None:
         self.logs.append(text)
@@ -192,6 +221,11 @@ class BattleState:
             "last_turn_logs": list(self.last_turn_logs),
             "raid_effect": self.raid_effect,
             "raid_params": dict(self.raid_params),
+            "abyss_floor": int(self.abyss_floor),
+            "abyss_affixes": list(self.abyss_affixes),
+            "wave_index": int(self.wave_index),
+            "total_waves": int(self.total_waves),
+            "wave_queue": copy.deepcopy(self.wave_queue),
         }
 
     @classmethod
@@ -210,4 +244,9 @@ class BattleState:
             last_turn_logs=list(raw.get("last_turn_logs") or []),
             raid_effect=raw.get("raid_effect"),
             raid_params=dict(raw.get("raid_params") or {}),
+            abyss_floor=int(raw.get("abyss_floor", 0)),
+            abyss_affixes=[str(x) for x in (raw.get("abyss_affixes") or [])],
+            wave_index=int(raw.get("wave_index", 1)),
+            total_waves=int(raw.get("total_waves", 1)),
+            wave_queue=copy.deepcopy(list(raw.get("wave_queue") or [])),
         )

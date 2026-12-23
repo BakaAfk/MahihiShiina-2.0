@@ -20,6 +20,46 @@ from pve.combat.model import BattleState, Combatant
 from pve.data import get_game_data
 
 
+def _engraving_pct(unit: Combatant, code: str, default_pct: float) -> float:
+    if not unit.engraving_codes and not unit.engraving_vals:
+        return 0.0
+    if code not in unit.engraving_codes and code not in unit.engraving_vals:
+        return 0.0
+    raw = float(unit.engraving_vals.get(code, default_pct))
+    if raw <= 0.0:
+        return 0.0
+    return raw if raw < 1.0 else (raw / 100.0)
+
+
+def _refine_level(unit: Combatant, unique_id: str) -> int:
+    val = unit.refine_map.get(unique_id)
+    if val is None:
+        val = unit.refine_map.get(f"unique_{unique_id}", 0)
+    return max(0, min(4, int(val)))
+
+
+def _mythic_param(
+    unit: Combatant,
+    unique_id: str,
+    param_key: str,
+    default_base: float,
+    default_per_level: float,
+) -> float:
+    r = _refine_level(unit, unique_id)
+    ef = get_game_data().endgame_forge
+    ucfg = ((ef.get("mythic_refine") or {}).get("uniques") or {}).get(unique_id) or {}
+    base = float((ucfg.get("base") or {}).get(param_key, default_base))
+    per_lv = float((ucfg.get("per_level") or {}).get(param_key, default_per_level))
+    return base + per_lv * r
+
+
+def _infer_is_enemy(unit: Combatant) -> bool:
+    return bool(
+        unit.is_boss
+        or (unit.school_id is None and not unit.effect_codes and not unit.engraving_codes)
+    )
+
+
 def _is_burning(unit: Combatant) -> bool:
     return any(d.kind == "burn" and d.turns > 0 for d in unit.dots)
 
@@ -50,8 +90,12 @@ def _effective_spd(
     *,
     extra_spd_down_flat: int = 0,
     extra_spd_down_pct: float = 0.0,
+    is_enemy: bool = False,
+    abyss_affixes: list[str] | tuple[str, ...] | None = None,
 ) -> float:
     spd = float(unit.spd + unit.spd_bonus_battle)
+    if is_enemy and abyss_affixes and "tat_phong" in abyss_affixes:
+        spd += 35.0
     if unit.mechanic_code == "han_bang_3_phase":
         mcfg = unit.mechanic_data.get("cfg") or {}
         if unit.cur_hp < unit.max_hp * float(mcfg.get("p3_hp_threshold", 0.25)):
@@ -89,6 +133,8 @@ def _effective_unit_def(
     extra_def_down: float = 0.0,
     extra_def_mult: float = 1.0,
     extra_debuffs: int = 0,
+    is_enemy: bool = False,
+    abyss_affixes: list[str] | tuple[str, ...] | None = None,
 ) -> float:
     d = float(unit.def_)
     if unit.school_id == "vo_phu" and unit.cur_hp < unit.max_hp * 0.30:
@@ -96,6 +142,8 @@ def _effective_unit_def(
     if unit.school_id == "binh_gia" and unit.giap_hoan_turns > 0:
         d *= 1.20
     d *= extra_def_mult
+    if is_enemy and abyss_affixes and "thiet_giap" in abyss_affixes:
+        d *= 2.20
 
     if unit.mechanic_code == "vo_giap":
         mcfg = unit.mechanic_data.get("cfg") or {}
@@ -109,7 +157,8 @@ def _effective_unit_def(
     def_down = max(unit.def_down_val if unit.def_down_turns > 0 else 0.0, extra_def_down)
     if opponent and "unique_thanh_nhan_gioi_xich" in opponent.effect_codes:
         debuffs = min(5, _count_debuffs(unit) + extra_debuffs)
-        def_down += 0.04 * debuffs
+        per_debuff = _mythic_param(opponent, "thanh_nhan_gioi_xich", "def_down_per_debuff", 0.04, 0.008)
+        def_down += per_debuff * debuffs
 
     d *= max(0.0, 1.0 - min(0.90, def_down))
     return max(0.0, d)
@@ -128,12 +177,18 @@ def _estimate_hit_damage(
     is_basic: bool = False,
     raid_effect: str | None = None,
     raid_params: dict[str, Any] | None = None,
+    abyss_affixes: list[str] | tuple[str, ...] | None = None,
+    attacker_is_enemy: bool | None = None,
+    defender_is_enemy: bool | None = None,
     extra_atk_up: float = 0.0,
     enemy_extra_atk_down: float = 0.0,
     defender_extra_def_down: float = 0.0,
     defender_extra_def_mult: float = 1.0,
     defender_extra_dr: float = 0.0,
 ) -> float:
+    att_enemy = _infer_is_enemy(attacker) if attacker_is_enemy is None else bool(attacker_is_enemy)
+    def_enemy = _infer_is_enemy(defender) if defender_is_enemy is None else bool(defender_is_enemy)
+
     if attacker.school_id is not None or (not attacker.is_boss and attacker.effect_codes):
         eff_atk = _effective_player_atk(attacker, extra_atk_up=extra_atk_up)
     else:
@@ -141,12 +196,24 @@ def _estimate_hit_damage(
         atk_down = max(attacker.atk_down_val if attacker.atk_down_turns > 0 else 0.0, enemy_extra_atk_down)
         eff_atk = max(1.0, float(attacker.atk) * (1.0 + atk_up) * (1.0 - atk_down))
 
+    eff_crit = float(attacker.crit)
+    if (
+        att_enemy
+        and abyss_affixes
+        and "cuong_bao" in abyss_affixes
+        and not attacker.mechanic_data.get("cuong_bao_applied")
+    ):
+        eff_atk *= 1.25
+        eff_crit = min(100.0, eff_crit + 15.0)
+
     total_pen = max(0.0, min(1.0, float(attacker.pen) + float(extra_pen)))
     raw_def = _effective_unit_def(
         defender,
         opponent=attacker,
         extra_def_down=defender_extra_def_down,
         extra_def_mult=defender_extra_def_mult,
+        is_enemy=def_enemy,
+        abyss_affixes=abyss_affixes,
     )
     eff_def = raw_def * (1.0 - total_pen)
     mitigation = eff_def / (eff_def + 100.0 + 10.0 * max(1, int(attacker.level)))
@@ -158,7 +225,7 @@ def _estimate_hit_damage(
         if force_crit:
             crit_mult = float(attacker.cdmg) / 100.0
         elif allow_crit:
-            c_prob = max(0.0, min(1.0, float(attacker.crit) / 100.0))
+            c_prob = max(0.0, min(1.0, eff_crit / 100.0))
             crit_mult = 1.0 + c_prob * (float(attacker.cdmg) / 100.0 - 1.0)
         else:
             crit_mult = 1.0
@@ -172,6 +239,10 @@ def _estimate_hit_damage(
         dr_total = min(0.85, 1.0 - (1.0 - dr_total) * (1.0 - eff_dr_buff))
     if defender.opening_dr_turns > 0:
         dr_total = min(0.85, 1.0 - (1.0 - dr_total) * 0.50)
+    if defender.engraving_codes or defender.engraving_vals:
+        bat_khuat = _engraving_pct(defender, "lv_bat_khuat", 14.0)
+        if bat_khuat > 0 and defender.cur_hp < defender.max_hp * 0.40:
+            dr_total = min(0.85, 1.0 - (1.0 - dr_total) * (1.0 - min(0.75, bat_khuat)))
 
     dmg = eff_atk * float(mult) * (1.0 - mitigation) * crit_mult * variance * boss_mult * (1.0 - dr_total)
 
@@ -187,10 +258,20 @@ def _estimate_hit_damage(
             amp += float(mcfg.get("p3_dmg_taken_amp", 0.20))
     if "set_viem_ma_4" in attacker.effect_codes and _is_burning(defender):
         amp += 0.15
-    if "unique_liep_sat_quan" in attacker.effect_codes and defender.cur_hp < defender.max_hp * 0.30:
+    if "unique_liep_sat_quan" in attacker.effect_codes and defender.below_hp_fraction(0.30):
         amp += 0.20
     if "unique_xuan_thu_gioi_xich" in attacker.effect_codes:
         amp += 0.10 * _count_debuffs(defender)
+    if attacker.engraving_codes or attacker.engraving_vals:
+        cuong_cong = _engraving_pct(attacker, "lv_cuong_cong", 11.0)
+        if cuong_cong > 0 and attacker.cur_hp > attacker.max_hp * 0.70:
+            amp += cuong_cong
+        pha_khien = _engraving_pct(attacker, "lv_pha_khien", 27.5)
+        if pha_khien > 0 and defender.shield > 0:
+            amp += pha_khien
+        truy_menh = _engraving_pct(attacker, "lv_truy_menh", 14.0)
+        if truy_menh > 0 and defender.below_hp_fraction(0.35):
+            amp += truy_menh
     if amp > 0:
         dmg *= 1.0 + amp
 
@@ -220,12 +301,14 @@ def _predict_enemy_actions(
     p_spd = (
         max(20.0, float(p.spd + p.spd_bonus_battle))
         if clear_player_slow
-        else _effective_spd(p)
+        else _effective_spd(p, is_enemy=False, abyss_affixes=state.abyss_affixes)
     )
     b_spd = _effective_spd(
         b,
         extra_spd_down_flat=enemy_spd_down_flat,
         extra_spd_down_pct=enemy_spd_down_pct,
+        is_enemy=True,
+        abyss_affixes=state.abyss_affixes,
     )
     p_g = int(p.gauge)
     b_g = max(0, int(b.gauge) - int(enemy_gauge_pull))
@@ -277,12 +360,19 @@ def _passive_followup_damage(
             conservative_min=conservative_min,
             raid_effect=state.raid_effect,
             raid_params=state.raid_params,
+            abyss_affixes=state.abyss_affixes,
+            attacker_is_enemy=False,
+            defender_is_enemy=True,
         )
 
     alive_puppets = [pup for pup in p.puppets if pup.cur_hp > 0]
+    khoi_mult = 1.0 + _engraving_pct(p, "lv_khoi_linh", 22.5)
+    has_van_co = "unique_van_co_khoi_ti" in p.effect_codes
+    van_co_atk = _mythic_param(p, "van_co_khoi_ti", "puppet_atk_bonus", 0.0, 0.05) if has_van_co else 0.0
+
     if revived_mac_puppet and not alive_puppets:
         has_xao_thu = "unique_xao_thu_khoi_ti" in p.effect_codes
-        atk_f = 0.55 + (0.30 if has_xao_thu else 0.0)
+        atk_f = (0.55 + (0.30 if has_xao_thu else 0.0) + van_co_atk) * khoi_mult
         pup_pen = 0.0 if has_xao_thu else -p.pen
         total += _estimate_hit_damage(
             p,
@@ -293,6 +383,9 @@ def _passive_followup_damage(
             conservative_min=conservative_min,
             raid_effect=state.raid_effect,
             raid_params=state.raid_params,
+            abyss_affixes=state.abyss_affixes,
+            attacker_is_enemy=False,
+            defender_is_enemy=True,
         )
     else:
         for pup in alive_puppets:
@@ -306,33 +399,46 @@ def _passive_followup_damage(
                 conservative_min=conservative_min,
                 raid_effect=state.raid_effect,
                 raid_params=state.raid_params,
+                abyss_affixes=state.abyss_affixes,
+                attacker_is_enemy=False,
+                defender_is_enemy=True,
             )
         if spawned_temp_puppet and not alive_puppets:
             ocfg = gd.offhands["khoi_loi_ti"]["skill"]
             has_xao_thu = "unique_xao_thu_khoi_ti" in p.effect_codes
-            extra_atk = float(gd.uniques["xao_thu_khoi_ti"]["puppet_atk_bonus"]) if has_xao_thu else 0.0
+            extra_atk = (
+                (float(gd.uniques["xao_thu_khoi_ti"]["puppet_atk_bonus"]) if has_xao_thu else 0.0)
+                + van_co_atk
+            )
             pup_pen = 0.0 if has_xao_thu else -p.pen
             total += _estimate_hit_damage(
                 p,
                 b,
-                float(ocfg["puppet_atk_pct"]) + extra_atk,
+                (float(ocfg["puppet_atk_pct"]) + extra_atk) * khoi_mult,
                 extra_pen=pup_pen,
                 allow_crit=False,
                 conservative_min=conservative_min,
                 raid_effect=state.raid_effect,
                 raid_params=state.raid_params,
+                abyss_affixes=state.abyss_affixes,
+                attacker_is_enemy=False,
+                defender_is_enemy=True,
             )
 
     if "unique_khai_thien_dao" in p.effect_codes and state.player_turn > 0 and state.player_turn % 5 == 0:
+        kt_mult = _mythic_param(p, "khai_thien_dao", "strike_mult", 4.00, 0.25)
         total += _estimate_hit_damage(
             p,
             b,
-            4.00,
+            kt_mult,
             extra_pen=1.0,
             is_skill=True,
             conservative_min=conservative_min,
             raid_effect=state.raid_effect,
             raid_params=state.raid_params,
+            abyss_affixes=state.abyss_affixes,
+            attacker_is_enemy=False,
+            defender_is_enemy=True,
         )
 
     return total
@@ -368,6 +474,9 @@ def _estimate_player_action_offense(
             conservative_min=conservative_min,
             raid_effect=state.raid_effect,
             raid_params=state.raid_params,
+            abyss_affixes=state.abyss_affixes,
+            attacker_is_enemy=False,
+            defender_is_enemy=True,
         )
         hits_n = 1
         if p.double_basic_mult > 0:
@@ -379,17 +488,24 @@ def _estimate_player_action_offense(
                 conservative_min=conservative_min,
                 raid_effect=state.raid_effect,
                 raid_params=state.raid_params,
+                abyss_affixes=state.abyss_affixes,
+                attacker_is_enemy=False,
+                defender_is_enemy=True,
             )
             hits_n += 1
         if "unique_hu_vo_song_kiem" in p.effect_codes:
+            second_mult = _mythic_param(p, "hu_vo_song_kiem", "second_hit_mult", 0.50, 0.06)
             direct += _estimate_hit_damage(
                 p,
                 b,
-                0.50,
+                second_mult,
                 is_basic=True,
                 conservative_min=conservative_min,
                 raid_effect=state.raid_effect,
                 raid_params=state.raid_params,
+                abyss_affixes=state.abyss_affixes,
+                attacker_is_enemy=False,
+                defender_is_enemy=True,
             )
             hits_n += 1
         if "unique_ba_vuong_thuong" in p.effect_codes and p.stacks >= 3:
@@ -401,6 +517,9 @@ def _estimate_player_action_offense(
                 conservative_min=conservative_min,
                 raid_effect=state.raid_effect,
                 raid_params=state.raid_params,
+                abyss_affixes=state.abyss_affixes,
+                attacker_is_enemy=False,
+                defender_is_enemy=True,
             )
             hits_n += 1
 
@@ -422,13 +541,18 @@ def _estimate_player_action_offense(
                 conservative_min=conservative_min,
                 raid_effect=state.raid_effect,
                 raid_params=state.raid_params,
+                abyss_affixes=state.abyss_affixes,
+                attacker_is_enemy=False,
+                defender_is_enemy=True,
             )
         hits_n = len(hits)
         if "unique_tinh_ha_phu_but" in p.effect_codes:
+            cur_hp_pct = _mythic_param(p, "tinh_ha_phu_but", "cur_hp_pct", 0.15, 0.015)
+            max_atk_cap = _mythic_param(p, "tinh_ha_phu_but", "max_atk_cap", 3.00, 0.30)
             rem_hp = max(0.0, float(b.cur_hp) - max(0.0, direct - b.shield))
-            bonus_raw = rem_hp * 0.15
+            bonus_raw = rem_hp * cur_hp_pct
             if b.is_boss:
-                bonus_raw = min(bonus_raw, _effective_player_atk(p) * 3.0)
+                bonus_raw = min(bonus_raw, _effective_player_atk(p) * max_atk_cap)
             if bonus_raw > 0:
                 direct += max(1.0, float(math.floor(bonus_raw) if conservative_min else round(bonus_raw)))
 
@@ -444,6 +568,9 @@ def _estimate_player_action_offense(
                 conservative_min=conservative_min,
                 raid_effect=state.raid_effect,
                 raid_params=state.raid_params,
+                abyss_affixes=state.abyss_affixes,
+                attacker_is_enemy=False,
+                defender_is_enemy=True,
             )
             hits_n = 1
             ki_boosted = True
@@ -459,6 +586,9 @@ def _estimate_player_action_offense(
                     conservative_min=conservative_min,
                     raid_effect=state.raid_effect,
                     raid_params=state.raid_params,
+                    abyss_affixes=state.abyss_affixes,
+                    attacker_is_enemy=False,
+                    defender_is_enemy=True,
                 )
             hits_n = len(hits)
         elif p.school_id == "phu_luc":
@@ -473,6 +603,9 @@ def _estimate_player_action_offense(
                     conservative_min=conservative_min,
                     raid_effect=state.raid_effect,
                     raid_params=state.raid_params,
+                    abyss_affixes=state.abyss_affixes,
+                    attacker_is_enemy=False,
+                    defender_is_enemy=True,
                 )
                 hits_n = 1
             elif talisman == "cam":
@@ -485,6 +618,9 @@ def _estimate_player_action_offense(
                     conservative_min=conservative_min,
                     raid_effect=state.raid_effect,
                     raid_params=state.raid_params,
+                    abyss_affixes=state.abyss_affixes,
+                    attacker_is_enemy=False,
+                    defender_is_enemy=True,
                 )
                 hits_n = 1
         elif p.school_id == "nho_gia":
@@ -497,6 +633,9 @@ def _estimate_player_action_offense(
                 conservative_min=conservative_min,
                 raid_effect=state.raid_effect,
                 raid_params=state.raid_params,
+                abyss_affixes=state.abyss_affixes,
+                attacker_is_enemy=False,
+                defender_is_enemy=True,
             )
             hits_n = 1
         elif p.school_id == "mac_gia":
@@ -517,6 +656,9 @@ def _estimate_player_action_offense(
                     conservative_min=conservative_min,
                     raid_effect=state.raid_effect,
                     raid_params=state.raid_params,
+                    abyss_affixes=state.abyss_affixes,
+                    attacker_is_enemy=False,
+                    defender_is_enemy=True,
                 )
             hits_n = len(hits)
         elif stype == "puppet":
@@ -580,12 +722,14 @@ def _estimate_incoming_hp_loss(
         pup_hp = int(lead.cur_hp)
         pup_share = float(lead.fort_share) if (puppet_fort or lead.fort_turns > 0) else float(lead.share)
     elif revive_mac_puppet:
-        pup_max = max(1, round(p.max_hp * 0.40))
+        khoi_mult = 1.0 + _engraving_pct(p, "lv_khoi_linh", 22.5)
+        pup_max = max(1, round(p.max_hp * 0.40 * khoi_mult))
         pup_hp = max(1, round(pup_max * 0.50))
         pup_share = 0.60
     elif spawn_temp_puppet:
         ocfg = gd.offhands["khoi_loi_ti"]["skill"]
-        pup_hp = max(1, round(p.max_hp * float(ocfg["puppet_hp_pct"])))
+        khoi_mult = 1.0 + _engraving_pct(p, "lv_khoi_linh", 22.5)
+        pup_hp = max(1, round(p.max_hp * float(ocfg["puppet_hp_pct"]) * khoi_mult))
         pup_share = float(ocfg["puppet_share"])
 
     def _absorb(raw: float, *, can_guard: bool = True) -> float:
@@ -672,6 +816,9 @@ def _estimate_incoming_hp_loss(
             b,
             p,
             mult,
+            abyss_affixes=state.abyss_affixes,
+            attacker_is_enemy=True,
+            defender_is_enemy=False,
             enemy_extra_atk_down=enemy_extra_atk_down,
             defender_extra_def_mult=extra_def_mult,
             defender_extra_dr=extra_dr,
@@ -689,6 +836,9 @@ def _estimate_incoming_hp_loss(
                     b,
                     p,
                     h_mult,
+                    abyss_affixes=state.abyss_affixes,
+                    attacker_is_enemy=True,
+                    defender_is_enemy=False,
                     enemy_extra_atk_down=enemy_extra_atk_down,
                     defender_extra_def_mult=extra_def_mult,
                     defender_extra_dr=extra_dr,
@@ -697,10 +847,19 @@ def _estimate_incoming_hp_loss(
                     raw_direct_total += sub_raw
                     hp_loss_enemy += _absorb(sub_raw, can_guard=True)
 
+    # Thiên Kiếp Lôi Kiếp cuối lượt 3, 6, 9, ...
+    if "loi_kiep" in state.abyss_affixes and state.player_turn > 0 and state.player_turn % 3 == 0:
+        hp_loss_enemy += _absorb(max(1.0, round(p.max_hp * 0.12)), can_guard=True)
+
     # Đầu lượt kế của ta: hồi máu -> Độc/Bỏng (chạy theo thứ tự đó)
     next_dots = 0.0 if clear_player_dots else float(sum(d.damage for d in p.dots if d.turns > 0))
     regen_pct = p.regen + (0.02 if p.school_id == "nho_gia" else 0.0) + (0.03 if "set_thu_linh_4" in p.effect_codes else 0.0)
+    lv_hoi = _engraving_pct(p, "lv_linh_van_hoi", 6.0)
+    if lv_hoi > 0 and ((state.player_turn + 1) % 3 == 0):
+        regen_pct += lv_hoi
     next_heal_mult = 1.0 if clear_player_dots else (0.5 if _is_burning(p) else 1.0)
+    if "huyet_kho" in state.abyss_affixes:
+        next_heal_mult *= 0.35
     next_regen = 0.0 if (p.no_heal_turns > 1 or regen_pct <= 0) else (p.max_hp * regen_pct * next_heal_mult)
 
     loss_after_dots = max(0.0, hp_loss_enemy - next_regen + next_dots)
@@ -708,13 +867,23 @@ def _estimate_incoming_hp_loss(
     return peak_loss, has_charge, raw_direct_total
 
 
-def _estimate_reflect_self_loss(state: BattleState, direct_dmg: float) -> float:
-    """Sát thương phản đòn tự chịu vào Sinh Lực khi đánh vào địch đang bật Phản Đòn."""
+def _estimate_reflect_self_loss(
+    state: BattleState,
+    direct_dmg: float,
+    *,
+    is_basic: bool = False,
+) -> float:
+    """Sát thương phản đòn tự chịu vào Sinh Lực khi đánh vào địch đang bật Phản Đòn hoặc Thiên Kiếp Phản Chấn."""
     p = state.player
     b = state.enemy
-    if b.reflect_turns <= 0 or b.reflect_val <= 0 or direct_dmg <= 0:
+    ref_rate = 0.0
+    if b.reflect_turns > 0 and b.reflect_val > 0:
+        ref_rate += b.reflect_val
+    if is_basic and "phan_chan" in state.abyss_affixes:
+        ref_rate += 0.15
+    if ref_rate <= 0 or direct_dmg <= 0:
         return 0.0
-    ref_raw = max(1.0, round(direct_dmg * b.reflect_val))
+    ref_raw = max(1.0, round(direct_dmg * ref_rate))
     alive_pups = [pup for pup in p.puppets if pup.cur_hp > 0]
     if alive_pups:
         lead = alive_pups[0]
@@ -784,14 +953,14 @@ def choose_ai_action(
 
     can_heal = p.no_heal_turns == 0
     is_burning = _is_burning(p)
-    heal_mult = 0.5 if is_burning else 1.0
+    heal_mult = (0.5 if is_burning else 1.0) * (0.35 if "huyet_kho" in state.abyss_affixes else 1.0)
     heal_potion = round(p.max_hp * 0.30 * heal_mult) if can_heal else 0
     heal_big = round(p.max_hp * 0.50 * heal_mult) if can_heal else 0
     heal_guard = round(p.max_hp * 0.05 * heal_mult) if can_heal else 0
 
     can_potion = p.potions_left > 0 and can_heal
     can_big_potion = (
-        state.mode == "boss"
+        state.mode in ("boss", "abyss")
         and allow_big_potion
         and (not p.big_potion_used)
         and can_heal
@@ -835,7 +1004,7 @@ def choose_ai_action(
             min_dir, min_tot, hits_n = _offense(act, param, conservative_min=True)
             if min_tot >= enemy_eff_hp:
                 # Kiểm tra an toàn phản đòn: nếu đánh nhiều hit mà hit đầu bị phản chết thì không an toàn
-                ref_loss = _estimate_reflect_self_loss(state, min_dir)
+                ref_loss = _estimate_reflect_self_loss(state, min_dir, is_basic=(act == "basic"))
                 if hits_n > 1 and ref_loss >= p.cur_hp:
                     continue
                 if min_dir < enemy_eff_hp and ref_loss >= p.cur_hp:
@@ -866,7 +1035,7 @@ def choose_ai_action(
         and b.shield > 0
     )
     bomb_armed = b.mechanic_code == "thuoc_no_hen_gio" and int(b.mechanic_data.get("bomb_timer", 0)) > 0
-    dps_race = viem_shield_up or bomb_armed or (state.mode == "boss" and state.player_turn >= state.max_player_turns - 4)
+    dps_race = viem_shield_up or bomb_armed or (state.mode in ("boss", "abyss") and state.player_turn >= state.max_player_turns - 4)
 
     # Kiểm tra Lôi Âm Song Chùy: 100% Choáng khi địch có khiên (chưa miễn CC)
     guaranteed_stun_weapon = (
@@ -1036,6 +1205,7 @@ def choose_ai_action(
                 p.school_id == "kiem_tu"
                 or any(pup.cur_hp > 0 for pup in p.puppets)
                 or bool(b.dots)
+                or ("lv_phan_thu" in p.engraving_codes)
                 or ("unique_khai_thien_dao" in p.effect_codes and ((state.player_turn + 1) % 5 == 0))
             )
             recovery_coming_next = (
@@ -1304,7 +1474,8 @@ def choose_ai_action(
         return "weapon_skill", None
 
     # 5.2. Tam Đầu Độc Giao: gây Bỏng TRƯỚC khi đẩy máu qua mốc 2/3 hoặc 1/3 để ngăn mọc đầu phụ!
-    if b.mechanic_code == "tam_dau" and not _is_burning(b):
+    bang_tam_active = "bang_tam" in state.abyss_affixes
+    if b.mechanic_code == "tam_dau" and not _is_burning(b) and not bang_tam_active:
         # Ước lượng sát thương kỹ năng mạnh nhất để biết liệu sắp chạm ngưỡng hay chưa
         max_est = max(
             (_offense(a, pr)[1] for a, pr in offensive_candidates),
@@ -1316,7 +1487,7 @@ def choose_ai_action(
 
     # 5.3. Thụ Yêu Ngàn Năm: giữ Bỏng hoặc Cấm hồi máu để triệt tiêu Hút Linh Mộc
     if b.mechanic_code == "hut_linh_moc" and (not _is_burning(b)) and b.no_heal_turns == 0:
-        if offhand_ready and off_type == "dmg":
+        if offhand_ready and off_type == "dmg" and not bang_tam_active:
             return "offhand_skill", None
         if p.school_id == "phu_luc" and p.talisman_cd == 0 and p.talismans.get("cam", 0) > 0:
             return "signature", "cam"
@@ -1335,7 +1506,7 @@ def choose_ai_action(
     ):
         # Đảm bảo đánh thường không tự sát vào phản đòn
         b_dir, _, _ = _offense("basic", None)
-        if _estimate_reflect_self_loss(state, b_dir) < p.cur_hp:
+        if _estimate_reflect_self_loss(state, b_dir, is_basic=True) < p.cur_hp:
             return "basic", None
 
     # Chọn ứng viên tấn công có tổng giá trị (sát thương kỳ vọng + hiệu ứng chiến thuật) cao nhất
@@ -1350,7 +1521,7 @@ def choose_ai_action(
 
     for act, param in offensive_candidates:
         exp_dir, exp_tot, hits_n = _offense(act, param, conservative_min=False)
-        ref_loss = _estimate_reflect_self_loss(state, exp_dir)
+        ref_loss = _estimate_reflect_self_loss(state, exp_dir, is_basic=(act == "basic"))
         # Tuyệt đối không tự sát vào phản đòn nếu đòn này chưa hạ gục địch
         if ref_loss >= p.cur_hp and (state.mode == "raid" or exp_tot < enemy_eff_hp):
             continue
@@ -1410,16 +1581,17 @@ def choose_ai_action(
         elif act == "offhand_skill" and off_cfg is not None:
             os_cfg = off_cfg["skill"]
             if off_type == "dmg":
-                # Bỏng 15% Công × 2–3 lượt (+ Phần Thiên Phù Hạp / Set Viêm Ma)
-                burn_turns = int(os_cfg.get("burn_turns", 2)) + (1 if p.school_id == "nho_gia" else 0)
-                burn_val = eff_atk * float(os_cfg.get("burn_atk_pct", 0.15)) * burn_turns
-                if "unique_phan_thien_phu_hap" in p.effect_codes:
-                    burn_val *= 1.35
-                if "set_viem_ma_4" in p.effect_codes and not _is_burning(b):
-                    burn_val += basic_ref_dmg * 0.35
-                if debuff_amp_build and not _is_burning(b):
-                    burn_val += basic_ref_dmg * 0.30
-                score += burn_val
+                if not bang_tam_active:
+                    # Bỏng 15% Công × 2–3 lượt (+ Phần Thiên Phù Hạp / Set Viêm Ma)
+                    burn_turns = int(os_cfg.get("burn_turns", 2)) + (1 if p.school_id == "nho_gia" else 0)
+                    burn_val = eff_atk * float(os_cfg.get("burn_atk_pct", 0.15)) * burn_turns
+                    if "unique_phan_thien_phu_hap" in p.effect_codes:
+                        burn_val *= 1.35
+                    if "set_viem_ma_4" in p.effect_codes and not _is_burning(b):
+                        burn_val += basic_ref_dmg * 0.35
+                    if debuff_amp_build and not _is_burning(b):
+                        burn_val += basic_ref_dmg * 0.30
+                    score += burn_val
             elif off_type == "stun":
                 if b.cc_immune_turns == 0:
                     score += basic_ref_dmg * float(os_cfg.get("stun", 0.40)) * (1.1 if has_charge_now else 0.65)

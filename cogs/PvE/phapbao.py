@@ -606,6 +606,10 @@ class PhapBaoInventoryView(disnake.ui.View):
                 to_eq.callback = self._on_mode_trangbi_of_item
                 self.add_item(to_eq)
 
+                forge_btn = disnake.ui.Button(label="Lò Rèn", style=disnake.ButtonStyle.success, row=1)
+                forge_btn.callback = self._on_open_forge_selected
+                self.add_item(forge_btn)
+
                 close_btn = disnake.ui.Button(label="Đóng", style=disnake.ButtonStyle.danger, row=1)
                 close_btn.callback = self._on_close
                 self.add_item(close_btn)
@@ -750,6 +754,15 @@ class PhapBaoInventoryView(disnake.ui.View):
             )
             toggle_auto_btn.callback = self._on_toggle_auto_equip_setting
             self.add_item(toggle_auto_btn)
+
+            forge_eq_btn = disnake.ui.Button(
+                label="Lò Rèn",
+                style=disnake.ButtonStyle.primary,
+                disabled=(len(self.all_items) == 0),
+                row=3,
+            )
+            forge_eq_btn.callback = self._on_open_forge_equipped_slot
+            self.add_item(forge_eq_btn)
             return
 
         # mode == "kho"
@@ -1131,6 +1144,37 @@ class PhapBaoInventoryView(disnake.ui.View):
         diff_txt = f" (`{diff:+,}`)" if diff != 0 else ""
         self.status_note = f"Đã tháo {format_item_label(it, include_short_id=True)} về kho • Chiến Lực: **{new_cp:,}**{diff_txt}"
         await self._render_update(interaction)
+
+    async def _open_unified_forge(self, interaction: disnake.MessageInteraction, item_id: str | None) -> None:
+        from cogs.PvE.forge_ui import UnifiedForgeView
+
+        if not await ensure_pve_access(interaction, check_jail=False):
+            return
+        pve_db = self._db()
+        char_state, all_items = await asyncio.to_thread(
+            lambda: (
+                pve_db.get_character_state(self.guild_id, self.author.id),
+                pve_db.list_items(self.guild_id, self.author.id),
+            )
+        )
+        forge_view = UnifiedForgeView(
+            self.bot,
+            self.guild_id,
+            self.author,
+            char_state,
+            all_items,
+            initial_item_id=item_id,
+            pve_db=pve_db,
+        )
+        await interaction.response.edit_message(embed=forge_view.build_embed(), view=forge_view)
+        self.stop()
+
+    async def _on_open_forge_selected(self, interaction: disnake.MessageInteraction):
+        await self._open_unified_forge(interaction, self.selected_item_id)
+
+    async def _on_open_forge_equipped_slot(self, interaction: disnake.MessageInteraction):
+        cur_eq = self._equipped_by_slot().get(self.selected_slot)
+        await self._open_unified_forge(interaction, str(cur_eq["id"]) if cur_eq is not None else None)
 
     async def _on_enhance_equipped_slot(self, interaction: disnake.MessageInteraction):
         cur_eq = self._equipped_by_slot().get(self.selected_slot)
@@ -1654,6 +1698,46 @@ class PvePhapBao(commands.Cog):
         await inter.response.send_message(
             embed=success_embed("Cập nhật khóa Pháp Bảo", f"{format_item_label(item, include_short_id=True)} → {state_txt}.", requester=inter.author)
         )
+
+    @phapbao.sub_command(name="loren", description="Mở Lò Rèn để Cường Hóa, Tẩy Luyện, Tế Luyện, Khắc Linh Văn, Tinh Luyện Đỏ, Kế Thừa và Hoán Hình")
+    async def loren(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        id: str = commands.Param(
+            default=None,
+            autocomplete=_ac_all_items,
+            description="Mã ID ngắn của Pháp Bảo muốn chọn sẵn (bỏ trống để chọn ngay trên bảng)",
+        ),
+    ):
+        from cogs.PvE.forge_ui import UnifiedForgeView
+
+        if not await ensure_pve_access(inter, check_jail=False):
+            return
+        initial_item_id: str | None = None
+        if id:
+            try:
+                picked = await asyncio.to_thread(self.pve_db.get_item, inter.guild.id, inter.author.id, id)
+                initial_item_id = str(picked["id"])
+            except EconomyError as exc:
+                await send_error(inter, str(exc))
+                return
+
+        char_state, all_items = await asyncio.to_thread(
+            lambda: (
+                self.pve_db.get_character_state(inter.guild.id, inter.author.id),
+                self.pve_db.list_items(inter.guild.id, inter.author.id),
+            )
+        )
+        view = UnifiedForgeView(
+            self.bot,
+            inter.guild.id,
+            inter.author,
+            char_state,
+            all_items,
+            initial_item_id=initial_item_id,
+            pve_db=self.pve_db,
+        )
+        await inter.response.send_message(embed=view.build_embed(), view=view)
 
     @phapbao.sub_command(name="cuonghoa", description="Mở Lò Rèn Cường Hóa Pháp Bảo (+1 đến +15, có Thiên Công Tích Lũy)")
     async def cuonghoa(

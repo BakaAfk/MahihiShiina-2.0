@@ -1,14 +1,54 @@
-"""Khởi tạo Combatant & BattleState cho người chơi, Yêu Thú, Yêu Vương và Hung Thú."""
+"""Khởi tạo Combatant & BattleState cho người chơi, Yêu Thú, Yêu Vương, Hung Thú và Tâm Ma Vực."""
 
 from __future__ import annotations
 
+import copy
 import random
 from typing import Any
 
+from pve.abyss import compute_abyss_wave_configs, is_abyss_boss_floor
 from pve.combat.model import BattleState, Combatant, DotEffect, PuppetState
+from pve.constants import ABYSS_AFFIX_IDS
 from pve.data import get_game_data
 from pve.progression import floor_to_zone
 from pve.stats import CharacterStats
+
+
+def _engraving_pct(unit: Combatant, code: str, default_pct: float) -> float:
+    if code not in unit.engraving_codes and code not in unit.engraving_vals:
+        return 0.0
+    raw = float(unit.engraving_vals.get(code, default_pct))
+    if raw <= 0.0:
+        return 0.0
+    return raw if raw < 1.0 else (raw / 100.0)
+
+
+def _engraving_flat(unit: Combatant, code: str, default_val: float) -> float:
+    if code not in unit.engraving_codes and code not in unit.engraving_vals:
+        return 0.0
+    return max(0.0, float(unit.engraving_vals.get(code, default_val)))
+
+
+def _refine_level(unit: Combatant, unique_id: str) -> int:
+    val = unit.refine_map.get(unique_id)
+    if val is None:
+        val = unit.refine_map.get(f"unique_{unique_id}", 0)
+    return max(0, min(4, int(val)))
+
+
+def _mythic_param(
+    unit: Combatant,
+    unique_id: str,
+    param_key: str,
+    default_base: float,
+    default_per_level: float,
+) -> float:
+    r = _refine_level(unit, unique_id)
+    ef = get_game_data().endgame_forge
+    ucfg = ((ef.get("mythic_refine") or {}).get("uniques") or {}).get(unique_id) or {}
+    base = float((ucfg.get("base") or {}).get(param_key, default_base))
+    per_lv = float((ucfg.get("per_level") or {}).get(param_key, default_per_level))
+    return base + per_lv * r
 
 
 def build_player_combatant(
@@ -43,24 +83,50 @@ def build_player_combatant(
         offhand_id=None if stats.two_handed else stats.offhand_id,
         two_handed=stats.two_handed,
         effect_codes=list(stats.effect_codes),
+        engraving_codes=list(getattr(stats, "engraving_codes", None) or []),
+        engraving_vals={
+            str(k): float(v)
+            for k, v in (getattr(stats, "engraving_vals", None) or {}).items()
+        },
+        refine_map={
+            str(k): int(v)
+            for k, v in (getattr(stats, "refine_map", None) or {}).items()
+        },
         potions_left=max(0, int(potions)),
     )
 
     # Khởi tạo Khôi Lỗi Mặc Gia (Khôi Lỗi Hộ Chủ)
     has_xao_thu = "unique_xao_thu_khoi_ti" in p.effect_codes
     has_van_co = "unique_van_co_khoi_ti" in p.effect_codes
-    extra_atk = float(gd.uniques["xao_thu_khoi_ti"]["puppet_atk_bonus"]) if has_xao_thu else 0.0
-    explode_mult = float(gd.uniques["van_co_khoi_ti"]["explode_mult"]) if has_van_co else 0.0
+    xao_thu_atk = float(gd.uniques["xao_thu_khoi_ti"]["puppet_atk_bonus"]) if has_xao_thu else 0.0
+    van_co_atk = (
+        _mythic_param(p, "van_co_khoi_ti", "puppet_atk_bonus", 0.0, 0.05)
+        if has_van_co
+        else 0.0
+    )
+    extra_atk = xao_thu_atk + van_co_atk
+    explode_mult = (
+        _mythic_param(
+            p,
+            "van_co_khoi_ti",
+            "explode_mult",
+            float(gd.uniques["van_co_khoi_ti"]["explode_mult"]),
+            0.25,
+        )
+        if has_van_co
+        else 0.0
+    )
+    khoi_linh_mult = 1.0 + _engraving_pct(p, "lv_khoi_linh", 22.5)
 
     if p.school_id == "mac_gia":
         pcfg = gd.schools["mac_gia"]["passive"]
-        pup_hp = max(1, round(p.max_hp * float(pcfg["puppet_hp_pct"])))
+        pup_hp = max(1, round(p.max_hp * float(pcfg["puppet_hp_pct"]) * khoi_linh_mult))
         p.puppets.append(
             PuppetState(
                 name="Bản Mệnh Khôi Lỗi",
                 max_hp=pup_hp,
                 cur_hp=pup_hp,
-                atk_factor=float(pcfg["puppet_atk_pct"]) + extra_atk,
+                atk_factor=(float(pcfg["puppet_atk_pct"]) + extra_atk) * khoi_linh_mult,
                 share=float(pcfg["puppet_share"]),
                 inherit_pen=has_xao_thu,
                 explode_mult=explode_mult,
@@ -70,13 +136,13 @@ def build_player_combatant(
     # Vạn Cơ Khôi Ti (Đỏ): đầu trận có thêm 1 Khôi Lỗi Thiên Cơ
     if has_van_co:
         ocfg = gd.offhands["khoi_loi_ti"]["skill"]
-        pup_hp = max(1, round(p.max_hp * float(ocfg["puppet_hp_pct"])))
+        pup_hp = max(1, round(p.max_hp * float(ocfg["puppet_hp_pct"]) * khoi_linh_mult))
         p.puppets.append(
             PuppetState(
                 name="Thiên Cơ Khôi Lỗi",
                 max_hp=pup_hp,
                 cur_hp=pup_hp,
-                atk_factor=float(ocfg["puppet_atk_pct"]) + extra_atk,
+                atk_factor=(float(ocfg["puppet_atk_pct"]) + extra_atk) * khoi_linh_mult,
                 share=float(ocfg["puppet_share"]),
                 temp_turns=0,
                 inherit_pen=has_xao_thu,
@@ -84,13 +150,21 @@ def build_player_combatant(
             )
         )
 
-    # Hook đầu trận của Set & Unique
+    # Hook đầu trận của Set, Unique & Linh Văn
     if "set_han_long_4" in p.effect_codes:
         sh_pct = float(gd.sets["han_long"]["bonus_4"]["start_shield_hp_pct"])
         p.shield = max(p.shield, round(p.max_hp * sh_pct))
 
+    khai_thuan_pct = _engraving_pct(p, "lv_khai_thuan", 11.5)
+    if khai_thuan_pct > 0:
+        p.shield += max(1, round(p.max_hp * khai_thuan_pct))
+
     if "unique_truy_phong_hai" in p.effect_codes:
         p.gauge += 1000
+
+    toc_hanh = _engraving_flat(p, "lv_toc_hanh", 200.0)
+    if toc_hanh > 0:
+        p.gauge += round(toc_hanh)
 
     if "unique_suong_hoa_dao_bao" in p.effect_codes:
         p.opening_dr_turns = int(gd.uniques["suong_hoa_dao_bao"]["turns"])
@@ -279,6 +353,7 @@ def build_raid_battle(
         crit=float(sf["crit"]),
         cdmg=float(sf["cdmg"]),
         is_boss=True,
+        mechanic_data={"raid_hp_offset": sim_hp - int(current_hp), "raid_max_hp": int(max_hp)},
     )
     if effect == "boss_reflect_10":
         boss.reflect_val = float(active_phase.get("boss_reflect_pct", 0.10))
@@ -296,4 +371,93 @@ def build_raid_battle(
         boss_charging=((boss.actions_taken + 1) % charge_every == 0),
         raid_effect=effect,
         raid_params=dict(active_phase),
+    )
+
+
+def build_abyss_wave_combatant(
+    wave_cfg: dict[str, Any],
+    weekly_affix_ids: list[str] | tuple[str, ...] = (),
+) -> Combatant:
+    """Dựng `Combatant` kẻ địch cho 1 đợt trong Tâm Ma Vực, áp dụng `cuong_bao` và `hu_vo_giap`."""
+    affixes = set(str(a) for a in weekly_affix_ids)
+    hp_val = max(1, int(wave_cfg["max_hp"]))
+    atk_val = max(1, int(wave_cfg["atk"]))
+    def_val = max(0, int(wave_cfg.get("def_", wave_cfg.get("def", 0))))
+    spd_val = max(20, int(wave_cfg["spd"]))
+    crit_val = float(wave_cfg.get("crit", 6.0))
+    cdmg_val = float(wave_cfg.get("cdmg", 150.0))
+
+    m_data = copy.deepcopy(wave_cfg.get("mechanic_data") or {})
+    if "cuong_bao" in affixes and not m_data.get("cuong_bao_applied"):
+        atk_val = max(1, round(atk_val * 1.25))
+        crit_val = min(100.0, round(crit_val + 15.0, 2))
+        m_data["cuong_bao_applied"] = True
+
+    enemy = Combatant(
+        name=str(wave_cfg["name"]),
+        level=max(1, int(wave_cfg.get("level", 51))),
+        max_hp=hp_val,
+        cur_hp=hp_val,
+        atk=atk_val,
+        def_=def_val,
+        spd=spd_val,
+        crit=crit_val,
+        cdmg=cdmg_val,
+        is_boss=bool(wave_cfg.get("is_boss", False)),
+        gauge=0,
+        ailment_type=wave_cfg.get("ailment_type"),
+        ailment_chance=float(wave_cfg.get("ailment_chance", 0.0)),
+        mechanic_code=wave_cfg.get("mechanic_code"),
+        mechanic_data=m_data,
+    )
+
+    if "hu_vo_giap" in affixes:
+        enemy.shield = max(enemy.shield, max(1, round(enemy.max_hp * 0.20)))
+
+    return enemy
+
+
+def build_abyss_battle(
+    player_stats: CharacterStats,
+    floor: int,
+    weekly_affix_ids: list[str] | tuple[str, ...],
+    rng: random.Random,
+    *,
+    player_name: str = "Tu Sĩ",
+) -> BattleState:
+    """Khởi tạo trận Tâm Ma Vực đa đợt (2 đợt tầng thường, 3 đợt tầng Boss 55/60/..., 3 Hồi Huyết Đan)."""
+    gd = get_game_data()
+    acfg = gd.abyss
+    f = int(floor)
+    waves = compute_abyss_wave_configs(f, rng)
+
+    valid_affixes: list[str] = []
+    for aid in weekly_affix_ids:
+        s = str(aid)
+        if s in ABYSS_AFFIX_IDS and s not in valid_affixes:
+            valid_affixes.append(s)
+
+    potions = int(acfg.get("potions_per_run", 3))
+    player = build_player_combatant(player_stats, name=player_name, potions=potions)
+    first_enemy = build_abyss_wave_combatant(waves[0], valid_affixes)
+    remaining_waves = [copy.deepcopy(w) for w in waves[1:]]
+
+    boss_floor = is_abyss_boss_floor(f)
+    max_turns = int(acfg.get("boss_max_player_turns", 50) if boss_floor else acfg.get("normal_max_player_turns", 40))
+    enrage_turn = int(acfg.get("boss_enrage_turn", 35) if boss_floor else acfg.get("normal_enrage_turn", 28))
+    charge_every = int(gd.bosses_cfg["charge_every_actions"])
+    boss_charging = bool(first_enemy.is_boss and ((first_enemy.actions_taken + 1) % charge_every == 0))
+
+    return BattleState(
+        mode="abyss",
+        player=player,
+        enemy=first_enemy,
+        max_player_turns=max_turns,
+        enrage_turn=enrage_turn,
+        boss_charging=boss_charging,
+        abyss_floor=f,
+        abyss_affixes=valid_affixes,
+        wave_index=1,
+        total_waves=len(waves),
+        wave_queue=remaining_waves,
     )

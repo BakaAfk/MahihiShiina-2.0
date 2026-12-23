@@ -9,6 +9,7 @@ import disnake
 from disnake.ext import commands
 
 import config
+from cogs.PvE.coop import COOP_DUNGEON_CHOICES
 from pve.data import get_game_data
 from pve.forge import ForgeError
 from pve.items import format_item_label
@@ -48,6 +49,7 @@ SLOT_SELECT_CHOICES: dict[str, str] = {
 ADMIN_RESOURCE_CHOICES: dict[str, str] = {
     "Huyền Thiết": "huyen_thiet",
     "Linh Trần": "linh_tran",
+    "Linh Văn Thạch": "linh_van_thach",
     "Điểm Cống Hiến": "cong_hien",
     "Mảnh Thiên Đạo": "manh_thien_dao",
     "Hồi Linh Đan (Tông Môn)": "hoi_linh_dan",
@@ -328,6 +330,14 @@ class PveMisc(commands.Cog):
             from cogs.PvE.boss import PveBoss
 
             return PveBoss(self.bot)
+        if name == "PveAbyss":
+            from cogs.PvE.abyss import PveAbyss
+
+            return PveAbyss(self.bot)
+        if name == "PveCoop":
+            from cogs.PvE.coop import PveCoop
+
+            return PveCoop(self.bot)
         return None
 
     @commands.slash_command(name="pve", description="Trấn Yêu Tháp — Nhân Vật, Săn Yêu, Khiêu Chiến, Bản đồ, BXH, Nhiệm Vụ & Quản trị")
@@ -361,6 +371,28 @@ class PveMisc(commands.Cog):
     ):
         cog = self._get_or_create_cog("PveBoss")
         await cog._run_khieuchien(inter, tang)
+
+    @pve.sub_command(name="vuc", description="Mở Tâm Ma Vực Endgame (Tầng 51→∞, Thiên Kiếp tuần, Mốc Mùa & BXH)")
+    async def pve_vuc(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        tang: int = commands.Param(default=None, ge=51, description="Tầng Tâm Ma Vực muốn khiêu chiến ngay (≥51, bỏ trống để mở Hub)"),
+    ):
+        cog = self._get_or_create_cog("PveAbyss")
+        await cog._run_vuc(inter, tang)
+
+    @pve.sub_command(name="bicanh", description="Mở phòng Bí Cảnh Tổ Đội Co-op 2–4 người (3 vé/tuần, 3 Cấm Địa 3 Giai Đoạn)")
+    async def pve_bicanh(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        bi_canh: str = commands.Param(
+            default=None,
+            choices=COOP_DUNGEON_CHOICES,
+            description="Chọn sẵn Bí Cảnh muốn mở phòng (có thể đổi lại trong phòng chờ)",
+        ),
+    ):
+        cog = self._get_or_create_cog("PveCoop")
+        await cog._run_bicanh(inter, bi_canh)
 
     @pve.sub_command(name="tui", description="Mở Túi Đồ PvE riêng — xem Bảo Rương chưa mở, Tài nguyên Lò Rèn, Đan dược & khai ấn Gacha")
     async def pve_tui(
@@ -986,6 +1018,9 @@ class PveMisc(commands.Cog):
         boss_cog = self.bot.get_cog("PveBoss")
         if boss_cog is not None and hasattr(boss_cog, "clear_user_active_view"):
             boss_cog.clear_user_active_view(inter.guild.id, member.id)
+        abyss_cog = self.bot.get_cog("PveAbyss")
+        if abyss_cog is not None and hasattr(abyss_cog, "clear_user_active_view"):
+            abyss_cog.clear_user_active_view(inter.guild.id, member.id)
         await asyncio.to_thread(self.pve_db.admin_reset_character, inter.guild.id, member.id)
         await inter.response.send_message(
             embed=success_embed(

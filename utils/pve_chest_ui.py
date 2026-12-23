@@ -164,8 +164,8 @@ def build_pve_inventory_embed(
         name="2. Tài Nguyên Lò Rèn & Tông Môn",
         value=(
             f"• **Huyền Thiết:** `{res['huyen_thiet']:,}` *(Cường Hóa)* • **Linh Trần:** `{res['linh_tran']:,}` *(Tẩy Luyện / Kế Thừa)*\n"
-            f"• **Điểm Cống Hiến:** `{res['cong_hien']:,}` *(`/pve conghien`)* • **Mảnh Thiên Đạo:** `{res['manh_thien_dao']}/15` *(`/pve luyenche`)*\n"
-            f"• **Hồi Linh Đan (Tông Môn):** `{res['hoi_linh_dan']}` • **Hộ Phù (+13→+15):** `{res['ho_phu']}`"
+            f"• **Linh Văn Thạch:** `{int(res.get('linh_van_thach', 0)):,}` *(Tế Luyện / Khắc Linh Văn)* • **Mảnh Thiên Đạo:** `{res['manh_thien_dao']}/15` *(`/pve luyenche`)*\n"
+            f"• **Điểm Cống Hiến:** `{res['cong_hien']:,}` *(`/pve conghien`)* • **Hồi Linh Đan (Tông Môn):** `{res['hoi_linh_dan']}` • **Hộ Phù (+13→+15):** `{res['ho_phu']}`"
         ),
         inline=False,
     )

@@ -128,8 +128,9 @@ def get_best_affix_suffix(affixes: list[dict[str, Any]], rarity: str) -> str:
         acfg = gd.affixes.get(aid)
         if not acfg:
             continue
-        bounds = acfg["ranges"].get(rarity)
-        max_val = float(bounds[1]) if bounds else 1.0
+        ranges = acfg.get("ranges") or {}
+        bounds = ranges.get(rarity) or ranges.get("cam") or ranges.get("tim")
+        max_val = float(bounds[1]) if bounds and len(bounds) >= 2 else 1.0
         ratio = float(entry.get("val", 0)) / max(0.0001, max_val)
         if ratio > best_ratio:
             best_ratio = ratio
@@ -158,15 +159,19 @@ def get_item_display_name(item: dict[str, Any]) -> str:
 
 
 def format_item_label(item: dict[str, Any], *, include_short_id: bool = False) -> str:
-    """Chuỗi hiển thị chuẩn: `🟪 **[Tím] Tên Pháp Bảo +6**`."""
+    """Chuỗi hiển thị chuẩn: `🟪 **[Tím] Tên Pháp Bảo +6**` (kèm huy hiệu Tinh Luyện / Linh Văn nếu có)."""
     gd = get_game_data()
     rcfg = gd.rarities[str(item["rarity"])]
     name = get_item_display_name(item)
-    enh = int(item.get("enhance", 0))
+    enh = int(item.get("enhance", 0) or 0)
     enh_txt = f" +{enh}" if enh > 0 else ""
+    ref = max(0, int(item.get("refine_level", 0) or 0))
+    ref_txt = f" [R{ref + 1}]" if ref > 0 else ""
+    eng = item.get("engraving")
+    eng_txt = " [Văn]" if (isinstance(eng, dict) and eng.get("id")) else ""
     lock_txt = " [Khóa]" if item.get("locked") else ""
     sid_txt = f" (`{str(item['id'])[:6]}`)" if include_short_id and item.get("id") else ""
-    return f"{rcfg['emoji']} **[{rcfg['name']}] {name}{enh_txt}**{lock_txt}{sid_txt}"
+    return f"{rcfg['emoji']} **[{rcfg['name']}] {name}{enh_txt}{ref_txt}**{eng_txt}{lock_txt}{sid_txt}"
 
 
 def choose_weapon_base_type(rng: random.Random, school_id: str | None = None) -> str:
@@ -271,6 +276,8 @@ def generate_item(
         "locked": False,
         "equipped": False,
         "reroll_count": 0,
+        "engraving": None,
+        "refine_level": 0,
         "created_at": int(now_ts),
     }
 

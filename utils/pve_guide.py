@@ -13,8 +13,8 @@ GUIDE_TABS: list[tuple[str, str, str]] = [
     ("luu_phai", "2. Sáu Lưu Phái & Thần Thông", "Đặc trưng 6 Lưu Phái Kiếm Lai và Bản Mệnh Thần Thông"),
     ("binh_khi", "3. Binh Khí (16 Chính + 8 Phụ)", "Luật Song Thủ, sở trường và toàn bộ 24 Kỹ năng Binh Khí"),
     ("phap_bao", "4. Pháp Bảo, Phẩm, Set & Đồ Đỏ", "7 ô trang bị, 6 phẩm màu, Bảo hiểm Cam 80, 5 bộ Set & Unique"),
-    ("lo_ren", "5. Lò Rèn & Nâng Cấp", "Cường Hóa +15, Kế Thừa, Tẩy Luyện, Hoán Hình, Luyện Hóa"),
-    ("chien_dau", "6. Chiến Đấu & Mẹo Đánh Boss", "Cách đỡ Tụ Lực, hiệu ứng khắc chế và 5 khu Trấn Yêu Tháp"),
+    ("lo_ren", "5. Lò Rèn Thống Nhất & Endgame", "Cường Hóa, Tẩy Luyện, Tế Luyện, Khắc Linh Văn, Tinh Luyện Đỏ"),
+    ("chien_dau", "6. Chiến Đấu, Tâm Ma Vực & Tổ Đội", "Đánh Boss, Tâm Ma Vực Tầng 51+ và Bí Cảnh Tổ Đội 2–4 người"),
     ("hung_thu", "7. Hung Thú, Tài Nguyên & Lệnh", "World Boss 12:00 VN, bảng tài nguyên và tra cứu nhanh câu lệnh"),
 ]
 
@@ -192,29 +192,33 @@ def build_pve_guide_embed(
 
     if tab_key == "lo_ren":
         embed = make_embed(
-            title="Cẩm Nang Trấn Yêu Tháp — 5. Lò Rèn & Tối Ưu Trang Bị",
-            description="Đừng ngại đầu tư vào đồ đang mặc — hệ thống có **Kế Thừa** và **Hoán Hình** giúp giữ giá trị nâng cấp lâu dài!",
+            title="Cẩm Nang Trấn Yêu Tháp — 5. Lò Rèn Thống Nhất & Endgame",
+            description=(
+                "Gõ **`/phapbao loren`** (hoặc bấm nút **Lò Rèn** trong Kho / Hồ Sơ) để mở **1 bảng tương tác duy nhất** "
+                "cho toàn bộ tính năng rèn đồ — không cần gõ mã ID thủ công!"
+            ),
             color=Theme.GOLD,
             footer=footer_txt,
             requester=requester,
         )
         embed.add_field(
-            name="Cường Hóa (`/phapbao cuonghoa`) & Kế Thừa (`/phapbao kethua`)",
+            name="Cường Hóa (+1→+15), Tẩy Luyện, Kế Thừa & Hoán Hình",
             value=(
-                "• **Cường Hóa (+1 → +15):** mỗi cấp **+4% chỉ số chính**, tốn SC + **Huyền Thiết** (chỉ rơi trong PvE). Không bao giờ vỡ đồ!\n"
-                "• **Thiên Công Tích Lũy (Pity):** mỗi lần đập thất bại được cộng **+50% tỉ lệ gốc** vào lần đập tiếp theo ở cấp đó.\n"
-                "• **Từ +13 → +15:** thất bại bị tụt 1 cấp. Có thể bật **Hộ Phù** (đổi ở `/pve conghien`) để chống tụt cấp, và **Thiên Công Phù** (`/shop`) để +5% tỉ lệ.\n"
-                "• **Kế Thừa:** chuyển nguyên cấp Cường Hóa sang món mới cùng vị trí chỉ với **30% SC danh nghĩa + Linh Trần** (món cũ tự Luyện Hóa)."
+                "• **Cường Hóa (+1→+15):** mỗi cấp **+4% chỉ số chính**, tốn SC + **Huyền Thiết** (không vỡ đồ). "
+                "Thất bại tích lũy **+50% tỉ lệ gốc** (Thiên Công). Từ **+13→+15** thất bại tụt 1 cấp — bật **Hộ Phù** (`/pve conghien`) chống tụt và **Thiên Công Phù** (`/shop`) +5% tỉ lệ.\n"
+                "• **Mài Giũa & Tẩy Luyện:** *Mài Giũa* giữ loại dòng để roll lại số; *Tẩy Luyện* đổi cả loại + số (chi phí ×1.5 mỗi lần, tối đa ×8; dòng cố định Set luôn khóa an toàn).\n"
+                "• **Kế Thừa & Hoán Hình:** chuyển cấp Cường Hóa sang món mới cùng ô (30% SC + Linh Trần), hoặc đổi loại Vũ Khí Chính/Phụ thường giữ nguyên phẩm & cường hóa.\n"
+                "• **Luyện Hóa & Kho:** phân giải đồ dư lấy **Linh Trần** + hoàn 50% Huyền Thiết; dùng `/phapbao khoa` khóa đồ và `/phapbao morong` (+20 ô)."
             ),
             inline=False,
         )
         embed.add_field(
-            name="Tẩy Luyện, Hoán Hình, Luyện Hóa & Kho",
+            name="Nâng Cấp Endgame: Tế Luyện, Khắc Linh Văn & Tinh Luyện Đồ Đỏ",
             value=(
-                "• **Mài Giũa / Tẩy Luyện (`/phapbao tayluyen`):** *Mài Giũa* giữ nguyên loại dòng để roll số cao hơn; *Tẩy Luyện* đổi sang dòng chỉ số khác (chi phí tăng ×1.5 mỗi lần, tối đa ×8).\n"
-                "• **Hoán Hình (`/phapbao hoanhinh`):** đổi một Vũ Khí Chính / Vũ Khí Phụ thường sang **loại binh khí khác cùng ô** mà vẫn giữ nguyên phẩm, iLv, Phẩm Chất và cấp Cường Hóa — cực hữu ích khi cần đổi vũ khí khắc chế Boss!\n"
-                "• **Luyện Hóa (`/phapbao luyenhoa` & `/pve caidat`):** phân giải đồ dư lấy **Linh Trần** + hoàn **50% Huyền Thiết** đã đập. Nên bật **Tự động Luyện Hóa** phẩm Phàm/Lục trong `/pve caidat` cho gọn kho (luôn tự chừa đồ Set & Unique).\n"
-                "• **Khóa & Mở rộng kho:** `/phapbao khoa` chống phân giải nhầm; `/phapbao morong` tăng thêm +20 ô kho."
+                "• **Tế Luyện (mở sau Tầng 50):** **Thăng Cấp iLv → 50** cho Pháp Bảo Tím/Cam/Đỏ (giúp Set tầng thấp & Unique Cam luôn mạnh ở Endgame) và **Thăng Phẩm Set Tím → Cam** (tối đa `+15`, mở thêm dòng Affix thứ 4, giữ nguyên bộ Set).\n"
+                "• **Khắc Linh Văn (cần +12 & qua Tầng 50):** dùng **Linh Văn Thạch** khắc **1 trong 12 Linh Văn** chiến đấu *(Cường Công, Phá Khiên, Truy Mệnh, Bạo Liệt, Khai Thuẫn, Phản Thủ, Bất Khuất, Hộ Thân, Tốc Hành, Cấm Liệu, Khôi Linh, Linh Văn Hồi)* — hỗ trợ *Khắc Mới* hoặc *Mài Giũa* chỉ số.\n"
+                "• **Tinh Luyện Đồ Đỏ (Bậc 1 → 5):** khuếch đại trực tiếp Thiên Ấn của 8 Pháp Bảo Đỏ bằng **Mảnh Thiên Đạo** hoặc dung hợp **1 món Đồ Đỏ trùng tên** trong kho.\n"
+                "• **Luyện Chế Đỏ (15 Mảnh):** rèn trực tiếp 1 trong 8 Pháp Bảo Đỏ ngay trong `/phapbao loren` hoặc `/pve luyenche`."
             ),
             inline=False,
         )
@@ -231,10 +235,10 @@ def build_pve_guide_embed(
                 f"Tầng {sb['floor']} *{sb['name']}* • Tầng {mb['floor']} **{mb['name']}**"
             )
         embed = make_embed(
-            title="Cẩm Nang Trấn Yêu Tháp — 6. Chiến Đấu & Mẹo Vượt Yêu Vương",
+            title="Cẩm Nang Trấn Yêu Tháp — 6. Chiến Đấu, Tâm Ma Vực & Bí Cảnh Tổ Đội",
             description=(
                 "Trận đánh vận hành bằng **Thanh Hành Động 1000 điểm** (mỗi nhịp cộng `Tốc`, ai chạm 1000 sẽ ra đòn). "
-                "`/pve sanyeu` đánh tự động nhanh; `/pve khieuchien` cho bạn điều khiển từng lượt bằng Button."
+                "`/pve sanyeu` đánh tự động nhanh; `/pve khieuchien` & `/pve vuc` cho bạn điều khiển từng lượt bằng Button."
             ),
             color=Theme.GAME,
             footer=footer_txt,
@@ -252,6 +256,18 @@ def build_pve_guide_embed(
             inline=False,
         )
         embed.add_field(name="5 Khu Vực & 10 Yêu Vương Trấn Tháp", value="\n".join(z_lines), inline=False)
+        embed.add_field(
+            name="Endgame: Tâm Ma Vực (`/pve vuc`) & Bí Cảnh Tổ Đội (`/pve bicanh`)",
+            value=(
+                "• **Tâm Ma Vực (`/pve vuc` — Tầng 51 → ∞):** mở sau khi hạ Yêu Vương Tầng 50. Chiến đấu **nhiều đợt liên tiếp** "
+                "(2 đợt thường / 3 đợt tầng Boss 55, 60...) giữ nguyên SL, khiên, CD (hồi 10% SL giữa đợt). Mỗi tuần xoay vòng **Thiên Kiếp** "
+                "(2–3 hiệu ứng toàn trận); nhận **Linh Văn Thạch**, trang bị iLv 50, **Mốc Thưởng Mùa** và đua **BXH Tâm Ma Vực**!\n"
+                "• **Bí Cảnh Tổ Đội (`/pve bicanh` — Co-op 2–4 người):** mở từ Cấp 40 (hoặc qua Tầng 40), **3 vé miễn phí/tuần** *(thua hoàn vé)*. "
+                "Phối hợp 6 Lưu Phái (Tank hút đòn & khiên nhóm, Nho Gia phá giáp chung, Như Ý giải khống chế cả đội, Kiếm Tu/Võ Phu dồn sát thương) "
+                "chinh phục **3 Cấm Địa 3 Giai Đoạn** săn **Linh Văn Thạch**, Mảnh Thiên Đạo và thưởng **MVP**!"
+            ),
+            inline=False,
+        )
         return embed
 
     # tab_key == "hung_thu"
@@ -271,10 +287,11 @@ def build_pve_guide_embed(
         name="Bảng Tài Nguyên PvE",
         value=(
             "• **Shiina Coin (SC) & Tu Vi:** tiền & EXP chung của server, nhận từ Săn Yêu, Boss, Nhiệm Vụ, Rương.\n"
-            "• **Huyền Thiết:** chỉ rơi trong PvE → dùng để **Cường Hóa**.\n"
-            "• **Linh Trần:** nhận khi **Luyện Hóa** Pháp Bảo → dùng cho **Tẩy Luyện, Kế Thừa, Hoán Hình**.\n"
-            "• **Điểm Cống Hiến:** nhận từ **Hung Thú** → đổi **Hộ Phù, Cam Bảo Rương chọn ô, Mảnh Thiên Đạo, danh hiệu Đồ Long Giả** tại `/pve conghien`.\n"
-            "• **Mảnh Thiên Đạo:** rơi ở Boss tầng 45/50, Thiên Đạo Rương & Shop Cống Hiến → đủ 15 mảnh dùng `/pve luyenche` rèn **Pháp Bảo Đỏ**."
+            "• **Huyền Thiết:** chỉ rơi trong PvE → dùng để **Cường Hóa** & **Tế Luyện**.\n"
+            "• **Linh Trần:** nhận khi **Luyện Hóa** Pháp Bảo → dùng cho **Tẩy Luyện, Kế Thừa, Hoán Hình, Endgame Lò Rèn**.\n"
+            "• **Linh Văn Thạch:** rơi từ **Tâm Ma Vực (`/pve vuc`)** & **Bí Cảnh Tổ Đội (`/pve bicanh`)** → dùng cho **Tế Luyện & Khắc Linh Văn**.\n"
+            "• **Điểm Cống Hiến:** nhận từ **Hung Thú & Bí Cảnh** → đổi Hộ Phù, Cam Bảo Rương, Mảnh Thiên Đạo tại `/pve conghien`.\n"
+            "• **Mảnh Thiên Đạo:** rơi ở Boss 45/50, Thiên Đạo Rương, Tâm Ma Vực, Bí Cảnh → rèn & **Tinh Luyện Đồ Đỏ**."
         ),
         inline=False,
     )
@@ -284,10 +301,12 @@ def build_pve_guide_embed(
             "• `/pve nhanvat` — Hồ sơ Tu Sĩ, chọn Lưu Phái, dùng Hồi Linh Đan\n"
             "• `/pve tui` — Túi Đồ PvE riêng (Bảo Rương chưa mở + khai ấn Gacha, tài nguyên & đan dược PvE)\n"
             f"• `/pve sanyeu [tang] [so_lan]` — Săn Yêu tự động 1–5 lượt ({hunt_raid_txt}/lượt triệu hồi Hung Thú)\n"
-            "• `/pve khieuchien [tang]` — Đánh Yêu Vương theo lượt\n"
+            "• `/pve khieuchien [tang]` — Đánh Yêu Vương theo lượt (Tầng 5–50)\n"
+            "• `/pve vuc [tang]` — Tâm Ma Vực (Endgame Tầng 51→∞, Thiên Kiếp tuần, Mốc Mùa & BXH)\n"
+            "• `/pve bicanh [bi_canh]` — Bí Cảnh Tổ Đội Co-op 2–4 người (3 vé/tuần)\n"
             "• `/hungthu xem|tancong|muave|thongke` — Hung Thú Giáng Thế server\n"
+            "• `/phapbao loren [id]` — **Lò Rèn Thống Nhất** (Cường Hóa, Tẩy Luyện, Tế Luyện, Khắc Linh Văn, Tinh Luyện Đỏ, Kế Thừa, Hoán Hình)\n"
             "• `/phapbao kho|xem|mac|thao|tumac|khoa` — Quản lý kho, mặc đồ & tự động mặc\n"
-            "• `/phapbao cuonghoa|tayluyen|kethua|luyenhoa|hoanhinh|morong` — Lò Rèn\n"
             "• `/pve thap|top|nhiemvu|conghien|luyenche|caidat|huongdan` — Tiện ích Tông Môn"
         ),
         inline=False,

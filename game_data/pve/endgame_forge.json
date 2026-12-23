@@ -1,0 +1,241 @@
+{
+  "unlock_requirement": {
+    "cleared_boss_floor": 50
+  },
+  "ascend_ilv": {
+    "target_ilv": 50,
+    "allowed_rarities": ["tim", "cam", "do"],
+    "rarity_mult": {
+      "tim": 1.0,
+      "cam": 1.25,
+      "do": 1.5
+    },
+    "base_sc": 500,
+    "sc_per_ilv": 120,
+    "base_linh_tran": 20,
+    "linh_tran_per_ilv": 4,
+    "base_huyen_thiet": 2,
+    "huyen_thiet_per_ilv": 0.5,
+    "base_linh_van_thach": 1,
+    "ilv_per_linh_van_thach": 10
+  },
+  "ascend_set_rarity": {
+    "from_rarity": "tim",
+    "to_rarity": "cam",
+    "target_ilv": 50,
+    "sc": 6000,
+    "linh_tran": 200,
+    "huyen_thiet": 20,
+    "linh_van_thach": 6,
+    "manh_thien_dao": 2
+  },
+  "engravings_cfg": {
+    "min_enhance": 12,
+    "modes": {
+      "khac_moi": {
+        "name": "Khắc Linh Văn Mới",
+        "sc": 3000,
+        "linh_tran": 80,
+        "linh_van_thach": 3
+      },
+      "mai_van": {
+        "name": "Mài Giũa Linh Văn",
+        "sc": 1500,
+        "linh_tran": 40,
+        "linh_van_thach": 1
+      }
+    }
+  },
+  "engravings": {
+    "lv_cuong_cong": {
+      "id": "lv_cuong_cong",
+      "name": "Cường Công Văn",
+      "description": "Khi Sinh Lực trên 70%, gây thêm +{val}% sát thương.",
+      "slots": ["weapon", "ring"],
+      "weight": 10,
+      "range": [8, 14],
+      "is_float": false,
+      "unit": "%",
+      "hp_threshold": 0.70,
+      "effect_code": "lv_cuong_cong"
+    },
+    "lv_pha_khien": {
+      "id": "lv_pha_khien",
+      "name": "Phá Khiên Văn",
+      "description": "Gây thêm +{val}% sát thương lên mục tiêu đang có khiên.",
+      "slots": ["weapon", "ring"],
+      "weight": 10,
+      "range": [20, 35],
+      "is_float": false,
+      "unit": "%",
+      "effect_code": "lv_pha_khien"
+    },
+    "lv_truy_menh": {
+      "id": "lv_truy_menh",
+      "name": "Truy Mệnh Văn",
+      "description": "Gây thêm +{val}% sát thương lên mục tiêu dưới 35% Sinh Lực.",
+      "slots": ["weapon", "ring"],
+      "weight": 10,
+      "range": [10, 18],
+      "is_float": false,
+      "unit": "%",
+      "hp_threshold": 0.35,
+      "effect_code": "lv_truy_menh"
+    },
+    "lv_bao_liet": {
+      "id": "lv_bao_liet",
+      "name": "Bạo Liệt Văn",
+      "description": "Tăng cố định +{val}% Bạo Thương.",
+      "slots": ["weapon", "ring"],
+      "weight": 10,
+      "range": [10, 18],
+      "is_float": false,
+      "unit": "%",
+      "stat_key": "cdmg"
+    },
+    "lv_khai_thuan": {
+      "id": "lv_khai_thuan",
+      "name": "Khai Thuẫn Văn",
+      "description": "Đầu trận nhận khiên bằng {val}% Sinh Lực tối đa.",
+      "slots": ["helmet", "armor", "offhand"],
+      "weight": 10,
+      "range": [8, 15],
+      "is_float": false,
+      "unit": "%",
+      "effect_code": "lv_khai_thuan"
+    },
+    "lv_phan_thu": {
+      "id": "lv_phan_thu",
+      "name": "Phản Thủ Văn",
+      "description": "Khi đang Thủ Thế, phản lại {val}% sát thương nhận vào.",
+      "slots": ["helmet", "armor", "offhand"],
+      "weight": 10,
+      "range": [25, 45],
+      "is_float": false,
+      "unit": "%",
+      "effect_code": "lv_phan_thu"
+    },
+    "lv_bat_khuat": {
+      "id": "lv_bat_khuat",
+      "name": "Bất Khuất Văn",
+      "description": "Khi Sinh Lực dưới 40%, giảm {val}% sát thương phải nhận.",
+      "slots": ["helmet", "armor", "offhand"],
+      "weight": 10,
+      "range": [10, 18],
+      "is_float": false,
+      "unit": "%",
+      "hp_threshold": 0.40,
+      "effect_code": "lv_bat_khuat"
+    },
+    "lv_ho_than": {
+      "id": "lv_ho_than",
+      "name": "Hộ Thân Văn",
+      "description": "Tăng cố định +{val}% Hộ Thể (giảm sát thương).",
+      "slots": ["helmet", "armor", "offhand"],
+      "weight": 10,
+      "range": [3, 6],
+      "is_float": false,
+      "unit": "%",
+      "stat_key": "dr"
+    },
+    "lv_toc_hanh": {
+      "id": "lv_toc_hanh",
+      "name": "Tốc Hành Văn",
+      "description": "Đầu trận cộng thêm +{val} điểm thanh hành động.",
+      "slots": ["boots", "necklace"],
+      "weight": 10,
+      "range": [150, 300],
+      "is_float": false,
+      "unit": "",
+      "effect_code": "lv_toc_hanh"
+    },
+    "lv_cam_lieu": {
+      "id": "lv_cam_lieu",
+      "name": "Cấm Liệu Văn",
+      "description": "Đòn chí mạng có {val}% tỉ lệ gây Cấm Hồi Máu 1 lượt.",
+      "slots": ["weapon", "ring", "boots", "necklace"],
+      "weight": 8,
+      "range": [25, 45],
+      "is_float": false,
+      "unit": "%",
+      "turns": 1,
+      "effect_code": "lv_cam_lieu"
+    },
+    "lv_khoi_linh": {
+      "id": "lv_khoi_linh",
+      "name": "Khôi Linh Văn",
+      "description": "Khôi Lỗi nhận thêm +{val}% Công và +{val}% Sinh Lực tối đa.",
+      "slots": ["offhand", "boots", "necklace"],
+      "weight": 8,
+      "range": [15, 30],
+      "is_float": false,
+      "unit": "%",
+      "effect_code": "lv_khoi_linh"
+    },
+    "lv_linh_van_hoi": {
+      "id": "lv_linh_van_hoi",
+      "name": "Linh Văn Hồi",
+      "description": "Mỗi 3 lượt bản thân hành động, hồi {val}% Sinh Lực tối đa.",
+      "slots": ["weapon", "offhand", "helmet", "armor", "boots", "ring", "necklace"],
+      "weight": 8,
+      "range": [4, 8],
+      "is_float": false,
+      "unit": "%",
+      "every_turns": 3,
+      "effect_code": "lv_linh_van_hoi"
+    }
+  },
+  "mythic_refine": {
+    "max_refine": 4,
+    "duplicate_discount_sc_ratio": 0.5,
+    "duplicate_discount_dust_ratio": 0.5,
+    "steps": {
+      "1": { "sc": 8000, "linh_tran": 200, "manh_thien_dao": 5 },
+      "2": { "sc": 15000, "linh_tran": 350, "manh_thien_dao": 8 },
+      "3": { "sc": 25000, "linh_tran": 550, "manh_thien_dao": 12 },
+      "4": { "sc": 40000, "linh_tran": 800, "manh_thien_dao": 15 }
+    },
+    "uniques": {
+      "khai_thien_dao": {
+        "base": { "strike_mult": 4.0 },
+        "per_level": { "strike_mult": 0.25 },
+        "description_template": "Cứ mỗi 5 lượt tự động chém {strike_pct:.0f}% Công, bỏ qua 100% Thủ."
+      },
+      "hu_vo_song_kiem": {
+        "base": { "second_hit_mult": 0.5 },
+        "per_level": { "second_hit_mult": 0.06 },
+        "description_template": "Đòn đánh thường chém 2 lần (nhát thứ hai gây {second_hit_pct:.0f}% Công, tính chí mạng riêng)."
+      },
+      "tinh_ha_phu_but": {
+        "base": { "cur_hp_pct": 0.15, "max_atk_cap": 3.0 },
+        "per_level": { "cur_hp_pct": 0.015, "max_atk_cap": 0.3 },
+        "description_template": "Binh Khí Kỹ −1 lượt hồi và gây thêm {cur_hp_pct_disp:.1f}% Sinh Lực hiện tại của mục tiêu (tối đa {max_atk_cap:.1f}× Công với boss)."
+      },
+      "thanh_nhan_gioi_xich": {
+        "base": { "def_down_per_debuff": 0.04 },
+        "per_level": { "def_down_per_debuff": 0.008 },
+        "description_template": "Mỗi hiệu ứng xấu trên địch giảm {def_down_pct:.1f}% Thủ (tối đa 5); cứ 5 lượt địch bị Câm Lặng 1 lượt."
+      },
+      "tran_quoc_than_thuan": {
+        "base": { "burst_mult": 1.0 },
+        "per_level": { "burst_mult": 0.12 },
+        "description_template": "Khi khiên trên bản thân bị đánh vỡ, nổ sát thương bằng {burst_pct:.0f}% lượng khiên đã hấp thụ."
+      },
+      "van_co_khoi_ti": {
+        "base": { "explode_mult": 1.5, "puppet_atk_bonus": 0.0 },
+        "per_level": { "explode_mult": 0.25, "puppet_atk_bonus": 0.05 },
+        "description_template": "Đầu trận có sẵn thêm 1 Khôi Lỗi (+{puppet_atk_pct:.0f}% Công Khôi Lỗi); khi Khôi Lỗi vỡ sẽ phát nổ gây {explode_pct:.0f}% Công chủ."
+      },
+      "thoi_khong_gioi_chi": {
+        "base": { "extra_spd": 0.0 },
+        "per_level": { "extra_spd": 3.0 },
+        "description_template": "+{total_spd:.0f} Tốc (gốc 30 + {extra_spd:.0f} Tinh Luyện); 1 lần/trận khi Sinh Lực dưới 30% nhận ngay 1 lượt hành động thêm."
+      },
+      "niet_ban_ngoc_boi": {
+        "base": { "revive_hp_pct": 0.4 },
+        "per_level": { "revive_hp_pct": 0.08 },
+        "description_template": "1 lần/trận: khi Sinh Lực về 0 sẽ hồi sinh với {revive_pct:.0f}% Sinh Lực tối đa."
+      }
+    }
+  }
+}
