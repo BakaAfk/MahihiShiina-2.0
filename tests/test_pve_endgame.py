@@ -942,17 +942,17 @@ class TestIdea1TamMaVucAbyss(unittest.TestCase):
         e.mechanic_code = "tam_dau"
         self.assertFalse(_apply_solo_poison(e, 40, 3, is_enemy=True, abyss_affixes=["bang_tam"]))
 
-        # 2. thiet_giap: enemy +5% effective DEF
+        # 2. thiet_giap: enemy +40% effective DEF
         d_norm = _effective_unit_def(e, is_enemy=True, abyss_affixes=[])
         d_tg = _effective_unit_def(e, is_enemy=True, abyss_affixes=["thiet_giap"])
-        self.assertAlmostEqual(d_tg, d_norm * 1.05, places=2)
+        self.assertAlmostEqual(d_tg, d_norm * 1.40, places=2)
 
-        # 3. huyet_kho: player healing reduced 3%
+        # 3. huyet_kho: player healing reduced 25%
         p_hk = Combatant(name="P", level=50, max_hp=1000, cur_hp=200, atk=200, def_=100, spd=100, school_id="kiem_tu")
         healed = _heal_unit(p_hk, 200, is_player=True, abyss_affixes=["huyet_kho"])
-        self.assertEqual(healed, 194)
+        self.assertEqual(healed, 150)
 
-        # 4. phan_chan: reflects 2% on basic attack ONLY, NOT on skills
+        # 4. phan_chan: reflects 7% on basic attack ONLY, NOT on skills
         p_pc = Combatant(name="P", level=50, max_hp=5000, cur_hp=5000, atk=300, def_=100, spd=100, crit=0.0, school_id="vo_phu", weapon_id="quyen_sao")
         e_pc = Combatant(name="E", level=51, max_hp=50000, cur_hp=50000, atk=10, def_=100, spd=100, is_boss=True)
         st_pc = BattleState(mode="abyss", player=p_pc, enemy=e_pc, player_turn=1, abyss_floor=51, abyss_affixes=["phan_chan"])
@@ -962,27 +962,27 @@ class TestIdea1TamMaVucAbyss(unittest.TestCase):
         execute_player_action(st_pc, "weapon_skill", random.Random(3), auto_advance=False)
         self.assertEqual(p_pc.cur_hp, hp_after_basic, "Phản Chấn KHÔNG được phản kỹ năng")
 
-        # 5. tat_phong: enemy +1 SPD
+        # 5. tat_phong: enemy +12 SPD
         self.assertEqual(
             _effective_spd(e, is_enemy=True, abyss_affixes=["tat_phong"]) - _effective_spd(e, is_enemy=True, abyss_affixes=[]),
-            1.0,
+            12.0,
         )
 
         # 6. cuong_bao & 8. hu_vo_giap applied on battle build and wave transitions
         stats = build_expected_player_stats(50, "binh_gia", "dai_dao", "ho_thuan")
         b_plain = build_abyss_battle(stats, 51, [], random.Random(10))
         b_aff = build_abyss_battle(stats, 51, ["cuong_bao", "hu_vo_giap"], random.Random(10))
-        self.assertEqual(b_aff.enemy.atk, round(b_plain.enemy.atk * 1.01))
-        self.assertAlmostEqual(b_aff.enemy.crit, b_plain.enemy.crit + 1.0, places=2)
-        self.assertEqual(b_aff.enemy.shield, round(b_aff.enemy.max_hp * 0.02))
+        self.assertEqual(b_aff.enemy.atk, round(b_plain.enemy.atk * 1.10))
+        self.assertAlmostEqual(b_aff.enemy.crit, b_plain.enemy.crit + 6.0, places=2)
+        self.assertEqual(b_aff.enemy.shield, round(b_aff.enemy.max_hp * 0.10))
 
-        # 7. loi_kiep: end of every 3rd player turn deals 0.5% Max HP (goes through guard/shield)
+        # 7. loi_kiep: every third turn deals 4% Max HP
         p_lk = Combatant(name="P", level=50, max_hp=1000, cur_hp=1000, atk=100, def_=100, spd=100, school_id="binh_gia")
         e_lk = Combatant(name="E", level=51, max_hp=50000, cur_hp=50000, atk=10, def_=100, spd=100, is_boss=True)
         st_lk = BattleState(mode="abyss", player=p_lk, enemy=e_lk, player_turn=3, abyss_floor=51, abyss_affixes=["loi_kiep"])
-        # Guard halves incoming 5 -> 2 (rounded to even)
+        # Guard halves incoming 40 -> 20
         execute_player_action(st_lk, "guard", random.Random(4), auto_advance=False)
-        self.assertEqual(p_lk.cur_hp, 998)
+        self.assertEqual(p_lk.cur_hp, 980)
 
         # Multi-wave progression: kill wave 1 -> wave 2 spawns with hu_vo_giap shield, player HP/CD carried over + 10% heal
         mw = build_abyss_battle(stats, 51, ["hu_vo_giap"], random.Random(20))
@@ -998,7 +998,7 @@ class TestIdea1TamMaVucAbyss(unittest.TestCase):
         self.assertEqual(mw.wave_index, 2)
         self.assertEqual(mw.total_waves, 2)
         self.assertEqual(mw.enemy.gauge, 0)
-        self.assertEqual(mw.enemy.shield, round(mw.enemy.max_hp * 0.02))
+        self.assertEqual(mw.enemy.shield, round(mw.enemy.max_hp * 0.10))
         self.assertEqual(mw.player.weapon_cd, 2)
         self.assertEqual(mw.player.cur_hp, hp_before_transition + round(mw.player.max_hp * 0.10))
 
@@ -1013,6 +1013,49 @@ class TestIdea1TamMaVucAbyss(unittest.TestCase):
         legacy_restored = BattleState.from_dict(legacy_dict)
         self.assertEqual(legacy_restored.wave_index, 1)
         self.assertEqual(legacy_restored.player.engraving_codes, [])
+
+    def test_abyss_rebalance_reset_once(self):
+        from unittest.mock import patch
+        import sqlite3
+        from contextlib import closing
+
+        with patch("utils.pve_db.get_abyss_season_id", return_value="2026-12"):
+            for gid in (self.gid, self.gid + 1):
+                _setup_endgame_character(self.eco_db, self.pve_db, gid, self.uid, cleared_floors=[50])
+                self.pve_db.start_or_resume_abyss_session(gid, self.uid, seed=5101)
+            with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
+                conn.execute("DELETE FROM pve_migrations WHERE name = 'abyss-rebalance-2026-12'")
+                conn.execute("UPDATE pve_abyss_sessions SET stamina_cost = 11")
+                conn.execute("UPDATE pve_characters SET stamina = 100, stamina_ts = unixepoch()")
+                for season in ("2026-11", "2026-12"):
+                    conn.execute(
+                        "INSERT INTO pve_abyss_progress SELECT guild_id, user_id, ?, 62, '[60]', 12, 1 "
+                        "FROM pve_characters", (season,)
+                    )
+            # A failed backup must leave the marker and all player data untouched.
+            with patch.object(Path, "with_name", return_value=self.db_path.parent):
+                with self.assertRaises(sqlite3.OperationalError):
+                    PveDB(self.eco_db)
+            self.assertIsNotNone(self.pve_db.get_active_abyss_session(self.gid, self.uid))
+            db = PveDB(self.eco_db)
+            backup, = self.db_path.parent.glob("*.abyss-rebalance-*.db")
+            with closing(sqlite3.connect(backup)) as snapshot:
+                self.assertEqual(snapshot.execute("SELECT count(*) FROM pve_abyss_progress").fetchone()[0], 4)
+            for gid in (self.gid, self.gid + 1):
+                ov = db.get_abyss_overview(gid, self.uid)
+                self.assertTrue(ov["unlocked"])
+                self.assertEqual((ov["next_floor"], ov["clears_count"], ov["claimed_milestones"]), (51, 0, []))
+                self.assertIsNone(ov["active_session"])
+                self.assertEqual(ov["stamina"], 111)
+                self.assertFalse(db.get_abyss_leaderboard(gid))
+                self.assertTrue(db.get_abyss_leaderboard(gid, season_id="2026-11"))
+            with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
+                conn.execute("INSERT INTO pve_abyss_progress VALUES (?, ?, '2026-12', 60, '[]', 10, 1)",
+                             (self.gid, self.uid))
+            db.claim_abyss_milestone(self.gid, self.uid, 60)
+            restarted = PveDB(self.eco_db).get_abyss_overview(self.gid, self.uid)
+            self.assertEqual(restarted["claimed_milestones"], [60])
+            self.assertEqual(restarted["stamina"], 111)
 
     def test_db_abyss_session_win_flee_refund_milestone_and_leaderboard(self):
         """DB Tâm Ma Vực: cổng T50, resume idempotent, thắng/rút lui hoàn 50% Linh Lực, nhận mốc thưởng + danh hiệu, BXH."""

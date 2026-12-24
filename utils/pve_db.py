@@ -8,6 +8,7 @@ Hung Thú luôn nhất quán tuyệt đối, không bao giờ xảy ra deadlock 
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime
 import json
 import random
@@ -136,6 +137,48 @@ class PveDB:
     def __init__(self, economy_db: EconomyDB | None = None):
         self.eco_db = economy_db or get_economy_db()
         self._init_schema()
+        self._reset_abyss_once()
+
+    def _reset_abyss_once(self) -> None:
+        """Reset the rebalance season only, even if a server upgrades late."""
+        season = "2026-12"
+        migration = "abyss-rebalance-2026-12"
+        with self.eco_db._lock, self.eco_db._connect(write=True) as conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS pve_migrations (name TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)")
+            now = int(time.time())
+            if not conn.execute(
+                "INSERT OR IGNORE INTO pve_migrations VALUES (?, ?)", (migration, now)
+            ).rowcount or get_abyss_season_id(now) != season:
+                return
+            sessions = conn.execute(
+                "SELECT guild_id, user_id, stamina_cost FROM pve_abyss_sessions WHERE status = 'active'"
+            ).fetchall()
+            if not sessions and not conn.execute(
+                "SELECT 1 FROM pve_abyss_progress WHERE season_id = ? LIMIT 1", (season,)
+            ).fetchone():
+                return
+
+            # Read the committed snapshot while BEGIN IMMEDIATE excludes other writers.
+            path = self.eco_db.db_path
+            backup = path.with_name(f"{path.stem}.{migration}.{uuid.uuid4().hex}.db")
+            with closing(sqlite3.connect(path)) as source, closing(sqlite3.connect(backup)) as dest:
+                source.backup(dest)
+
+            for session in sessions:
+                gid, uid = session["guild_id"], session["user_id"]
+                char = self._ensure_character_locked(conn, gid, uid, now)
+                stamina, ts, _ = self._sync_stamina_locked(conn, gid, uid, char, now)
+                conn.execute(
+                    "UPDATE pve_characters SET stamina = ?, stamina_ts = ?, updated_at = ? "
+                    "WHERE guild_id = ? AND user_id = ?",
+                    (stamina + session["stamina_cost"], ts, now, gid, uid),
+                )
+            # Resume looks up active sessions across seasons.
+            conn.execute(
+                "UPDATE pve_abyss_sessions SET status = 'cancelled', updated_at = ? WHERE status = 'active'",
+                (now,),
+            )
+            conn.execute("DELETE FROM pve_abyss_progress WHERE season_id = ?", (season,))
 
     def _init_schema(self) -> None:
         gd = get_game_data()

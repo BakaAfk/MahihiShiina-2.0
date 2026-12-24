@@ -18,7 +18,7 @@ from pve.stats import aggregate_character_stats, build_expected_player_stats
 
 
 def target_rate(floor):
-    anchors = [(51, 90), (60, 65), (70, 30), (80, 10), (90, 0), (100, 0)]
+    anchors = [(51, 70), (52, 58), (53, 45), (54, 30), (55, 15), (60, 3), (65, 0), (100, 0)]
     for (start, high), (end, low) in zip(anchors, anchors[1:]):
         if start <= floor <= end:
             return high + (low - high) * (floor - start) / (end - start)
@@ -90,7 +90,7 @@ if __name__ == "__main__":
             target = target_rate(floor)
             if target is not None and not args.upgraded:
                 line += f" target={target:.2f}"
-                if floor <= 60 and (worst < target - 10 or low < target - 20):
+                if abs(avg - target) > 5:
                     line += " CHECK"
             print(f"{line} min_week={worst:.2f} {','.join(pair)} "
                   f"min_school={low:.2f} {school} {','.join(ids)}", flush=True)
