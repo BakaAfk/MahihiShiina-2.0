@@ -42,44 +42,41 @@
       "crit": 18,
       "cdmg": 195
     },
-    "spd_per_depth": 0.1,
+    "spd_per_depth": 0.6,
     "spd_bonus_cap": 55,
-    "crit_per_depth": 0.04,
+    "crit_per_depth": 0.25,
     "crit_cap": 35.0,
     "hp_curve": {
-      "51": 1.426,
-      "54": 1.498,
-      "56": 1.52,
-      "59": 1.54,
-      "61": 1.59,
-      "69": 1.684,
-      "71": 1.686,
-      "76": 1.705,
-      "79": 1.747,
-      "81": 1.795,
-      "84": 1.84,
-      "87": 1.875,
-      "89": 1.98,
-      "91": 2.45,
-      "100": 2.7
+      "51": 1.29,
+      "52": 1.35,
+      "53": 1.41,
+      "54": 1.48,
+      "56": 1.55,
+      "59": 1.59,
+      "61": 1.63,
+      "65": 1.85,
+      "70": 2.1,
+      "80": 2.7,
+      "90": 3.5,
+      "100": 4.5
     },
-    "atk_growth_per_depth": 1.002,
-    "def_growth_per_depth": 1.001,
+    "atk_growth_per_depth": 1.015,
+    "def_growth_per_depth": 1.015,
     "boss_elite_hp_mult": 0.48,
     "boss_elite_atk_mult": 0.85,
     "boss_hp_mult": 0.72,
     "post_100_hp_growth": 1.012,
     "boss_hp_curve": {
-      "55": 1.42,
-      "60": 1.5,
-      "65": 1.55,
-      "70": 1.92,
-      "75": 1.49,
-      "80": 1.401,
-      "85": 1.49,
-      "90": 2.12,
-      "95": 2.32,
-      "100": 2.7
+      "55": 1.5,
+      "60": 1.45,
+      "65": 1.75,
+      "70": 2.1,
+      "75": 2.25,
+      "80": 2.45,
+      "85": 2.95,
+      "90": 3.35,
+      "95": 3.8,
+      "100": 4.5
     }
   },
   "elite_names": {
@@ -123,44 +120,44 @@
       "id": "thiet_giap",
       "name": "Thiết Giáp",
       "short": "Địch +{def_pct}% Thủ hiệu lực",
-      "def_pct": 5
+      "def_pct": 40
     },
     "huyet_kho": {
       "id": "huyet_kho",
       "name": "Huyết Khô",
       "short": "Giảm {reduction}% mọi hiệu ứng hồi máu của người chơi",
-      "reduction": 3
+      "reduction": 25
     },
     "phan_chan": {
       "id": "phan_chan",
       "name": "Phản Chấn",
       "short": "Địch phản {reflect_pct}% sát thương đòn đánh thường",
-      "reflect_pct": 2
+      "reflect_pct": 7
     },
     "tat_phong": {
       "id": "tat_phong",
       "name": "Tật Phong",
       "short": "Địch +{speed} Tốc",
-      "speed": 1
+      "speed": 12
     },
     "cuong_bao": {
       "id": "cuong_bao",
       "name": "Cuồng Bạo",
       "short": "Địch +{atk_pct}% Công và +{crit}% Bạo Kích",
-      "atk_pct": 1,
-      "crit": 1
+      "atk_pct": 10,
+      "crit": 6
     },
     "loi_kiep": {
       "id": "loi_kiep",
       "name": "Lôi Kiếp",
       "short": "Mỗi 3 lượt giáng Lôi gây {hp_pct}% Sinh Lực tối đa",
-      "hp_pct": 0.5
+      "hp_pct": 4
     },
     "hu_vo_giap": {
       "id": "hu_vo_giap",
       "name": "Hư Vô Giáp",
       "short": "Địch có Khiên bằng {shield_pct}% Sinh Lực tối đa đầu mỗi đợt",
-      "shield_pct": 2
+      "shield_pct": 10
     }
   },
   "rewards": {

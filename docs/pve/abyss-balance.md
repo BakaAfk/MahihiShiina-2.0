@@ -1,5 +1,50 @@
 # Cân bằng độ khó Tâm Ma Vực sau tầng 50
 
+## Bản áp dụng tháng 12/2026
+
+Mục tiêu mới là dễ hơn bản gốc `7b1c3fd` một chút ở các tầng đầu. Tăng Công và Thủ 1,5% mỗi tầng, điều chỉnh máu riêng cho boss ba đợt và tăng sức mạnh bảy Thiên Kiếp. Băng Tâm vẫn giảm 30% sát thương Bỏng và Độc. Giữ nguyên chi phí và phần thưởng.
+
+Tỷ lệ thắng Auto trung bình trên 12 bộ trang bị thuộc 6 phái, không dùng Đại Hoàn Đan, seed 20261223. Mỗi tầng thử đủ 28 cặp Kiếp hoặc 56 bộ ba từ tầng 70. Bộ iLv 48 +10 chạy 5 trận mỗi bộ và mỗi cặp (1.680 trận/tầng). Bộ Cam iLv 50 +12 có Linh Văn chạy 1 trận mỗi bộ và mỗi tổ hợp (336 hoặc 672 trận/tầng).
+
+| Tầng | Mục tiêu +10 | Đo được +10 | Cam +12 |
+| --- | ---: | ---: | ---: |
+| 51 | 70% | 71,43% | — |
+| 52 | 58% | 58,99% | — |
+| 53 | 45% | 44,94% | — |
+| 54 | 30% | 32,08% | — |
+| 55 | 15% | 16,13% | 100% |
+| 56 | 12,6% | 13,15% | — |
+| 57 | 10,2% | 9,52% | — |
+| 58 | 7,8% | 5,48% | — |
+| 59 | 5,4% | 4,46% | — |
+| 60 | 3% | 3,15% | 100% |
+| 61 | 2,4% | 0,65% | — |
+| 65 | 0% | 0/1.680 | 99,40% |
+| 70 | 0% | — | 96,28% |
+| 75 | 0% | — | 74,85% |
+| 80 | 0% | — | 27,68% |
+| 90 | 0% | — | 0/672 |
+| 100 | 0% | — | 0/672 |
+
+Dấu gạch ngang chỉ tầng chưa đo. Tỷ lệ thực tế phụ thuộc tuần và phái. Chẳng hạn ở tầng 51, cặp Tật Phong và Cuồng Bạo chỉ đạt 30% trên 60 trận +10. Không áp dụng sàn tỷ lệ thắng từng tuần của bản trước. Không khóa tầng theo trang bị.
+
+Chạy từ gốc dự án với `PYTHONPATH=.` để đo lại.
+
+```sh
+python tests/sim_abyss.py --trials 5 51 52 53 54 55 56 57 58 59 60 61 65
+python tests/sim_abyss.py --upgraded --trials 1 55 60 65 70 75 80 90 100
+```
+
+### Reset một lần
+
+Khi khởi tạo PvE trong mùa 2026-12 (UTC+7), migration `abyss-rebalance-2026-12` sao lưu SQLite cạnh file gốc nếu có dữ liệu cần reset. Sau đó hệ thống hủy các trận Vực đang mở, hoàn đúng Linh Lực đã trừ và xóa tiến trình mùa 2026-12 trên mọi server. Người đã hạ boss 50 bắt đầu lại từ tầng 51, có thể nhận lại mốc sau khi vượt. Giữ lịch sử mùa trước, vật phẩm, bảo hiểm Cam và tiến trình Tháp. Bảng `pve_migrations` ghi nhận lần chạy trong cùng giao dịch. Cập nhật sau tháng 12 sẽ bỏ qua reset.
+
+---
+
+## Lưu trữ bản cân bằng cũ e0bc147
+
+Các mục tiêu, ngưỡng và kết quả dưới đây chỉ dùng để đối chiếu lịch sử.
+
 Người chơi vừa hạ boss tầng 50 cần có cơ hội vượt tầng 51 tương đương với cùng bộ trang bị. Tỷ lệ thắng Auto của các tầng thường giảm tuyến tính theo từng đoạn giữa các mốc đã chọn. Tầng hoặc phòng đặc biệt có thể khác nhịp này.
 
 ## Mục tiêu đã duyệt
