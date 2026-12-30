@@ -2224,6 +2224,16 @@ class PveDB:
                     }
                 )
 
+            pw_effects = self.eco_db._get_effective_pathway_effects_locked(conn, gid, uid)
+            # Con Đường Thừa Kế Cơm Chuột: tăng nguyên liệu PvE rơi ra (+5%..+50%)
+            mat_bonus_pct = max(0.0, float(pw_effects.get("pve_material_bonus_pct", 0.0)))
+            if mat_bonus_pct > 0 and stones_total > 0:
+                stones_total = max(stones_total, int(round(stones_total * (1.0 + mat_bonus_pct / 100.0))))
+            # Con Đường Chung Mạt: tỉ lệ hoàn toàn bộ Linh Lực tiêu hao của đợt săn yêu
+            refund_chance = float(pw_effects.get("cd_stamina_refund_pct", 0.0))
+            if refund_chance > 0 and stamina_spent > 0 and (rng.random() * 100.0) < refund_chance:
+                stamina_spent = 0
+
             new_stamina = max(0, stamina - stamina_spent)
             st_max = _cfg_int("stamina_max", 120)
             new_stamina_ts = now if (stamina >= st_max and new_stamina < st_max) else stamina_ts
@@ -2438,7 +2448,12 @@ class PveDB:
                 raise PveError(f"Không đủ Linh Lực để Khiêu Chiến (cần **{boss_cost}**, hiện có **{stamina}**).")
 
             st_max = _cfg_int("stamina_max", 120)
-            new_stamina = stamina - boss_cost
+            pw_effects = self.eco_db._get_effective_pathway_effects_locked(conn, gid, uid)
+            eff_seed = int(seed if seed is not None else random.SystemRandom().getrandbits(31))
+            rng = random.Random(eff_seed)
+            refund_chance = float(pw_effects.get("cd_stamina_refund_pct", 0.0))
+            actual_cost = 0 if (refund_chance > 0 and (rng.random() * 100.0) < refund_chance) else boss_cost
+            new_stamina = stamina - actual_cost
             new_ts = now if (stamina >= st_max and new_stamina < st_max) else stamina_ts
             conn.execute(
                 "UPDATE pve_characters SET stamina = ?, stamina_ts = ?, last_action_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
@@ -2446,8 +2461,6 @@ class PveDB:
             )
 
             stats, _, _, _ = self._compute_stats_and_sync_power_locked(conn, gid, uid, char_row, now)
-            eff_seed = int(seed if seed is not None else random.SystemRandom().getrandbits(31))
-            rng = random.Random(eff_seed)
 
             b_state = build_boss_battle(stats, target_f, player_name=player_name, enable_mechanics=True)
             advance_until_player_turn(b_state, rng)
@@ -2928,7 +2941,13 @@ class PveDB:
                 )
 
             st_max = _cfg_int("stamina_max", 120)
-            new_stamina = stamina - abyss_cost
+            pw_effects = self.eco_db._get_effective_pathway_effects_locked(conn, gid, uid)
+            eff_seed = int(seed if seed is not None else random.SystemRandom().getrandbits(31))
+            rng = random.Random(eff_seed)
+            # Con Đường Chung Mạt: tỉ lệ hoàn Linh Lực khi vào Tâm Ma Vực
+            refund_chance = float(pw_effects.get("cd_stamina_refund_pct", 0.0))
+            actual_cost = 0 if (refund_chance > 0 and (rng.random() * 100.0) < refund_chance) else abyss_cost
+            new_stamina = stamina - actual_cost
             new_ts = now if (stamina >= st_max and new_stamina < st_max) else stamina_ts
             conn.execute(
                 "UPDATE pve_characters SET stamina = ?, stamina_ts = ?, last_action_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
@@ -2936,8 +2955,6 @@ class PveDB:
             )
 
             stats, _, _, _ = self._compute_stats_and_sync_power_locked(conn, gid, uid, char_row, now)
-            eff_seed = int(seed if seed is not None else random.SystemRandom().getrandbits(31))
-            rng = random.Random(eff_seed)
 
             weekly_affixes = get_weekly_abyss_affixes(iso_week, floor=target_f)
             affix_ids = [str(a["id"]) for a in weekly_affixes]

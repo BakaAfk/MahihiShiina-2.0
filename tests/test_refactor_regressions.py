@@ -743,12 +743,12 @@ class TestSixBugFixes(unittest.TestCase):
         asyncio.run(_run())
 
     def test_pathway_digestion_and_characteristic_rates_reduced_3x(self):
-        self.assertEqual(DIGESTION_TRIGGER_CHANCE, 0.22)
-        self.assertEqual(MATERIAL_DROP_CHANCE, 0.12)
-        self.assertEqual(MATERIAL_PITY_WORKS, 12)
-        self.assertEqual(config.DEFAULT_SETTINGS["PATHWAY_CONFIG"]["digestion_chance"], 0.22)
-        self.assertEqual(config.DEFAULT_SETTINGS["PATHWAY_CONFIG"]["material_drop_chance"], 0.12)
-        self.assertEqual(config.DEFAULT_SETTINGS["PATHWAY_CONFIG"]["material_pity_works"], 12)
+        self.assertEqual(DIGESTION_TRIGGER_CHANCE, 0.044)
+        self.assertEqual(MATERIAL_DROP_CHANCE, 0.024)
+        self.assertEqual(MATERIAL_PITY_WORKS, 40)
+        self.assertEqual(config.DEFAULT_SETTINGS["PATHWAY_CONFIG"]["digestion_chance"], 0.044)
+        self.assertEqual(config.DEFAULT_SETTINGS["PATHWAY_CONFIG"]["material_drop_chance"], 0.024)
+        self.assertEqual(config.DEFAULT_SETTINGS["PATHWAY_CONFIG"]["material_pity_works"], 40)
 
         # Awaken Error pathway ("Mảnh Thời Chi Trùng") and verify mid-roll (0.30) does NOT trigger digestion/material
         # until material pity triggers on the 12th work
@@ -774,13 +774,13 @@ class TestSixBugFixes(unittest.TestCase):
                 return [population[0]] * k
 
         mid_rng = MidRng()
-        for step in range(1, 12):
+        for step in range(1, MATERIAL_PITY_WORKS):
             tick = self.db.process_work_pathway_tick(self.gid, uid, rng=mid_rng)
             self.assertEqual(tick["digestion_added"], 0)
             self.assertFalse(tick["dropped_material"])
             self.assertEqual(tick["profile"]["material_pity"], step)
 
-        # 12th work must trigger material pity drop
+        # MATERIAL_PITY_WORKS-th work must trigger material pity drop
         pity_tick = self.db.process_work_pathway_tick(self.gid, uid, rng=mid_rng)
         self.assertEqual(pity_tick["digestion_added"], 0)
         self.assertTrue(pity_tick["dropped_material"])

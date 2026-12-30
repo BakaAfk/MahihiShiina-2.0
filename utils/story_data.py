@@ -45,6 +45,14 @@ STORY_TIERS: dict[int, dict[str, Any]] = {
         "color": 0xEF4444,
         "score": 10,
     },
+    5: {
+        "tier": 5,
+        "code": "unknown",
+        "label": "???",
+        "tag": "[???]",
+        "color": 0x111827,
+        "score": 20,
+    },
 }
 
 STORY_ORDER: tuple[str, ...] = (
@@ -53,6 +61,10 @@ STORY_ORDER: tuple[str, ...] = (
     "absolute_strength",
     "mystic_punch",
     "lie_eater",
+    "tai_loc_qua_lon",
+    "thoi_khong_cua_than",
+    "diet_the_chan_dong",
+    "chan_vuong_van_loi",
 )
 
 LIE_EATER_ELIGIBLE_GAMES: frozenset[str] = frozenset(
@@ -121,6 +133,42 @@ STORY_DEFS: dict[str, StoryDef] = {
         hidden_hint="Duy trì tỉ lệ thắng áp đảo xuyên suốt một chuỗi dài các ván bài đối đầu nhà cái.",
         lore="Kẻ nuốt chửng dối trá bẻ cong cả kết cục thua cuộc trên bàn cược.",
         effect_summary="Có xác suất vô hiệu hóa khoản lỗ khi thua Casino PvE (có trần mỗi ván và trần ngày).",
+    ),
+    "tai_loc_qua_lon": StoryDef(
+        id="tai_loc_qua_lon",
+        name="Tài Lộc Quá Lớn",
+        available_tiers=(1, 2),
+        category="destiny",
+        hidden_hint="Hội tụ cùng lúc ba Tiên Thiên Khí Vận cực phẩm trên thân.",
+        lore="Vận số chất chồng khiến mọi thiên phú bẩm sinh đều cộng hưởng mạnh mẽ.",
+        effect_summary="Tăng thêm hiệu lực của các chỉ số đến từ Tiên Thiên Khí Vận.",
+    ),
+    "thoi_khong_cua_than": StoryDef(
+        id="thoi_khong_cua_than",
+        name="Thời Không Của Thần",
+        available_tiers=(2,),
+        category="pathway",
+        hidden_hint="Đạt tới đỉnh cao Danh Sách 0 của một Con Đường Phi Phàm bất kỳ.",
+        lore="Khi bước lên ngai vị Chân Thần, các quy luật tiêu hóa và đặc tính đều thuận theo ý chí.",
+        effect_summary="Nhân đôi (x2) tỉ lệ tiêu hóa và rơi nguyên liệu đột phá Con Đường khi /work.",
+    ),
+    "diet_the_chan_dong": StoryDef(
+        id="diet_the_chan_dong",
+        name="Diệt Thế Chấn Động",
+        available_tiers=(5,),
+        category="work",
+        hidden_hint="Tạo ra một ca làm việc /work có thu nhập bùng nổ vượt xa phàm nhân.",
+        lore="Một đòn lao động chấn động thiên địa, mở ra tầng sức mạnh vượt ngoài quy chuẩn.",
+        effect_summary="Tăng +50% thưởng /work ở hệ số nhân bậc 3 (nhân sau Câu Chuyện).",
+    ),
+    "chan_vuong_van_loi": StoryDef(
+        id="chan_vuong_van_loi",
+        name="Chân Vương Của Vạn Lối",
+        available_tiers=(5,),
+        category="pathway",
+        hidden_hint="Đăng đỉnh Danh Sách 0 trên tất cả mọi Con Đường Phi Phàm.",
+        lore="Chủ nhân của vạn lối đi — nắm giữ quyền năng mọi con đường và tự do chuyển đổi.",
+        effect_summary="Nhận buff Danh Sách 3 của tất cả mọi Con Đường; chuyển đổi Con Đường hoàn toàn miễn phí.",
     ),
 }
 
@@ -199,6 +247,15 @@ def format_story_effect(story_id: str, tier: int, cfg: dict[str, Any] | None = N
         pct = _cfg_int(cfg, f"lie_eater_save_pct_t{t}")
         cap = _cfg_int(cfg, f"lie_eater_save_cap_t{t}")
         return f"{pct}% tỉ lệ vô hiệu hóa khoản lỗ khi thua Casino PvE (tối đa {cap:,}/ván)"
+    if sid == "tai_loc_qua_lon":
+        pct = 20 if t >= 2 else 10
+        return f"Tăng +{pct}% hiệu lực mọi chỉ số từ Tiên Thiên Khí Vận"
+    if sid == "thoi_khong_cua_than":
+        return "Nhân đôi (x2) tỉ lệ tiêu hóa và rơi nguyên liệu đột phá Con Đường khi /work"
+    if sid == "diet_the_chan_dong":
+        return "+50% thưởng /work ở hệ số nhân bậc 3 (nhân độc lập sau Story)"
+    if sid == "chan_vuong_van_loi":
+        return "Nhận buff Danh Sách 3 của tất cả mọi Con Đường và chuyển đổi Con Đường miễn phí"
     return ""
 
 
@@ -244,7 +301,15 @@ def compute_story_modifiers(
     pve_save_chance_pct = _cfg_int(cfg, f"lie_eater_save_pct_t{lie_t}") if lie_t else 0
     pve_save_cap = _cfg_int(cfg, f"lie_eater_save_cap_t{lie_t}") if lie_t else 0
 
-    daily_casino_bonus_cap = _cfg_int(cfg, f"daily_casino_cap_t{highest_tier}") if highest_tier else 0
+    daily_casino_tier = min(4, highest_tier)
+    daily_casino_bonus_cap = _cfg_int(cfg, f"daily_casino_cap_t{daily_casino_tier}") if daily_casino_tier else 0
+
+    tai_loc_t = clean_tiers.get("tai_loc_qua_lon", 0)
+    innate_amp_pct = 20 if tai_loc_t >= 2 else (10 if tai_loc_t >= 1 else 0)
+    pathway_drop_mult = 2.0 if clean_tiers.get("thoi_khong_cua_than", 0) >= 2 else 1.0
+    tier3_work_pct = 50 if clean_tiers.get("diet_the_chan_dong", 0) >= 5 else 0
+    has_all_paths_seq3 = clean_tiers.get("chan_vuong_van_loi", 0) >= 5
+    free_pathway_switch = has_all_paths_seq3
 
     return {
         "pve_win_profit_pct": pve_win_profit_pct,
@@ -257,6 +322,11 @@ def compute_story_modifiers(
         "work_cd_reduce_sec": work_cd_reduce_sec,
         "work_cd_reduce_min": work_cd_reduce_min,
         "daily_casino_bonus_cap": daily_casino_bonus_cap,
+        "innate_amp_pct": innate_amp_pct,
+        "pathway_drop_mult": pathway_drop_mult,
+        "tier3_work_pct": tier3_work_pct,
+        "has_all_paths_seq3": has_all_paths_seq3,
+        "free_pathway_switch": free_pathway_switch,
         "highest_tier": highest_tier,
         "highest_tier_label": highest_tier_label,
         "total_score": total_score,

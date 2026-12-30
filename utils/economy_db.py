@@ -39,9 +39,11 @@ from utils.pathway_data import (
     LOTM_GROUP_DROP_CHANCE,
     MATERIAL_DROP_CHANCE,
     MATERIAL_PITY_WORKS,
+    PATHWAY_ORDER,
     POTION_PITY_WORKS,
     SEQUENCE_RULES,
     SPECIAL_GROUP_DROP_CHANCE,
+    aggregate_pathway_effects,
     compute_breakthrough_chance,
     get_job_def,
     get_pathway_def,
@@ -119,9 +121,14 @@ def command_cooldown_seconds(
     command: str,
     mods: dict[str, Any],
     story_mods: dict[str, Any] | None = None,
+    *,
+    iron_shoe_stacks: int = 0,
 ) -> int:
+    stack_red = max(0, min(35, int(iron_shoe_stacks or 0))) if mods.get("has_iron_shoe_dancer") else 0
     if command == "id steal":
-        return max(60, int(config.get_nested("CCCD_CONFIG.steal_cooldown_sec", 7200)))
+        base = max(60, int(config.get_nested("CCCD_CONFIG.steal_cooldown_sec", 7200)))
+        red = min(70, max(0, int(mods.get("id_steal_cd_reduce_pct", 0))) + stack_red)
+        return compute_effective_cooldown(base, red, min_sec=60)
     default = 1800 if command == "work" else 7200
     base = int(config.get_nested(f"ECONOMY_CONFIG.{command}_cooldown_sec", default))
     flat_sec = 0
@@ -132,9 +139,14 @@ def command_cooldown_seconds(
             default_floor = int(config.DEFAULT_SETTINGS["STORY_CONFIG"]["work_cd_min_sec"])
             cfg_min = int(config.get_nested("STORY_CONFIG.work_cd_min_sec", default_floor) or default_floor)
             min_sec = min(max(60, base), max(60, cfg_min))
+    if command == "work" and mods.get("has_slow_and_steady"):
+        # Chậm Mà Chắc: tiêu thụ toàn bộ % giảm CD để đổi sang +% work và tăng +100% cooldown work
+        after_flat = max(min_sec, base - flat_sec)
+        return max(min_sec, after_flat * 2)
+    red = min(70, max(0, int(mods.get(f"{command}_cd_reduce_pct", 0))) + stack_red)
     return compute_effective_cooldown(
         base,
-        int(mods.get(f"{command}_cd_reduce_pct", 0)),
+        red,
         flat_reduce_sec=flat_sec,
         min_sec=min_sec,
     )
@@ -652,6 +664,17 @@ class EconomyDB:
                     PRIMARY KEY (guild_id, user_id)
                 );
 
+                CREATE TABLE IF NOT EXISTS user_pathway_progress (
+                    guild_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    pathway_id TEXT NOT NULL,
+                    sequence_num INTEGER NOT NULL DEFAULT 9,
+                    digestion INTEGER NOT NULL DEFAULT 0,
+                    materials INTEGER NOT NULL DEFAULT 0,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (guild_id, user_id, pathway_id)
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_pathways_guild_rank
                     ON user_pathways (guild_id, sequence_num ASC, digestion DESC);
 
@@ -739,6 +762,25 @@ class EconomyDB:
                 conn.execute("ALTER TABLE wallets ADD COLUMN cccd_alias TEXT")
             if "last_alias_ts" not in w_cols:
                 conn.execute("ALTER TABLE wallets ADD COLUMN last_alias_ts INTEGER NOT NULL DEFAULT 0")
+            if "bank_interest_reset_ts" not in w_cols:
+                conn.execute("ALTER TABLE wallets ADD COLUMN bank_interest_reset_ts INTEGER NOT NULL DEFAULT 0")
+            if "iron_shoe_date" not in w_cols:
+                conn.execute("ALTER TABLE wallets ADD COLUMN iron_shoe_date TEXT")
+            if "iron_shoe_stacks" not in w_cols:
+                conn.execute("ALTER TABLE wallets ADD COLUMN iron_shoe_stacks INTEGER NOT NULL DEFAULT 0")
+            if "work_overload_until_ts" not in w_cols:
+                conn.execute("ALTER TABLE wallets ADD COLUMN work_overload_until_ts INTEGER NOT NULL DEFAULT 0")
+            # Đồng bộ tiến độ Con Đường hiện có sang bảng user_pathway_progress cho DB cũ
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO user_pathway_progress (
+                    guild_id, user_id, pathway_id, sequence_num, digestion, materials, updated_at
+                )
+                SELECT guild_id, user_id, pathway_id, sequence_num, digestion, materials, updated_at
+                FROM user_pathways
+                WHERE pathway_id IS NOT NULL AND sequence_num IS NOT NULL
+                """
+            )
             cccd_cols = {r["name"] for r in conn.execute("PRAGMA table_info(cccd_loans)").fetchall()}
             if "lender_id" not in cccd_cols:
                 conn.execute("ALTER TABLE cccd_loans ADD COLUMN lender_id TEXT")
@@ -1281,6 +1323,19 @@ class EconomyDB:
             next_wd_ts = 0
 
             if direction == "deposit":
+                # Kỳ Quan Thứ 8: chốt lãi đã tích lũy trước khi gửi, reset đồng hồ 24h và hoàn phần vượt cap gốc
+                mods = self._compute_modifiers_locked(conn, gid, uid, now) if config.is_feature_enabled("cultivation", True) else {}
+                interest_earned = 0
+                if mods.get("has_bank_interest"):
+                    interest_earned = self._settle_bank_interest_locked(conn, gid, uid, mods, now)
+                    if interest_earned > 0:
+                        refreshed = conn.execute(
+                            "SELECT balance, bank FROM wallets WHERE guild_id = ? AND user_id = ?",
+                            (gid, uid),
+                        ).fetchone()
+                        bal = int(refreshed["balance"])
+                        bank = int(refreshed["bank"])
+
                 if bal < amt:
                     raise InsufficientFundsError(bal, amt, f"Ví không đủ tiền để gửi (hiện có {bal:,}).")
                 cap = compute_effective_bank_cap(
@@ -1301,8 +1356,27 @@ class EconomyDB:
                         )
                 new_bal = bal - amt
                 new_bank = bank + amt
+                excess_refunded = 0
+                if mods.get("has_bank_interest"):
+                    p_cap = int(mods.get("bank_interest_principal_cap", 300000) or 300000)
+                    if p_cap > 0 and new_bank > p_cap:
+                        excess_refunded = new_bank - p_cap
+                        new_bank = p_cap
+                        new_bal += excess_refunded
                 new_wd_ts = last_wd
             elif direction == "withdraw":
+                mods = self._compute_modifiers_locked(conn, gid, uid, now) if config.is_feature_enabled("cultivation", True) else {}
+                interest_earned = 0
+                excess_refunded = 0
+                if mods.get("has_bank_interest"):
+                    interest_earned = self._settle_bank_interest_locked(conn, gid, uid, mods, now)
+                    if interest_earned > 0:
+                        refreshed = conn.execute(
+                            "SELECT balance, bank FROM wallets WHERE guild_id = ? AND user_id = ?",
+                            (gid, uid),
+                        ).fetchone()
+                        bal = int(refreshed["balance"])
+                        bank = int(refreshed["bank"])
                 wd_cd = max(0, int(withdraw_cooldown_sec or 0))
                 if wd_cd > 0 and last_wd > 0 and (now - last_wd) < wd_cd:
                     raise CooldownError(wd_cd - (now - last_wd))
@@ -1320,10 +1394,16 @@ class EconomyDB:
             else:
                 raise ValueError("direction phải là 'deposit' hoặc 'withdraw'.")
 
-            conn.execute(
-                "UPDATE wallets SET balance = ?, bank = ?, last_bank_withdraw_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
-                (new_bal, new_bank, new_wd_ts, now, gid, uid),
-            )
+            if direction == "deposit" and mods.get("has_bank_interest"):
+                conn.execute(
+                    "UPDATE wallets SET balance = ?, bank = ?, last_bank_withdraw_ts = ?, bank_interest_reset_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (new_bal, new_bank, new_wd_ts, now, now, gid, uid),
+                )
+            else:
+                conn.execute(
+                    "UPDATE wallets SET balance = ?, bank = ?, last_bank_withdraw_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (new_bal, new_bank, new_wd_ts, now, gid, uid),
+                )
             self._insert_tx(
                 conn,
                 gid=gid,
@@ -1334,7 +1414,7 @@ class EconomyDB:
                 source="bank",
                 meta={"bank_after": new_bank, "gross": amt, "fee": fee, "fee_pct": eff_fee_pct}
                 if direction == "withdraw"
-                else {"bank_after": new_bank},
+                else {"bank_after": new_bank, "excess_refunded": excess_refunded},
                 now=now,
             )
             updated = conn.execute(
@@ -1346,6 +1426,8 @@ class EconomyDB:
             res["fee_pct"] = eff_fee_pct
             res["received"] = received
             res["next_withdraw_ts"] = next_wd_ts
+            res["interest_earned"] = interest_earned
+            res["excess_refunded"] = excess_refunded
             return res
 
     # --- Internal Locked Buff & Effect Helpers ---
@@ -1452,7 +1534,188 @@ class EconomyDB:
 
     def _compute_modifiers_locked(self, conn: sqlite3.Connection, gid: str, uid: str, now: int) -> dict[str, Any]:
         codes = self._get_active_destiny_codes_locked(conn, gid, uid, now)
-        return compute_modifiers(codes)
+        innate_amp_pct = 0
+        if config.is_feature_enabled("stories", True):
+            row = conn.execute(
+                "SELECT tier FROM user_stories WHERE guild_id = ? AND user_id = ? AND story_id = 'tai_loc_qua_lon'",
+                (gid, uid),
+            ).fetchone()
+            if row is not None:
+                t = int(row["tier"])
+                innate_amp_pct = 20 if t >= 2 else (10 if t >= 1 else 0)
+        return compute_modifiers(codes, innate_amp_pct=innate_amp_pct)
+
+    def _get_effective_pathway_effects_locked(
+        self,
+        conn: sqlite3.Connection,
+        gid: str,
+        uid: str,
+    ) -> dict[str, float]:
+        row = conn.execute(
+            "SELECT pathway_id, sequence_num FROM user_pathways WHERE guild_id = ? AND user_id = ?",
+            (gid, uid),
+        ).fetchone()
+        pid = row["pathway_id"] if row is not None else None
+        seq = int(row["sequence_num"]) if (row is not None and row["sequence_num"] is not None) else None
+        has_all_seq3 = False
+        if config.is_feature_enabled("stories", True):
+            st = conn.execute(
+                "SELECT tier FROM user_stories WHERE guild_id = ? AND user_id = ? AND story_id = 'chan_vuong_van_loi'",
+                (gid, uid),
+            ).fetchone()
+            if st is not None and int(st["tier"]) >= 5:
+                has_all_seq3 = True
+        return aggregate_pathway_effects(pid, seq, has_all_paths_seq3=has_all_seq3)
+
+    def get_effective_pathway_effects(self, guild_id: int | str, user_id: int | str) -> dict[str, float]:
+        """Trả về tổng hiệu ứng Con Đường đang kích hoạt (gộp Chân Vương Của Vạn Lối nếu có)."""
+        gid, uid = str(guild_id), str(user_id)
+        with self._lock, self._connect(write=False) as conn:
+            return self._get_effective_pathway_effects_locked(conn, gid, uid)
+
+    def _get_iron_shoe_stacks_locked(self, conn: sqlite3.Connection, gid: str, uid: str, now: int) -> int:
+        row = self._ensure_wallet_row(conn, gid, uid, now)
+        today_vn = self._today_vn(now)
+        if str(row["iron_shoe_date"] or "") != today_vn:
+            return 0
+        return max(0, min(35, int(row["iron_shoe_stacks"] or 0)))
+
+    def get_iron_shoe_stacks(self, guild_id: int | str, user_id: int | str) -> int:
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            return self._get_iron_shoe_stacks_locked(conn, gid, uid, now)
+
+    def _increment_iron_shoe_locked(self, conn: sqlite3.Connection, gid: str, uid: str, now: int, cap: int = 35) -> int:
+        cur = self._get_iron_shoe_stacks_locked(conn, gid, uid, now)
+        new_val = min(max(1, int(cap)), cur + 1)
+        today_vn = self._today_vn(now)
+        conn.execute(
+            "UPDATE wallets SET iron_shoe_date = ?, iron_shoe_stacks = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+            (today_vn, new_val, now, gid, uid),
+        )
+        return new_val
+
+    def _settle_bank_interest_locked(
+        self,
+        conn: sqlite3.Connection,
+        gid: str,
+        uid: str,
+        mods: dict[str, Any],
+        now: int,
+    ) -> int:
+        """Tính & cộng lãi ngân hàng 5%/24h (cap 15,000/24h, cap gốc 300,000) cho Kỳ Quan Thứ 8."""
+        if not mods.get("has_bank_interest"):
+            return 0
+        row = self._ensure_wallet_row(conn, gid, uid, now)
+        bank = int(row["bank"])
+        reset_ts = int(row["bank_interest_reset_ts"] or 0)
+        if bank <= 0:
+            if reset_ts == 0:
+                conn.execute(
+                    "UPDATE wallets SET bank_interest_reset_ts = ? WHERE guild_id = ? AND user_id = ?",
+                    (now, gid, uid),
+                )
+            return 0
+        if reset_ts <= 0:
+            conn.execute(
+                "UPDATE wallets SET bank_interest_reset_ts = ? WHERE guild_id = ? AND user_id = ?",
+                (now, gid, uid),
+            )
+            return 0
+        elapsed = now - reset_ts
+        cycles = elapsed // 86400
+        if cycles <= 0:
+            return 0
+        pct = max(1, int(mods.get("bank_interest_pct", 5) or 5))
+        cap_per_day = max(1, int(mods.get("bank_interest_cap", 15000) or 15000))
+        principal_cap = max(1, int(mods.get("bank_interest_principal_cap", 300000) or 300000))
+        total_interest = 0
+        cur_bank = bank
+        for _ in range(min(cycles, 30)):
+            eff_principal = min(cur_bank, principal_cap)
+            day_gain = min(cap_per_day, int(round(eff_principal * (pct / 100.0))))
+            if day_gain <= 0:
+                break
+            total_interest += day_gain
+            cur_bank += day_gain
+        if total_interest > 0:
+            new_reset_ts = reset_ts + cycles * 86400
+            conn.execute(
+                "UPDATE wallets SET bank = ?, bank_interest_reset_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (cur_bank, new_reset_ts, now, gid, uid),
+            )
+            self._insert_tx(
+                conn,
+                gid=gid,
+                uid=uid,
+                delta=total_interest,
+                balance_after=int(row["balance"]),
+                tx_type="bank_interest",
+                source="ky_quan_thu_8",
+                meta={"cycles": cycles, "bank_after": cur_bank},
+                now=now,
+            )
+        return total_interest
+
+    def settle_bank_interest(self, guild_id: int | str, user_id: int | str, *, now_override: int | None = None) -> int:
+        gid, uid = str(guild_id), str(user_id)
+        now = int(now_override) if now_override is not None else int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            mods = self._compute_modifiers_locked(conn, gid, uid, now)
+            return self._settle_bank_interest_locked(conn, gid, uid, mods, now)
+
+    def _has_recent_rob_pair_locked(
+        self,
+        conn: sqlite3.Connection,
+        gid: str,
+        robber_id: str,
+        target_id: str,
+        now: int,
+        window_sec: int = 21600,
+    ) -> bool:
+        """Chống thông đồng in tiền giữa cặp A-B trong 6 giờ gần nhất."""
+        cutoff = now - max(60, int(window_sec))
+        row = conn.execute(
+            """
+            SELECT 1 FROM transactions
+            WHERE guild_id = ? AND tx_type IN ('rob_win', 'id_steal_pawn')
+              AND created_at >= ?
+              AND ((user_id = ? AND counterparty_id = ?) OR (user_id = ? AND counterparty_id = ?))
+            LIMIT 1
+            """,
+            (gid, cutoff, robber_id, target_id, target_id, robber_id),
+        ).fetchone()
+        return row is not None
+
+    def _check_innate_story_unlock_locked(
+        self,
+        conn: sqlite3.Connection,
+        gid: str,
+        uid: str,
+        now: int,
+    ) -> list[dict[str, Any]]:
+        """Kiểm tra điều kiện mở Câu Chuyện Tài Lộc Quá Lớn (3 Tiên Thiên Cam+ hoặc Đỏ)."""
+        if not config.is_feature_enabled("stories", True):
+            return []
+        rows = conn.execute(
+            "SELECT rarity FROM user_destinies WHERE guild_id = ? AND user_id = ? AND layer = 'innate'",
+            (gid, uid),
+        ).fetchall()
+        if len(rows) < 3:
+            return []
+        rarities = [str(r["rarity"]) for r in rows]
+        story_cfg = self._story_cfg()
+        unlocks: list[dict[str, Any]] = []
+        if all(r == "red" for r in rarities):
+            u = self._try_unlock_story_locked(conn, gid, uid, "tai_loc_qua_lon", 2, story_cfg, now)
+            if u is not None:
+                unlocks.append(u)
+        elif all(r in ("orange", "red") for r in rarities):
+            u = self._try_unlock_story_locked(conn, gid, uid, "tai_loc_qua_lon", 1, story_cfg, now)
+            if u is not None:
+                unlocks.append(u)
+        return unlocks
 
     def _track_pve_bach_chien_locked(
         self,
@@ -2145,6 +2408,10 @@ class EconomyDB:
         cooldown_sec: int,
         job_title: str = "",
         raw_reward: int | None = None,
+        overload_triggered: bool = False,
+        refund_cd: bool = False,
+        iron_shoe_increment: bool = False,
+        shared_partner_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
@@ -2152,34 +2419,72 @@ class EconomyDB:
 
         with self._lock, self._connect(write=True) as conn:
             row = self._ensure_wallet_row(conn, gid, uid, now)
+            overload_until = int(row["work_overload_until_ts"] or 0)
+            if overload_until > now:
+                raise CooldownError(overload_until - now)
             last_ts = int(row["last_work_ts"])
             if last_ts > 0 and (now - last_ts) < cd:
                 raise CooldownError(cd - (now - last_ts))
 
             amt = max(1, int(reward))
             eff_raw = int(raw_reward) if raw_reward is not None else amt
-            new_bal = int(row["balance"]) + amt
+
+            # Có Phúc Cùng Hưởng: chia đều tiền /work cho cả 3 người (người làm + 2 đồng đội)
+            partners = [str(p) for p in (shared_partner_ids or []) if str(p) != uid][:2]
+            shared_payouts: list[dict[str, Any]] = []
+            if partners:
+                group_size = 1 + len(partners)
+                share = max(1, amt // group_size)
+                self_amt = amt - share * len(partners)
+                for pid in partners:
+                    p_row = self._ensure_wallet_row(conn, gid, pid, now)
+                    p_new_bal = int(p_row["balance"]) + share
+                    conn.execute(
+                        "UPDATE wallets SET balance = ?, total_earned_activity = total_earned_activity + ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                        (p_new_bal, share, now, gid, pid),
+                    )
+                    self._insert_tx(
+                        conn,
+                        gid=gid,
+                        uid=pid,
+                        delta=share,
+                        balance_after=p_new_bal,
+                        tx_type="shared_blessing_work",
+                        source="co_phuc_cung_huong",
+                        counterparty_id=uid,
+                        meta={"total_work": amt, "group_size": group_size},
+                        now=now,
+                    )
+                    shared_payouts.append({"user_id": pid, "amount": share})
+            else:
+                self_amt = amt
+
+            new_bal = int(row["balance"]) + self_amt
+            next_last_work_ts = 0 if refund_cd else now
+            next_overload_ts = 0 if refund_cd else ((now + 10800) if overload_triggered else 0)
             conn.execute(
                 """
                 UPDATE wallets
                 SET balance = ?, total_earned_activity = total_earned_activity + ?,
-                    last_work_ts = ?, updated_at = ?
+                    last_work_ts = ?, work_overload_until_ts = ?, updated_at = ?
                 WHERE guild_id = ? AND user_id = ?
                 """,
-                (new_bal, amt, now, now, gid, uid),
+                (new_bal, self_amt, next_last_work_ts, next_overload_ts, now, gid, uid),
             )
+            if iron_shoe_increment:
+                self._increment_iron_shoe_locked(conn, gid, uid, now, cap=35)
             self._insert_tx(
                 conn,
                 gid=gid,
                 uid=uid,
-                delta=amt,
+                delta=self_amt,
                 balance_after=new_bal,
                 tx_type="work",
                 source="work",
-                meta={"job": job_title, "raw_reward": eff_raw},
+                meta={"job": job_title, "raw_reward": eff_raw, "gross_reward": amt},
                 now=now,
             )
-            garnish = self._apply_cccd_garnish_locked(conn, gid, uid, amt, new_bal, now)
+            garnish = self._apply_cccd_garnish_locked(conn, gid, uid, self_amt, new_bal, now)
 
             story_unlocks: list[dict[str, Any]] = []
             daily_work_count = 0
@@ -2210,11 +2515,22 @@ class EconomyDB:
                 u_punch = self._try_unlock_story_locked(conn, gid, uid, "mystic_punch", punch_tier, story_cfg, now)
                 if u_punch is not None:
                     story_unlocks.append(u_punch)
+                # Câu chuyện Tier ??? Diệt Thế Chấn Động: kiếm được trên 800 trong 1 lần /work
+                diet_the_threshold = int(story_cfg.get("diet_the_work_threshold", 800) or 800)
+                if amt > diet_the_threshold:
+                    u_dt = self._try_unlock_story_locked(conn, gid, uid, "diet_the_chan_dong", 5, story_cfg, now)
+                    if u_dt is not None:
+                        story_unlocks.append(u_dt)
 
+            next_work_ts = now if refund_cd else (next_overload_ts if next_overload_ts > now else now + cd)
             return {
-                "reward": amt,
+                "reward": self_amt,
+                "gross_reward": amt,
+                "shared_payouts": shared_payouts,
                 "balance": garnish["balance_after"],
-                "next_work_ts": now + cd,
+                "next_work_ts": next_work_ts,
+                "cd_refunded": refund_cd,
+                "overload_triggered": bool(overload_triggered and not refund_cd),
                 "garnished": garnish["garnished"],
                 "debt_remaining": garnish["debt_remaining"],
                 "story_unlocks": story_unlocks,
@@ -2234,6 +2550,11 @@ class EconomyDB:
         min_target_wallet: int,
         cooldown_sec: int,
         shield_block_chance: float = 1.0,
+        rob_payout_pct: int = 0,
+        target_refund_pct: int = 0,
+        target_counter_bonus_pct: int = 0,
+        refund_cd: bool = False,
+        iron_shoe_increment: bool = False,
         rng: random.Random | None = None,
     ) -> dict[str, Any]:
         r = rng or random
@@ -2243,6 +2564,8 @@ class EconomyDB:
             raise EconomyError("Không thể tự cướp chính mình.")
         now = int(time.time())
         cd = max(60, int(cooldown_sec))
+        next_rob_last_ts = 0 if refund_cd else now
+        next_rob_ts_out = now if refund_cd else (now + cd)
 
         with self._lock, self._connect(write=True) as conn:
             robber = self._ensure_wallet_row(conn, gid, rid, now)
@@ -2261,6 +2584,7 @@ class EconomyDB:
                 )
 
             t_pet = self._get_pet_bonuses_locked(conn, gid, tid)
+            counter_mult = 1.0 + max(0, min(50, int(target_counter_bonus_pct or 0))) / 100.0
 
             # Auto-trigger Rob Shield if target owns one (configurable block chance, default 70% in runtime)
             shield_broken = False
@@ -2276,16 +2600,19 @@ class EconomyDB:
                     eff_fine_pct = min(90, max(1, int(round(int(fine_pct) * 1.5))))
                     fine = max(1, (r_bal * eff_fine_pct) // 100) if r_bal > 0 else 0
                     fine = min(fine, r_bal)
+                    target_gain = int(round(fine * counter_mult)) if fine > 0 else 0
                     new_r_bal = r_bal - fine
-                    new_t_bal = t_bal + fine
+                    new_t_bal = t_bal + target_gain
                     conn.execute(
                         "UPDATE wallets SET balance = ?, last_rob_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
-                        (new_r_bal, now, now, gid, rid),
+                        (new_r_bal, next_rob_last_ts, now, gid, rid),
                     )
                     conn.execute(
                         "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
                         (new_t_bal, now, gid, tid),
                     )
+                    if iron_shoe_increment:
+                        self._increment_iron_shoe_locked(conn, gid, rid, now, cap=35)
                     if fine > 0:
                         self._insert_tx(
                             conn,
@@ -2303,12 +2630,12 @@ class EconomyDB:
                             conn,
                             gid=gid,
                             uid=tid,
-                            delta=fine,
+                            delta=target_gain,
                             balance_after=new_t_bal,
                             tx_type="rob_shield_reflect",
                             source="rob",
                             counterparty_id=rid,
-                            meta={"fine_pct": eff_fine_pct},
+                            meta={"fine_pct": eff_fine_pct, "counter_bonus": target_gain - fine},
                             now=now,
                         )
                     return {
@@ -2318,9 +2645,11 @@ class EconomyDB:
                         "shield_kept": shield_kept,
                         "shield_remaining": rem_qty,
                         "amount": fine,
+                        "target_gain": target_gain,
                         "robber_balance": new_r_bal,
                         "target_balance": new_t_bal,
-                        "next_rob_ts": now + cd,
+                        "next_rob_ts": next_rob_ts_out,
+                        "cd_refunded": refund_cd,
                     }
                 shield_broken = True
 
@@ -2329,62 +2658,78 @@ class EconomyDB:
                 if t_pet["rob_loss_reduce_pct"] > 0:
                     stolen = max(1, int(round(stolen * (1.0 - t_pet["rob_loss_reduce_pct"] / 100.0))))
                 stolen = min(stolen, t_bal)
-                new_r_bal = r_bal + stolen
-                new_t_bal = t_bal - stolen
+                # Chỉ Một Con Đường: +20% tiền cướp được cho kẻ trộm
+                payout_bonus = int(round(stolen * max(0, min(40, int(rob_payout_pct or 0))) / 100.0))
+                robber_gain = stolen + payout_bonus
+                # Ngai Vàng Trời Cao: hoàn 30% (cap 70%) cho nạn nhân, chặn thông đồng cùng cặp trong 6h
+                refund_amt = 0
+                eff_refund_pct = max(0, min(70, int(target_refund_pct or 0)))
+                if eff_refund_pct > 0 and not self._has_recent_rob_pair_locked(conn, gid, rid, tid, now):
+                    refund_amt = int(round(stolen * eff_refund_pct / 100.0))
+                new_r_bal = r_bal + robber_gain
+                new_t_bal = t_bal - stolen + refund_amt
                 conn.execute(
                     "UPDATE wallets SET balance = ?, last_rob_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
-                    (new_r_bal, now, now, gid, rid),
+                    (new_r_bal, next_rob_last_ts, now, gid, rid),
                 )
                 conn.execute(
                     "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
                     (new_t_bal, now, gid, tid),
                 )
+                if iron_shoe_increment:
+                    self._increment_iron_shoe_locked(conn, gid, rid, now, cap=35)
                 self._insert_tx(
                     conn,
                     gid=gid,
                     uid=rid,
-                    delta=stolen,
+                    delta=robber_gain,
                     balance_after=new_r_bal,
                     tx_type="rob_win",
                     source="rob",
                     counterparty_id=tid,
-                    meta={"steal_pct": steal_pct},
+                    meta={"steal_pct": steal_pct, "payout_bonus": payout_bonus},
                     now=now,
                 )
                 self._insert_tx(
                     conn,
                     gid=gid,
                     uid=tid,
-                    delta=-stolen,
+                    delta=-(stolen - refund_amt),
                     balance_after=new_t_bal,
                     tx_type="rob_victim",
                     source="rob",
                     counterparty_id=rid,
-                    meta={"steal_pct": steal_pct},
+                    meta={"steal_pct": steal_pct, "refund_amt": refund_amt},
                     now=now,
                 )
                 return {
                     "success": True,
                     "shield_triggered": False,
                     "shield_broken": shield_broken,
-                    "amount": stolen,
+                    "amount": robber_gain,
+                    "stolen_from_target": stolen,
+                    "target_refund": refund_amt,
                     "robber_balance": new_r_bal,
                     "target_balance": new_t_bal,
-                    "next_rob_ts": now + cd,
+                    "next_rob_ts": next_rob_ts_out,
+                    "cd_refunded": refund_cd,
                 }
             else:
                 fine = max(1, (r_bal * int(fine_pct)) // 100) if r_bal > 0 else 0
                 fine = min(fine, r_bal)
+                target_gain = int(round(fine * counter_mult)) if fine > 0 else 0
                 new_r_bal = r_bal - fine
-                new_t_bal = t_bal + fine
+                new_t_bal = t_bal + target_gain
                 conn.execute(
                     "UPDATE wallets SET balance = ?, last_rob_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
-                    (new_r_bal, now, now, gid, rid),
+                    (new_r_bal, next_rob_last_ts, now, gid, rid),
                 )
                 conn.execute(
                     "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
                     (new_t_bal, now, gid, tid),
                 )
+                if iron_shoe_increment:
+                    self._increment_iron_shoe_locked(conn, gid, rid, now, cap=35)
                 if fine > 0:
                     self._insert_tx(
                         conn,
@@ -2402,12 +2747,12 @@ class EconomyDB:
                         conn,
                         gid=gid,
                         uid=tid,
-                        delta=fine,
+                        delta=target_gain,
                         balance_after=new_t_bal,
                         tx_type="rob_compensation",
                         source="rob",
                         counterparty_id=rid,
-                        meta={"fine_pct": fine_pct},
+                        meta={"fine_pct": fine_pct, "counter_bonus": target_gain - fine},
                         now=now,
                     )
                 return {
@@ -2415,9 +2760,11 @@ class EconomyDB:
                     "shield_triggered": False,
                     "shield_broken": shield_broken,
                     "amount": fine,
+                    "target_gain": target_gain,
                     "robber_balance": new_r_bal,
                     "target_balance": new_t_bal,
-                    "next_rob_ts": now + cd,
+                    "next_rob_ts": next_rob_ts_out,
+                    "cd_refunded": refund_cd,
                 }
 
     # --- Casino PvE Helpers ---
@@ -3362,6 +3709,7 @@ class EconomyDB:
         *,
         quantity: int = 1,
         discount_pct: int = 0,
+        wandering_merchant_active: bool = False,
     ) -> dict[str, Any]:
         gid, uid = str(guild_id), str(user_id)
         now = int(time.time())
@@ -3405,7 +3753,42 @@ class EconomyDB:
             raw_price = int(item["price"])
             eff_discount = 0 if item["effect_code"] == "mute_special_30m" else max(0, min(15, int(discount_pct or 0)))
             unit_price = max(1, (raw_price * (100 - eff_discount)) // 100) if eff_discount > 0 else raw_price
-            total_price = unit_price * qty
+
+            # Kỳ Ngộ Thương Nhân Lang Thang: giảm 50% cho lần mua đầu tiên của mỗi vật phẩm trong 2h
+            merchant_used_now = False
+            merchant_used_ids: list[int] = []
+            merchant_exp = 0
+            if wandering_merchant_active and item["effect_code"] != "mute_special_30m":
+                d_row = conn.execute(
+                    """
+                    SELECT expires_at FROM user_destinies
+                    WHERE guild_id = ? AND user_id = ? AND layer = 'acquired'
+                      AND destiny_code = 'thuong_nhan_lang_thang' AND expires_at > ?
+                    ORDER BY expires_at DESC LIMIT 1
+                    """,
+                    (gid, uid, now),
+                ).fetchone()
+                if d_row is not None:
+                    merchant_exp = int(d_row["expires_at"])
+                    b_row = conn.execute(
+                        "SELECT expires_at, meta_json FROM user_buffs WHERE guild_id = ? AND user_id = ? AND buff_type = 'wandering_merchant_used'",
+                        (gid, uid),
+                    ).fetchone()
+                    if b_row is not None and int(b_row["expires_at"]) == merchant_exp:
+                        try:
+                            merchant_used_ids = [int(x) for x in json.loads(b_row["meta_json"] or "[]")]
+                        except Exception:
+                            merchant_used_ids = []
+                    if int(item_id) not in merchant_used_ids:
+                        merchant_used_now = True
+                        merchant_used_ids.append(int(item_id))
+
+            if merchant_used_now:
+                first_unit_price = max(1, (raw_price * 50) // 100)
+                total_price = first_unit_price + unit_price * (qty - 1)
+                eff_discount = 50 if qty == 1 else eff_discount
+            else:
+                total_price = unit_price * qty
             original_total_price = raw_price * qty
 
             wallet = self._ensure_wallet_row(conn, gid, uid, now)
@@ -3418,6 +3801,16 @@ class EconomyDB:
                 "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
                 (new_bal, now, gid, uid),
             )
+            if merchant_used_now and merchant_exp > 0:
+                conn.execute(
+                    """
+                    INSERT INTO user_buffs (guild_id, user_id, buff_type, expires_at, charges, meta_json, updated_at)
+                    VALUES (?, ?, 'wandering_merchant_used', ?, 0, ?, ?)
+                    ON CONFLICT(guild_id, user_id, buff_type)
+                    DO UPDATE SET expires_at = excluded.expires_at, meta_json = excluded.meta_json, updated_at = excluded.updated_at
+                    """,
+                    (gid, uid, merchant_exp, json.dumps(merchant_used_ids), now),
+                )
             if stock > 0:
                 conn.execute(
                     "UPDATE shop_items SET stock = stock - ? WHERE id = ?",
@@ -4223,7 +4616,13 @@ class EconomyDB:
             c_row = self._ensure_cultivation_row(conn, gid, uid, now)
             mods = self._compute_modifiers_locked(conn, gid, uid, now)
             pet_bonuses = self._get_pet_bonuses_locked(conn, gid, uid)
-            total_pct = int(mods.get("exp_pct", 0)) + max(0, int(extra_pct)) + int(pet_bonuses["exp_pct"])
+            pw_effects = self._get_effective_pathway_effects_locked(conn, gid, uid)
+            total_pct = (
+                int(mods.get("exp_pct", 0))
+                + max(0, int(extra_pct))
+                + int(pet_bonuses["exp_pct"])
+                + int(pw_effects.get("exp_bonus_pct", 0))
+            )
             added = max(1, int(round(base * global_mult * (1.0 + total_pct / 100.0))))
             new_exp = int(c_row["exp"]) + added
             conn.execute(
@@ -4272,6 +4671,7 @@ class EconomyDB:
                     """,
                     (gid, uid, int(slot_idx), code, rarity, 1 if locked else 0, now),
                 )
+            self._check_innate_story_unlock_locked(conn, gid, uid, now)
         self._invalidate_mod_cache(gid, uid)
 
     def save_innate_draft(
@@ -4354,6 +4754,7 @@ class EconomyDB:
                     """,
                     (gid, uid, int(slot_idx), code, rarity, 1 if locked else 0, now),
                 )
+            self._check_innate_story_unlock_locked(conn, gid, uid, now)
         self._invalidate_mod_cache(gid, uid)
 
     def begin_tay_tuy_reroll(
@@ -4506,6 +4907,7 @@ class EconomyDB:
                     """,
                     (gid, uid),
                 ).fetchall()
+                self._check_innate_story_unlock_locked(conn, gid, uid, now)
             else:
                 conn.execute(
                     "DELETE FROM user_destinies WHERE guild_id = ? AND user_id = ? AND layer = 'innate_reroll'",
@@ -4519,6 +4921,7 @@ class EconomyDB:
                     """,
                     (gid, uid),
                 ).fetchall()
+                self._check_innate_story_unlock_locked(conn, gid, uid, now)
 
             pity_after = int(c_row["pity_counter"])
             chosen = [self._format_destiny_row(r) for r in final_rows]
@@ -4694,8 +5097,72 @@ class EconomyDB:
                 """,
                 (gid, uid, d_def.code, d_def.rarity, exp_ts, now),
             )
+            shared_partners: list[str] = []
+            if d_def.code == "co_phuc_cung_huong":
+                # Chọn ngẫu nhiên tối đa 2 người chơi đã active trong 24h gần nhất để chia phúc cùng hưởng
+                cutoff = now - 86400
+                cand_rows = conn.execute(
+                    """
+                    SELECT user_id FROM wallets
+                    WHERE guild_id = ? AND user_id != ? AND updated_at >= ?
+                    ORDER BY RANDOM() LIMIT 2
+                    """,
+                    (gid, uid, cutoff),
+                ).fetchall()
+                shared_partners = [str(r["user_id"]) for r in cand_rows]
+                group_ids = [uid, *shared_partners]
+                for member_uid in group_ids:
+                    if member_uid != uid:
+                        conn.execute(
+                            "DELETE FROM user_destinies WHERE guild_id = ? AND user_id = ? AND layer = 'acquired' AND destiny_code = 'co_phuc_cung_huong'",
+                            (gid, member_uid),
+                        )
+                        conn.execute(
+                            """
+                            INSERT INTO user_destinies (
+                                guild_id, user_id, layer, slot_idx, destiny_code, rarity, locked, expires_at, created_at
+                            ) VALUES (?, ?, 'acquired', 0, 'co_phuc_cung_huong', ?, 0, ?, ?)
+                            """,
+                            (gid, member_uid, d_def.rarity, exp_ts, now),
+                        )
+                    conn.execute(
+                        """
+                        INSERT INTO user_buffs (guild_id, user_id, buff_type, expires_at, charges, meta_json, updated_at)
+                        VALUES (?, ?, 'shared_blessing_group', ?, 0, ?, ?)
+                        ON CONFLICT(guild_id, user_id, buff_type)
+                        DO UPDATE SET expires_at = excluded.expires_at, meta_json = excluded.meta_json, updated_at = excluded.updated_at
+                        """,
+                        (gid, member_uid, exp_ts, json.dumps(group_ids), now),
+                    )
+                    self._invalidate_mod_cache(gid, member_uid)
         self._invalidate_mod_cache(gid, uid)
-        return {"code": d_def.code, "name": d_def.name, "rarity": d_def.rarity, "expires_at": exp_ts}
+        return {
+            "code": d_def.code,
+            "name": d_def.name,
+            "rarity": d_def.rarity,
+            "expires_at": exp_ts,
+            "shared_partners": shared_partners,
+        }
+
+    def get_shared_blessing_partners(self, guild_id: int | str, user_id: int | str) -> list[str]:
+        """Trả về danh sách đồng đội đang chia tiền /work trong Kỳ Ngộ Có Phúc Cùng Hưởng (nếu còn hiệu lực)."""
+        gid, uid = str(guild_id), str(user_id)
+        now = int(time.time())
+        with self._lock, self._connect(write=False) as conn:
+            row = conn.execute(
+                """
+                SELECT expires_at, meta_json FROM user_buffs
+                WHERE guild_id = ? AND user_id = ? AND buff_type = 'shared_blessing_group' AND expires_at > ?
+                """,
+                (gid, uid, now),
+            ).fetchone()
+            if row is None or not row["meta_json"]:
+                return []
+            try:
+                members = [str(x) for x in json.loads(row["meta_json"])]
+            except Exception:
+                return []
+            return [m for m in members if m != uid][:2]
 
     def clear_gray_acquired_destinies(self, guild_id: int | str, user_id: int | str) -> int:
         gid, uid = str(guild_id), str(user_id)
@@ -5311,6 +5778,10 @@ class EconomyDB:
         redeem_pct: int = 120,
         due_seconds: int = 7200,
         min_payout: int = 10,
+        payout_bonus_pct: int = 0,
+        target_refund_pct: int = 0,
+        refund_cd: bool = False,
+        iron_shoe_increment: bool = False,
         rng: random.Random | None = None,
         now_override: int | None = None,
     ) -> dict[str, Any]:
@@ -5320,6 +5791,8 @@ class EconomyDB:
             raise EconomyError("Không thể tự trộm CCCD của chính mình.")
         now = int(now_override) if now_override is not None else int(time.time())
         cd = max(60, int(cooldown_sec))
+        next_steal_last_ts = 0 if refund_cd else now
+        next_steal_ts_out = now if refund_cd else (now + cd)
 
         with self._lock, self._connect(write=True) as conn:
             thief_w = self._ensure_wallet_row(conn, gid, tid, now)
@@ -5345,8 +5818,10 @@ class EconomyDB:
 
             conn.execute(
                 "UPDATE wallets SET last_tromcccd_ts = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
-                (now, now, gid, tid),
+                (next_steal_last_ts, now, gid, tid),
             )
+            if iron_shoe_increment:
+                self._increment_iron_shoe_locked(conn, gid, tid, now, cap=35)
 
             # Wrong alias guess -> immediate fail, does NOT consume target's cccd_shield
             if not guessed_correctly:
@@ -5355,7 +5830,8 @@ class EconomyDB:
                     "wrong_alias": True,
                     "blocked_by_shield": False,
                     "shield_broken": False,
-                    "next_steal_ts": now + cd,
+                    "next_steal_ts": next_steal_ts_out,
+                    "cd_refunded": refund_cd,
                 }
 
             # Check target's Bảo Vệ CCCD shield (default 70% block, 30% pierced)
@@ -5374,7 +5850,8 @@ class EconomyDB:
                         "blocked_by_shield": True,
                         "shield_kept": shield_kept,
                         "shield_broken": False,
-                        "next_steal_ts": now + cd,
+                        "next_steal_ts": next_steal_ts_out,
+                        "cd_refunded": refund_cd,
                     }
                 shield_broken = True
 
@@ -5384,7 +5861,8 @@ class EconomyDB:
                     "wrong_alias": False,
                     "blocked_by_shield": False,
                     "shield_broken": shield_broken,
-                    "next_steal_ts": now + cd,
+                    "next_steal_ts": next_steal_ts_out,
+                    "cd_refunded": refund_cd,
                 }
 
             pawn_res = self._execute_pawn_locked(
@@ -5399,12 +5877,62 @@ class EconomyDB:
                 source="id_steal",
                 now=now,
             )
+            # Chỉ Một Con Đường: +20% tiền trộm CCCD
+            extra_bonus = int(round(int(pawn_res["borrowed_amount"]) * max(0, min(40, int(payout_bonus_pct or 0))) / 100.0))
+            if extra_bonus > 0:
+                tw_after = self._ensure_wallet_row(conn, gid, tid, now)
+                new_tw_bal = int(tw_after["balance"]) + extra_bonus
+                conn.execute(
+                    "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (new_tw_bal, now, gid, tid),
+                )
+                self._insert_tx(
+                    conn,
+                    gid=gid,
+                    uid=tid,
+                    delta=extra_bonus,
+                    balance_after=new_tw_bal,
+                    tx_type="id_steal_bonus",
+                    source="chi_mot_con_duong",
+                    counterparty_id=oid,
+                    meta={"bonus_pct": payout_bonus_pct},
+                    now=now,
+                )
+                pawn_res["borrowed_amount"] = int(pawn_res["borrowed_amount"]) + extra_bonus
+
+            # Ngai Vàng Trời Cao: hoàn 30% (cap 70%) cho nạn nhân bị id steal (chặn thông đồng 6h)
+            target_refund = 0
+            eff_ref_pct = max(0, min(70, int(target_refund_pct or 0)))
+            if eff_ref_pct > 0 and not self._has_recent_rob_pair_locked(conn, gid, tid, oid, now):
+                target_refund = int(round(int(pawn_res["borrowed_amount"]) * eff_ref_pct / 100.0))
+                if target_refund > 0:
+                    ow_after = self._ensure_wallet_row(conn, gid, oid, now)
+                    new_ow_bal = int(ow_after["balance"]) + target_refund
+                    conn.execute(
+                        "UPDATE wallets SET balance = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                        (new_ow_bal, now, gid, oid),
+                    )
+                    self._insert_tx(
+                        conn,
+                        gid=gid,
+                        uid=oid,
+                        delta=target_refund,
+                        balance_after=new_ow_bal,
+                        tx_type="id_steal_refund",
+                        source="ngai_vang_troi_cao",
+                        counterparty_id=tid,
+                        meta={"refund_pct": eff_ref_pct},
+                        now=now,
+                    )
+
             return {
                 "success": True,
                 "wrong_alias": False,
                 "blocked_by_shield": False,
                 "shield_broken": shield_broken,
-                "next_steal_ts": now + cd,
+                "next_steal_ts": next_steal_ts_out,
+                "cd_refunded": refund_cd,
+                "target_refund": target_refund,
                 **pawn_res,
             }
 
@@ -5641,8 +6169,15 @@ class EconomyDB:
             digestion_added = 0
             pet_extra_dig = 0
             dropped_material = False
+            # Xác Nhập Ma (+5% rơi nguyên liệu đột phá) & Thời Không Của Thần (x2 tỉ lệ tiêu hóa và rơi nguyên liệu)
+            mods = self._compute_modifiers_locked(conn, gid, uid, now) if config.is_feature_enabled("cultivation", True) else {}
+            story_mods = self._get_story_modifiers_locked(conn, gid, uid) if config.is_feature_enabled("stories", True) else {}
+            pw_drop_mult = float(story_mods.get("pathway_drop_mult", 1.0) or 1.0)
+            eff_dig_chance = min(1.0, float(digestion_chance) * pw_drop_mult)
+            mat_bonus = max(0.0, float(mods.get("pathway_material_bonus_pct", 0) or 0) / 100.0)
+            eff_mat_chance = min(1.0, (float(material_chance) + mat_bonus) * pw_drop_mult)
             if is_beyonder and seq is not None and seq > 0:
-                if digestion < 100 and r.random() < float(digestion_chance):
+                if digestion < 100 and r.random() < eff_dig_chance:
                     d_lo = max(1, min(int(digestion_gain_min), int(digestion_gain_max)))
                     d_hi = max(d_lo, int(digestion_gain_max))
                     gain = r.randint(d_lo, d_hi)
@@ -5658,7 +6193,7 @@ class EconomyDB:
                         digestion = new_dig
 
                 mat_pity += 1
-                if mat_pity >= max(1, int(material_pity_max)) or r.random() < float(material_chance):
+                if mat_pity >= max(1, int(material_pity_max)) or r.random() < eff_mat_chance:
                     materials += 1
                     dropped_material = True
                     mat_pity = 0
@@ -5683,6 +6218,20 @@ class EconomyDB:
                     uid,
                 ),
             )
+            if is_beyonder and pathway_id is not None and seq is not None:
+                conn.execute(
+                    """
+                    INSERT INTO user_pathway_progress (
+                        guild_id, user_id, pathway_id, sequence_num, digestion, materials, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(guild_id, user_id, pathway_id)
+                    DO UPDATE SET sequence_num = excluded.sequence_num,
+                                  digestion = excluded.digestion,
+                                  materials = excluded.materials,
+                                  updated_at = excluded.updated_at
+                    """,
+                    (gid, uid, pathway_id, seq, digestion, materials, now),
+                )
             updated = conn.execute(
                 "SELECT * FROM user_pathways WHERE guild_id = ? AND user_id = ?",
                 (gid, uid),
@@ -5730,6 +6279,19 @@ class EconomyDB:
                 """,
                 (pdef.id, json.dumps(stash, ensure_ascii=False), now, gid, uid),
             )
+            conn.execute(
+                """
+                INSERT INTO user_pathway_progress (
+                    guild_id, user_id, pathway_id, sequence_num, digestion, materials, updated_at
+                ) VALUES (?, ?, ?, 9, 0, 0, ?)
+                ON CONFLICT(guild_id, user_id, pathway_id)
+                DO UPDATE SET sequence_num = excluded.sequence_num,
+                              digestion = excluded.digestion,
+                              materials = excluded.materials,
+                              updated_at = excluded.updated_at
+                """,
+                (gid, uid, pdef.id, now),
+            )
             updated = conn.execute(
                 "SELECT * FROM user_pathways WHERE guild_id = ? AND user_id = ?",
                 (gid, uid),
@@ -5742,7 +6304,7 @@ class EconomyDB:
         user_id: int | str,
         target_pathway_id: str,
     ) -> dict[str, Any]:
-        """Consume 1 Thuốc Chuyển Đổi Con Đường + 1 stashed potion to switch Pathway while keeping current Sequence."""
+        """Chuyển Con Đường: lưu cấp Danh Sách của Con Đường cũ và khôi phục cấp đã lưu của Con Đường mới (hoặc DS 9)."""
         pdef = get_pathway_def(target_pathway_id)
         if pdef is None:
             raise EconomyError("Con Đường mục tiêu không hợp lệ.")
@@ -5755,23 +6317,71 @@ class EconomyDB:
                 raise EconomyError("Bạn chưa uống Ma Dược nào — hãy dùng `/pathway awaken` để thức tỉnh miễn phí trước!")
             if cur_pid == pdef.id:
                 raise EconomyError("Bạn đang ở chính Con Đường này rồi.")
-            stash = self._parse_stash(row["stash_json"])
-            if pdef.id not in stash:
-                raise EconomyError("Trong kho của bạn chưa có Ma Dược của Con Đường này.")
 
-            if self._consume_inventory_by_effect_locked(conn, gid, uid, "pathway_switch") is None:
-                raise EconomyError(
-                    "Bạn cần có **Thuốc Chuyển Đổi Con Đường** (mua trong `/shop` giá **5,000**) để đổi Con Đường!"
+            # Kiểm tra đã từng mở Con Đường mục tiêu trước đây chưa
+            saved_target = conn.execute(
+                "SELECT sequence_num, digestion, materials FROM user_pathway_progress WHERE guild_id = ? AND user_id = ? AND pathway_id = ?",
+                (gid, uid, pdef.id),
+            ).fetchone()
+
+            stash = self._parse_stash(row["stash_json"])
+            consumed_potion = False
+            if saved_target is None:
+                if pdef.id not in stash:
+                    raise EconomyError("Trong kho của bạn chưa có Ma Dược của Con Đường này.")
+                stash.remove(pdef.id)
+                consumed_potion = True
+
+            # Chân Vương Của Vạn Lối: chuyển đổi Con Đường hoàn toàn miễn phí
+            story_mods = self._get_story_modifiers_locked(conn, gid, uid) if config.is_feature_enabled("stories", True) else {}
+            free_switch = bool(story_mods.get("free_pathway_switch", False))
+            if not free_switch:
+                if self._consume_inventory_by_effect_locked(conn, gid, uid, "pathway_switch") is None:
+                    raise EconomyError(
+                        "Bạn cần có **Thuốc Chuyển Đổi Con Đường** (mua trong `/shop` giá **5,000**) để đổi Con Đường!"
+                    )
+
+            # Lưu lại tiến độ của Con Đường hiện tại
+            conn.execute(
+                """
+                INSERT INTO user_pathway_progress (
+                    guild_id, user_id, pathway_id, sequence_num, digestion, materials, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(guild_id, user_id, pathway_id)
+                DO UPDATE SET sequence_num = excluded.sequence_num,
+                              digestion = excluded.digestion,
+                              materials = excluded.materials,
+                              updated_at = excluded.updated_at
+                """,
+                (gid, uid, cur_pid, int(row["sequence_num"]), int(row["digestion"]), int(row["materials"]), now),
+            )
+
+            # Khôi phục tiến độ của Con Đường đích (nếu chưa từng cày thì bắt đầu từ Danh Sách 9)
+            if saved_target is not None:
+                new_seq = int(saved_target["sequence_num"])
+                new_dig = int(saved_target["digestion"])
+                new_mat = int(saved_target["materials"])
+            else:
+                new_seq = 9
+                new_dig = 0
+                new_mat = 0
+                conn.execute(
+                    """
+                    INSERT INTO user_pathway_progress (
+                        guild_id, user_id, pathway_id, sequence_num, digestion, materials, updated_at
+                    ) VALUES (?, ?, ?, 9, 0, 0, ?)
+                    ON CONFLICT(guild_id, user_id, pathway_id) DO NOTHING
+                    """,
+                    (gid, uid, pdef.id, now),
                 )
 
-            stash.remove(pdef.id)
             conn.execute(
                 """
                 UPDATE user_pathways
-                SET pathway_id = ?, stash_json = ?, updated_at = ?
+                SET pathway_id = ?, sequence_num = ?, digestion = ?, materials = ?, stash_json = ?, updated_at = ?
                 WHERE guild_id = ? AND user_id = ?
                 """,
-                (pdef.id, json.dumps(stash, ensure_ascii=False), now, gid, uid),
+                (pdef.id, new_seq, new_dig, new_mat, json.dumps(stash, ensure_ascii=False), now, gid, uid),
             )
             updated = conn.execute(
                 "SELECT * FROM user_pathways WHERE guild_id = ? AND user_id = ?",
@@ -5781,8 +6391,21 @@ class EconomyDB:
             "old_pathway_id": cur_pid,
             "new_pathway_id": pdef.id,
             "sequence_num": int(updated["sequence_num"]),
+            "restored": saved_target is not None,
+            "free_switch": free_switch,
+            "consumed_potion": consumed_potion,
             "profile": self._format_pathway_row(updated),
         }
+
+    def get_saved_pathway_progress(self, guild_id: int | str, user_id: int | str) -> dict[str, int]:
+        """Trả về map {pathway_id: sequence_num} của tất cả Con Đường người chơi đã từng mở."""
+        gid, uid = str(guild_id), str(user_id)
+        with self._lock, self._connect(write=False) as conn:
+            rows = conn.execute(
+                "SELECT pathway_id, sequence_num FROM user_pathway_progress WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ).fetchall()
+        return {str(r["pathway_id"]): int(r["sequence_num"]) for r in rows}
 
     def advance_pathway(
         self,
@@ -5825,6 +6448,35 @@ class EconomyDB:
                     """,
                     (next_seq, materials - needed, now, gid, uid),
                 )
+                conn.execute(
+                    """
+                    INSERT INTO user_pathway_progress (
+                        guild_id, user_id, pathway_id, sequence_num, digestion, materials, updated_at
+                    ) VALUES (?, ?, ?, ?, 0, ?, ?)
+                    ON CONFLICT(guild_id, user_id, pathway_id)
+                    DO UPDATE SET sequence_num = excluded.sequence_num,
+                                  digestion = 0,
+                                  materials = excluded.materials,
+                                  updated_at = excluded.updated_at
+                    """,
+                    (gid, uid, pid, next_seq, materials - needed, now),
+                )
+                story_unlocks: list[dict[str, Any]] = []
+                if next_seq == 0 and config.is_feature_enabled("stories", True):
+                    story_cfg = self._story_cfg()
+                    u_tk = self._try_unlock_story_locked(conn, gid, uid, "thoi_khong_cua_than", 2, story_cfg, now)
+                    if u_tk is not None:
+                        story_unlocks.append(u_tk)
+                    # Kiểm tra Chân Vương Của Vạn Lối: đạt Danh Sách 0 của TẤT CẢ con đường
+                    seq0_rows = conn.execute(
+                        "SELECT pathway_id FROM user_pathway_progress WHERE guild_id = ? AND user_id = ? AND sequence_num = 0",
+                        (gid, uid),
+                    ).fetchall()
+                    seq0_ids = {str(r["pathway_id"]) for r in seq0_rows}
+                    if all(req_pid in seq0_ids for req_pid in PATHWAY_ORDER):
+                        u_cv = self._try_unlock_story_locked(conn, gid, uid, "chan_vuong_van_loi", 5, story_cfg, now)
+                        if u_cv is not None:
+                            story_unlocks.append(u_cv)
                 updated = conn.execute(
                     "SELECT * FROM user_pathways WHERE guild_id = ? AND user_id = ?",
                     (gid, uid),
@@ -5837,6 +6489,7 @@ class EconomyDB:
                     "old_seq": cur_seq,
                     "new_seq": next_seq,
                     "materials_spent": needed,
+                    "story_unlocks": story_unlocks,
                     "profile": self._format_pathway_row(updated),
                 }
 
@@ -5849,6 +6502,19 @@ class EconomyDB:
                 WHERE guild_id = ? AND user_id = ?
                 """,
                 (new_dig, new_mat, now, gid, uid),
+            )
+            conn.execute(
+                """
+                INSERT INTO user_pathway_progress (
+                    guild_id, user_id, pathway_id, sequence_num, digestion, materials, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(guild_id, user_id, pathway_id)
+                DO UPDATE SET sequence_num = excluded.sequence_num,
+                              digestion = excluded.digestion,
+                              materials = excluded.materials,
+                              updated_at = excluded.updated_at
+                """,
+                (gid, uid, pid, cur_seq, new_dig, new_mat, now),
             )
             updated = conn.execute(
                 "SELECT * FROM user_pathways WHERE guild_id = ? AND user_id = ?",
@@ -6186,8 +6852,11 @@ class EconomyDB:
         old_lv = int(pet_row["level"])
         if old_lv >= 10:
             return None
+        pw_effects = self._get_effective_pathway_effects_locked(conn, gid, uid)
+        pet_exp_pct = max(0.0, float(pw_effects.get("pet_exp_bonus_pct", 0.0)))
+        eff_gain = max(1, int(round(int(exp_gain) * (1.0 + pet_exp_pct / 100.0))))
         lv = old_lv
-        exp = int(pet_row["exp"]) + int(exp_gain)
+        exp = int(pet_row["exp"]) + eff_gain
         while lv < 10 and exp >= PET_EXP_PER_LEVEL.get(lv, 9999):
             exp -= PET_EXP_PER_LEVEL[lv]
             lv += 1

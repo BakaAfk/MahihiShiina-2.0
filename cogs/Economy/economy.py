@@ -13,6 +13,7 @@ from disnake.ext import commands
 import config
 from cogs.Economy.stories import announce_story_unlocks
 from utils.audit_logger import emit_log
+from utils.destiny_data import compute_work_payout
 from utils.economy_db import (
     CooldownError,
     EconomyError,
@@ -427,6 +428,28 @@ class StealIdAliasQuizView(disnake.ui.View):
             rate_pct = int(self.cccd_cfg.get("pawn_pct", 10))
             redeem_pct = int(self.cccd_cfg.get("redeem_pct", 120))
             due_seconds = int(self.cccd_cfg.get("due_seconds", 7200))
+            cult_on = config.is_feature_enabled("cultivation", True)
+            thief_mods = (
+                await asyncio.to_thread(self.cog.db.get_destiny_modifiers, self.guild_id, self.thief.id)
+                if cult_on
+                else {}
+            )
+            target_mods = (
+                await asyncio.to_thread(self.cog.db.get_destiny_modifiers, self.guild_id, self.target.id)
+                if cult_on
+                else {}
+            )
+            iron_stacks = (
+                await asyncio.to_thread(self.cog.db.get_iron_shoe_stacks, self.guild_id, self.thief.id)
+                if cult_on and thief_mods.get("has_iron_shoe_dancer")
+                else 0
+            )
+            eff_cd = command_cooldown_seconds("id steal", thief_mods, iron_shoe_stacks=iron_stacks)
+            pw_effects = await asyncio.to_thread(
+                self.cog.db.get_effective_pathway_effects, self.guild_id, self.thief.id
+            )
+            refund_chance = float(pw_effects.get("cd_stamina_refund_pct", 0.0))
+            refund_cd = refund_chance > 0 and (random.random() * 100.0) < refund_chance
             try:
                 res = await asyncio.to_thread(
                     self.cog.db.attempt_steal_cccd,
@@ -436,11 +459,15 @@ class StealIdAliasQuizView(disnake.ui.View):
                     guessed_correctly=guessed_correctly,
                     success_chance=float(self.cccd_cfg.get("steal_success_chance", 0.30)),
                     shield_block_chance=float(self.cccd_cfg.get("cccd_shield_block_chance", 0.70)),
-                    cooldown_sec=int(self.cccd_cfg.get("steal_cooldown_sec", 7200)),
+                    cooldown_sec=eff_cd,
                     rate_pct=rate_pct,
                     redeem_pct=redeem_pct,
                     due_seconds=due_seconds,
                     min_payout=int(self.cccd_cfg.get("min_payout", 10)),
+                    payout_bonus_pct=int(thief_mods.get("id_steal_payout_pct", 0)) if cult_on else 0,
+                    target_refund_pct=int(target_mods.get("rob_refund_pct", 0)) if cult_on else 0,
+                    refund_cd=refund_cd,
+                    iron_shoe_increment=bool(cult_on and thief_mods.get("has_iron_shoe_dancer")),
                 )
             except EconomyError as exc:
                 await interaction.response.edit_message(
@@ -873,26 +900,54 @@ class EconomyCommands(commands.Cog):
             else {}
         )
         pathway_prof = await asyncio.to_thread(self.db.get_pathway_profile, inter.guild.id, inter.author.id)
+        pw_effects = await asyncio.to_thread(self.db.get_effective_pathway_effects, inter.guild.id, inter.author.id)
         pet_bonuses = await asyncio.to_thread(self.db.get_pet_bonuses, inter.guild.id, inter.author.id)
-        seq_info = pathway_prof["seq_info"]
+        wallet_now = await asyncio.to_thread(self.db.get_wallet, inter.guild.id, inter.author.id)
         jdef = get_job_def(pathway_prof["job_id"])
+
+        iron_stacks = (
+            await asyncio.to_thread(self.db.get_iron_shoe_stacks, inter.guild.id, inter.author.id)
+            if cult_on and mods.get("has_iron_shoe_dancer")
+            else 0
+        )
+        shared_partners = (
+            await asyncio.to_thread(self.db.get_shared_blessing_partners, inter.guild.id, inter.author.id)
+            if cult_on and mods.get("has_shared_blessing")
+            else []
+        )
 
         w_min = int(eco_cfg.get("work_min", 80))
         w_max = int(eco_cfg.get("work_max", 180))
         cd_red = int(mods.get("work_cd_reduce_pct", 0)) if cult_on else 0
         story_cd_min = int(story_mods.get("work_cd_reduce_min", 0)) if stories_on else 0
-        cd = command_cooldown_seconds("work", mods, story_mods=story_mods if stories_on else None)
-        raw_reward = random.randint(min(w_min, w_max), max(w_min, w_max))
-        w_pct = (
-            int(mods.get("work_reward_pct", 0))
-            + int(seq_info.get("work_bonus_pct", 0))
-            + int(pet_bonuses.get("pet_work_pct", 0))
+        cd = command_cooldown_seconds(
+            "work",
+            mods,
+            story_mods=story_mods if stories_on else None,
+            iron_shoe_stacks=iron_stacks,
         )
-        reward = max(1, int(round(raw_reward * (1.0 + w_pct / 100.0))))
+        raw_reward = random.randint(min(w_min, w_max), max(w_min, w_max))
         story_work_pct = int(story_mods.get("work_reward_pct", 0)) if stories_on else 0
-        if story_work_pct > 0:
-            reward = max(1, int(round(reward * (1.0 + story_work_pct / 100.0))))
+        tier3_work_pct = int(story_mods.get("tier3_work_pct", 0)) if stories_on else 0
+        payout_info = compute_work_payout(
+            raw_reward,
+            destiny_mods=mods if cult_on else {},
+            pathway_work_pct=int(pw_effects.get("work_bonus_pct", 0)),
+            pet_work_pct=int(pet_bonuses.get("pet_work_pct", 0)),
+            story_work_pct=story_work_pct,
+            tier_unknown_work_pct=tier3_work_pct,
+            story_amp_pct=float(pw_effects.get("story_amp_pct", 0.0)),
+            iron_shoe_stack_pct=iron_stacks,
+            wallet_cash=int(wallet_now.get("balance", 0)),
+        )
+        reward = int(payout_info["total"])
         job = random.choice(jdef.work_scenarios) if jdef is not None else random.choice(WORK_SCENARIOS)
+
+        # Quá Tải Động Cơ: 20% xác suất cooldown lần kế tiếp tăng lên 3 giờ
+        overload_triggered = bool(cult_on and mods.get("has_engine_overload") and random.random() < 0.20)
+        # Con Đường Chung Mạt: tỉ lệ hoàn cooldown /work
+        refund_chance = float(pw_effects.get("cd_stamina_refund_pct", 0.0))
+        refund_cd = refund_chance > 0 and (random.random() * 100.0) < refund_chance
 
         try:
             res = await asyncio.to_thread(
@@ -903,6 +958,10 @@ class EconomyCommands(commands.Cog):
                 cooldown_sec=cd,
                 job_title=job,
                 raw_reward=raw_reward,
+                overload_triggered=overload_triggered,
+                refund_cd=refund_cd,
+                iron_shoe_increment=bool(cult_on and mods.get("has_iron_shoe_dancer")),
+                shared_partner_ids=shared_partners,
             )
         except CooldownError as exc:
             cd_parts: list[str] = []
@@ -925,13 +984,13 @@ class EconomyCommands(commands.Cog):
             self.db.process_work_pathway_tick,
             inter.guild.id,
             inter.author.id,
-            lotm_drop_chance=float(pathway_cfg.get("lotm_drop_chance", 0.15)),
-            special_drop_chance=float(pathway_cfg.get("special_drop_chance", 0.10)),
-            affinity_drop_bonus=float(pathway_cfg.get("affinity_drop_bonus", 0.02)),
-            beyonder_lotm_drop_chance=float(pathway_cfg.get("beyonder_lotm_drop_chance", 0.05)),
-            beyonder_special_drop_chance=float(pathway_cfg.get("beyonder_special_drop_chance", 0.03)),
-            beyonder_affinity_bonus=float(pathway_cfg.get("beyonder_affinity_bonus", 0.01)),
-            potion_pity_max=int(pathway_cfg.get("potion_pity_works", 80)),
+            lotm_drop_chance=float(pathway_cfg.get("lotm_drop_chance", 0.03)),
+            special_drop_chance=float(pathway_cfg.get("special_drop_chance", 0.02)),
+            affinity_drop_bonus=float(pathway_cfg.get("affinity_drop_bonus", 0.004)),
+            beyonder_lotm_drop_chance=float(pathway_cfg.get("beyonder_lotm_drop_chance", 0.01)),
+            beyonder_special_drop_chance=float(pathway_cfg.get("beyonder_special_drop_chance", 0.006)),
+            beyonder_affinity_bonus=float(pathway_cfg.get("beyonder_affinity_bonus", 0.002)),
+            potion_pity_max=int(pathway_cfg.get("potion_pity_works", 200)),
             digestion_chance=float(pathway_cfg.get("digestion_chance", DIGESTION_TRIGGER_CHANCE)),
             digestion_gain_min=int(pathway_cfg.get("digestion_gain_min", 20)),
             digestion_gain_max=int(pathway_cfg.get("digestion_gain_max", 30)),
@@ -958,10 +1017,19 @@ class EconomyCommands(commands.Cog):
             else ""
         )
         story_note = (
-            f"\nHiệu ứng Câu Chuyện: **+{story_work_pct}%** thưởng `/work`."
-            if story_work_pct > 0
+            f"\nHiệu ứng Câu Chuyện: **+{payout_info['story_pct']:.0f}%** thưởng `/work`."
+            if payout_info["story_pct"] > 0
             else ""
         )
+        if payout_info["tier3_pct"] > 0:
+            story_note += f"\nDiệt Thế Chấn Động (Bậc 3): **+{payout_info['tier3_pct']:.0f}%**."
+        if res.get("cd_refunded"):
+            story_note += "\n**Con Đường Chung Mạt:** Hoàn toàn bộ thời gian hồi lệnh `/work`!"
+        elif res.get("overload_triggered"):
+            story_note += "\n**Quá Tải Động Cơ:** Hồi chiêu `/work` lần tới tăng lên **3 giờ**!"
+        if res.get("shared_payouts"):
+            mentions = ", ".join(f"<@{p['user_id']}>" for p in res["shared_payouts"])
+            story_note += f"\n**Có Phúc Cùng Hưởng:** Chia đều `{fmt_coins(res['gross_reward'])}` cùng {mentions}."
         job_tip = "\n*Mẹo: Dùng `/pathway job` để chọn nghề nghiệp của riêng bạn.*" if jdef is None else ""
 
         embed = success_embed(
@@ -1088,9 +1156,15 @@ class EconomyCommands(commands.Cog):
             await send_error(inter, str(exc))
             return
 
+        extra_notes = []
+        if updated.get("interest_earned", 0) > 0:
+            extra_notes.append(f"Lãi **Kỳ Quan Thứ 8**: **+{fmt_coins(updated['interest_earned'])}**")
+        if updated.get("excess_refunded", 0) > 0:
+            extra_notes.append(f"Hoàn về ví phần vượt trần lãi: **{fmt_coins(updated['excess_refunded'])}**")
+        extra_str = ("\n" + "\n".join(extra_notes)) if extra_notes else ""
         embed = success_embed(
             "Đã gửi vào Ngân hàng",
-            f"Đã chuyển **{fmt_coins(parsed)}** vào tài khoản ngân hàng an toàn.",
+            f"Đã chuyển **{fmt_coins(parsed)}** vào tài khoản ngân hàng an toàn.{extra_str}",
             requester=inter.author,
         )
         pct_hint = f" ({rules['eff_pct']}% tổng TS)" if rules["eff_pct"] > 0 else ""
@@ -1241,13 +1315,22 @@ class EconomyCommands(commands.Cog):
 
         cult_on = config.is_feature_enabled("cultivation", True)
         robber_mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, inter.author.id) if cult_on else {}
+        if cult_on and robber_mods.get("forbid_rob_and_steal"):
+            await send_error(inter, "Bạn sở hữu **Công Dân Mẫu Mực** nên không thể sử dụng `/rob` hoặc `/id steal`.")
+            return
         target_mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, member.id) if cult_on else {}
         rob_cd_red = 0
+        iron_stacks = 0
         if cult_on:
             chance = max(5, min(85, chance + int(robber_mods.get("rob_chance_bonus", 0)) + int(target_mods.get("rob_vulnerability_bonus", 0))))
             fine_pct = max(5, min(80, fine_pct + int(robber_mods.get("rob_fine_delta_pct", 0))))
             rob_cd_red = int(robber_mods.get("rob_cd_reduce_pct", 0))
-        cd = command_cooldown_seconds("rob", robber_mods)
+            if robber_mods.get("has_iron_shoe_dancer"):
+                iron_stacks = await asyncio.to_thread(self.db.get_iron_shoe_stacks, inter.guild.id, inter.author.id)
+        cd = command_cooldown_seconds("rob", robber_mods, iron_shoe_stacks=iron_stacks)
+        pw_effects = await asyncio.to_thread(self.db.get_effective_pathway_effects, inter.guild.id, inter.author.id)
+        refund_chance = float(pw_effects.get("cd_stamina_refund_pct", 0.0))
+        refund_cd = refund_chance > 0 and (random.random() * 100.0) < refund_chance
 
         # Check rob_charm (+20% chance) only when not on cooldown & target eligible
         charm_used = False
@@ -1279,6 +1362,11 @@ class EconomyCommands(commands.Cog):
                 min_target_wallet=min_wallet,
                 cooldown_sec=cd,
                 shield_block_chance=rob_shield_block_chance,
+                rob_payout_pct=int(robber_mods.get("rob_payout_pct", 0)) if cult_on else 0,
+                target_refund_pct=int(target_mods.get("rob_refund_pct", 0)) if cult_on else 0,
+                target_counter_bonus_pct=int(target_mods.get("rob_counter_bonus_pct", 0)) if cult_on else 0,
+                refund_cd=refund_cd,
+                iron_shoe_increment=bool(cult_on and robber_mods.get("has_iron_shoe_dancer")),
             )
         except CooldownError as exc:
             cd_note = f" *(đã áp dụng Khí Vận -{rob_cd_red}%)*" if rob_cd_red > 0 else ""
@@ -1712,6 +1800,12 @@ class EconomyCommands(commands.Cog):
             await send_error(inter, "Không thể trộm CCCD của bot hoặc của chính bạn.")
             return
 
+        cult_on = config.is_feature_enabled("cultivation", True)
+        thief_mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, inter.author.id) if cult_on else {}
+        if cult_on and thief_mods.get("forbid_rob_and_steal"):
+            await send_error(inter, "Bạn sở hữu **Công Dân Mẫu Mực** nên không thể sử dụng `/rob` hoặc `/id steal`.")
+            return
+
         session_key = (inter.guild.id, inter.author.id)
         if session_key in self._active_steal_sessions:
             await send_error(inter, "Bạn đang có một lượt đoán biệt danh `/id steal` chưa hoàn thành.")
@@ -1723,13 +1817,19 @@ class EconomyCommands(commands.Cog):
         view: StealIdAliasQuizView | None = None
         try:
             cccd_cfg = config.get_setting("CCCD_CONFIG", {}) or {}
+            iron_stacks = (
+                await asyncio.to_thread(self.db.get_iron_shoe_stacks, inter.guild.id, inter.author.id)
+                if cult_on and thief_mods.get("has_iron_shoe_dancer")
+                else 0
+            )
+            eff_steal_cd = command_cooldown_seconds("id steal", thief_mods, iron_shoe_stacks=iron_stacks)
             try:
                 await asyncio.to_thread(
                     self.db.check_steal_cccd_ready,
                     inter.guild.id,
                     inter.author.id,
                     member.id,
-                    cooldown_sec=int(cccd_cfg.get("steal_cooldown_sec", 7200)),
+                    cooldown_sec=eff_steal_cd,
                     rate_pct=int(cccd_cfg.get("pawn_pct", 10)),
                     min_payout=int(cccd_cfg.get("min_payout", 10)),
                 )
@@ -1745,6 +1845,63 @@ class EconomyCommands(commands.Cog):
                 return
             except EconomyError as exc:
                 await send_error(inter, str(exc))
+                return
+
+            # Nhắm Mắt Chọn Bừa: bỏ qua bước đoán biệt danh, random 50% đúng / 50% sai ngay lập tức
+            if cult_on and thief_mods.get("has_blind_steal_guess"):
+                target_mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, member.id)
+                pw_effects = await asyncio.to_thread(
+                    self.db.get_effective_pathway_effects, inter.guild.id, inter.author.id
+                )
+                refund_chance = float(pw_effects.get("cd_stamina_refund_pct", 0.0))
+                refund_cd = refund_chance > 0 and (random.random() * 100.0) < refund_chance
+                guessed_ok = random.random() < 0.50
+                res = await asyncio.to_thread(
+                    self.db.attempt_steal_cccd,
+                    inter.guild.id,
+                    inter.author.id,
+                    member.id,
+                    guessed_correctly=guessed_ok,
+                    success_chance=float(cccd_cfg.get("steal_success_chance", 0.30)),
+                    shield_block_chance=float(cccd_cfg.get("cccd_shield_block_chance", 0.70)),
+                    cooldown_sec=eff_steal_cd,
+                    rate_pct=int(cccd_cfg.get("pawn_pct", 10)),
+                    redeem_pct=int(cccd_cfg.get("redeem_pct", 120)),
+                    due_seconds=int(cccd_cfg.get("due_seconds", 7200)),
+                    min_payout=int(cccd_cfg.get("min_payout", 10)),
+                    payout_bonus_pct=int(thief_mods.get("id_steal_payout_pct", 0)),
+                    target_refund_pct=int(target_mods.get("rob_refund_pct", 0)),
+                    refund_cd=refund_cd,
+                    iron_shoe_increment=bool(thief_mods.get("has_iron_shoe_dancer")),
+                )
+                if res.get("wrong_alias"):
+                    embed = warning_embed(
+                        "Nhắm Mắt Chọn Bừa — Đoán sai (50/50)",
+                        f"{inter.author.mention} nhắm mắt chọn bừa và đoán sai biệt danh của {member.mention}. Thử lại <t:{res['next_steal_ts']}:R>.",
+                        requester=inter.author,
+                    )
+                elif res.get("blocked_by_shield"):
+                    embed = warning_embed(
+                        "Bị Bảo Vệ CCCD chặn đứng",
+                        f"{inter.author.mention} nhắm mắt đoán đúng nhưng bị **Bảo Vệ CCCD** của {member.mention} chặn lại. Thử lại <t:{res['next_steal_ts']}:R>.",
+                        requester=inter.author,
+                    )
+                elif not res.get("success"):
+                    embed = warning_embed(
+                        "Trộm CCCD thất bại",
+                        f"{inter.author.mention} nhắm mắt đoán đúng nhưng rút ví bị phát hiện. Thử lại <t:{res['next_steal_ts']}:R>.",
+                        requester=inter.author,
+                    )
+                else:
+                    embed = success_embed(
+                        "Nhắm Mắt Chọn Bừa — Trộm CCCD thành công",
+                        (
+                            f"{inter.author.mention} nhắm mắt đoán đúng và trộm CCCD của {member.mention} đem cắm nhà cái!\n"
+                            f"- Nhận **+{fmt_coins(res['borrowed_amount'])}** • {member.mention} cần chuộc **{fmt_coins(res['redeem_total'])}** trước <t:{res['due_ts']}:R>."
+                        ),
+                        requester=inter.author,
+                    )
+                await inter.response.send_message(embed=embed)
                 return
 
             quiz = await asyncio.to_thread(

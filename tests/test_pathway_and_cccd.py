@@ -33,9 +33,9 @@ from utils.pathway_data import (
 class TestPathwayDataAndMath(unittest.TestCase):
     def test_exact_custom_jobs_and_pathway_names(self):
         self.assertEqual(len(JOBS), 7)
-        self.assertEqual(len(PATHWAYS), 7)
+        self.assertEqual(len(PATHWAYS), 9)
         self.assertEqual(len(LOTM_PATHWAY_IDS), 4)
-        self.assertEqual(len(SPECIAL_PATHWAY_IDS), 3)
+        self.assertEqual(len(SPECIAL_PATHWAY_IDS), 5)
 
         # Verify exact user-specified job names
         job_names = {j.name for j in JOBS.values()}
@@ -67,17 +67,17 @@ class TestPathwayDataAndMath(unittest.TestCase):
         self.assertEqual(PATHWAYS["com_chuot"].sequence_name(0), "com chuot lao to")
 
     def test_drop_weights_and_beyonder_reduction(self):
-        # Mortal with cò đất: 15% LOTM + 10% Special + 2% affinity (phong_phap) = 27%
+        # Mortal with cò đất: 3% LOTM + 2% Special + 0.4% affinity (phong_phap) = 5.4%
         w_codat = compute_pathway_drop_weights("codat", is_beyonder=False)
-        self.assertAlmostEqual(sum(w_codat.values()), 0.27, places=6)
-        self.assertAlmostEqual(w_codat["phong_phap"], (0.10 / 3) + 0.02, places=6)
-        self.assertAlmostEqual(w_codat["thong_tri_vn"], 0.10 / 3, places=6)
-        self.assertAlmostEqual(w_codat["fool"], 0.15 / 4, places=6)
+        self.assertAlmostEqual(sum(w_codat.values()), 0.054, places=6)
+        self.assertAlmostEqual(w_codat["phong_phap"], (0.02 / 5) + 0.004, places=6)
+        self.assertAlmostEqual(w_codat["thong_tri_vn"], 0.02 / 5, places=6)
+        self.assertAlmostEqual(w_codat["fool"], 0.03 / 4, places=6)
 
         # Beyonder who already drank phong_phap: reduced rate and excludes current pathway
         w_bey = compute_pathway_drop_weights("codat", is_beyonder=True, current_pathway_id="phong_phap")
         self.assertNotIn("phong_phap", w_bey)
-        self.assertLess(sum(w_bey.values()), 0.10)
+        self.assertLess(sum(w_bey.values()), 0.05)
 
     def test_pity_guarantee_still_allows_off_banner(self):
         # Guaranteed drop always returns a PathwayDef, and across 100 rolls includes off-banner pathways
@@ -168,8 +168,14 @@ class TestPathwayAndCccdDB(unittest.TestCase):
 
         sw = self.db.switch_pathway_with_item(self.gid, uid, stashed_other)
         self.assertEqual(sw["new_pathway_id"], stashed_other)
-        # Must KEEP current Sequence 8!
-        self.assertEqual(sw["sequence_num"], 8)
+        # New Phase 1 rule: switching to a fresh pathway starts at Seq 9, and switching back restores Seq 8!
+        self.assertEqual(sw["sequence_num"], 9)
+        self.assertFalse(sw["restored"])
+        self.db.grant_inventory_by_effect(self.gid, uid, "pathway_switch", 1)
+        sw_back = self.db.switch_pathway_with_item(self.gid, uid, dropped_id)
+        self.assertEqual(sw_back["new_pathway_id"], dropped_id)
+        self.assertEqual(sw_back["sequence_num"], 8)
+        self.assertTrue(sw_back["restored"])
 
     def test_cccd_pawn_redeem_and_anh_tho_nu_garnishment(self):
         borrower, owner = 201, 202
