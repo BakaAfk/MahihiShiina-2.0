@@ -325,6 +325,8 @@ class Phase1PathBuffsTests(unittest.TestCase):
         self.assertAlmostEqual(total, 100.0, places=3)
 
     def test_pr12_p1_com_chuot_scales_all_pve_materials(self):
+        from pve.items import generate_item
+        from pve.forge import dismantle_yield
         from utils.pve_db import PveDB
         pve_db = PveDB(self.db)
         uid = 303
@@ -337,7 +339,63 @@ class Phase1PathBuffsTests(unittest.TestCase):
                 (str(self.gid), str(uid)),
             )
             self.assertEqual(pve_db._scale_pve_mat_locked(conn, str(self.gid), str(uid), 10), 15)
-            self.assertEqual(pve_db._scale_pve_mat_locked(conn, str(self.gid), str(uid), 4), 6)
+            # Auto-dismantle: per-item dust in dismantled list MUST match scaled total_dust & DB delta
+            conn.execute(
+                "UPDATE pve_characters SET settings_json = ? WHERE guild_id = ? AND user_id = ?",
+                ('{"auto_dismantle": "pham"}', str(self.gid), str(uid)),
+            )
+            char_row = pve_db._ensure_character_locked(conn, str(self.gid), str(uid), now)
+            before_lt = int(char_row["linh_tran"])
+            it1 = generate_item(ilv=10, rarity="pham", rng=random.Random(1), now_ts=now)
+            it2 = generate_item(ilv=10, rarity="pham", rng=random.Random(2), now_ts=now)
+            base_d1, _ = dismantle_yield(it1, refund_stones=False)
+            base_d2, _ = dismantle_yield(it2, refund_stones=False)
+            _, dism, auto_dust = pve_db._store_or_autodismantle_items_locked(
+                conn, str(self.gid), str(uid), char_row, [it1, it2], now
+            )
+            self.assertEqual(sum(d for _, d, _ in dism), auto_dust)
+            self.assertEqual(auto_dust, int(round(base_d1 * 1.5)) + int(round(base_d2 * 1.5)))
+            after_lt = int(
+                conn.execute(
+                    "SELECT linh_tran FROM pve_characters WHERE guild_id = ? AND user_id = ?",
+                    (str(self.gid), str(uid)),
+                ).fetchone()["linh_tran"]
+            )
+            self.assertEqual(after_lt - before_lt, auto_dust)
+
+        # Manual dismantle: scales dust (+50%), does NOT scale refunded enhancement stones
+        it3 = generate_item(ilv=10, rarity="luc", rng=random.Random(3), now_ts=now)
+        it3["enhance_level"] = 5
+        raw_d3, raw_s3 = dismantle_yield(it3)
+        with self.db._lock, self.db._connect(write=True) as conn:
+            pve_db._insert_item_locked(conn, str(self.gid), str(uid), it3, now)
+        man_res = pve_db.dismantle_items(self.gid, uid, item_id_or_prefix=it3["id"])
+        self.assertEqual(man_res["dust_gained"], int(round(raw_d3 * 1.5)))
+        self.assertEqual(man_res["stones_refunded"], raw_s3)
+
+        # Cache invalidation on pathway switch (P3)
+        self.db.save_innate_destinies(
+            self.gid,
+            uid,
+            [
+                (0, "co_than_chi_khi", "red", False),
+                (1, "tu_bao_bon", "red", False),
+                (2, "thien_do_anh_tai", "red", False),
+            ],
+        )
+        # Prime cache while on com_chuot (story_amp = 0 -> tai_loc_qua_lon = +20%)
+        mods_before = self.db.get_destiny_modifiers(self.gid, uid)
+        self.db.seed_default_shop_items(self.gid)
+        self.db.grant_inventory_by_effect(self.gid, uid, "pathway_switch", 1)
+        with self.db._lock, self.db._connect(write=True) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO user_pathway_progress (guild_id, user_id, pathway_id, sequence_num, digestion, materials, updated_at) VALUES (?, ?, 'oldest_dream', 0, 0, 0, ?)",
+                (str(self.gid), str(uid), now),
+            )
+        self.db.switch_pathway_with_item(self.gid, uid, "oldest_dream")
+        # Immediately after switch (within 20s TTL), _mod_cache MUST be invalidated and reflect +35% Story amp
+        mods_after = self.db.get_destiny_modifiers(self.gid, uid)
+        self.assertGreater(mods_after["daily_reward_pct"], mods_before["daily_reward_pct"])
 
     def test_pr12_p1_oldest_dream_amplifies_all_story_modifiers(self):
         uid = 304

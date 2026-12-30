@@ -1980,6 +1980,7 @@ class EconomyDB:
                 """,
                 (tier, now, gid, uid, story_id),
             )
+        self._invalidate_mod_cache(gid, uid)
 
         return {
             "story_id": story_id,
@@ -6293,6 +6294,7 @@ class EconomyDB:
                 "SELECT * FROM user_pathways WHERE guild_id = ? AND user_id = ?",
                 (gid, uid),
             ).fetchone()
+        self._invalidate_mod_cache(gid, uid)
         return {"pathway_id": pdef.id, "profile": self._format_pathway_row(updated)}
 
     def switch_pathway_with_item(
@@ -6384,6 +6386,7 @@ class EconomyDB:
                 "SELECT * FROM user_pathways WHERE guild_id = ? AND user_id = ?",
                 (gid, uid),
             ).fetchone()
+        self._invalidate_mod_cache(gid, uid)
         return {
             "old_pathway_id": cur_pid,
             "new_pathway_id": pdef.id,
@@ -6478,6 +6481,7 @@ class EconomyDB:
                     "SELECT * FROM user_pathways WHERE guild_id = ? AND user_id = ?",
                     (gid, uid),
                 ).fetchone()
+                self._invalidate_mod_cache(gid, uid)
                 return {
                     "success": True,
                     "lost_control": False,

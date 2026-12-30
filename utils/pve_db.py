@@ -852,10 +852,12 @@ class PveDB:
             is_high_rare = is_special or str(it["rarity"]) in ("cam", "do")
             if not is_special and auto_max_idx >= 0 and r_idx <= auto_max_idx:
                 dust, _ = dismantle_yield(it, refund_stones=False)
+                dust = self._scale_pve_mat_locked(conn, gid, uid, dust)
                 total_dust += dust
                 dismantled.append((it, dust, "auto_setting"))
             elif cur_count >= inv_cap and not (allow_rare_overcap and is_high_rare):
                 dust, _ = dismantle_yield(it, refund_stones=False)
+                dust = self._scale_pve_mat_locked(conn, gid, uid, dust)
                 total_dust += dust
                 dismantled.append((it, dust, "inventory_full"))
             else:
@@ -864,7 +866,6 @@ class PveDB:
                 kept.append(it)
 
         if total_dust > 0:
-            total_dust = self._scale_pve_mat_locked(conn, gid, uid, total_dust)
             conn.execute(
                 "UPDATE pve_characters SET linh_tran = linh_tran + ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
                 (total_dust, now, gid, uid),
@@ -1676,6 +1677,8 @@ class PveDB:
             total_stones = 0
             for it in targets:
                 d, s = dismantle_yield(it)
+                # Chỉ nhân Linh Trần theo Con Đường Cơm Chuột, KHÔNG nhân Huyền Thiết hoàn trả từ cường hóa
+                d = self._scale_pve_mat_locked(conn, gid, uid, d)
                 total_dust += d
                 total_stones += s
                 conn.execute("DELETE FROM pve_items WHERE id = ?", (it["id"],))
@@ -4486,10 +4489,10 @@ class PveDB:
                         "sc_gained": final_sc,
                         "balance_after": bal_after,
                         "tuvi_gained": final_tuvi,
-                        "huyen_thiet": int(rw["huyen_thiet"]),
-                        "linh_tran": int(rw["linh_tran"]),
+                        "huyen_thiet": coop_stones,
+                        "linh_tran": coop_dust,
                         "cong_hien": int(rw["cong_hien"]),
-                        "linh_van_thach": int(rw["linh_van_thach"]),
+                        "linh_van_thach": coop_runes,
                         "manh_thien_dao": int(rw["manh_thien_dao"]),
                         "items": kept_items,
                         "auto_dismantled": len(dismantled_items),
@@ -4994,6 +4997,7 @@ class PveDB:
                 allow_rare_overcap=True,
             )
 
+            total_stones = self._scale_pve_mat_locked(conn, gid, uid, total_stones)
             conn.execute(
                 """
                 UPDATE pve_characters
