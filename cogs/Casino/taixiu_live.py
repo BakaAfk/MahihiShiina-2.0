@@ -499,6 +499,11 @@ class TaiXiuLive(commands.Cog):
 
         c_cfg = config.get_setting("CASINO_CONFIG", {}) or {}
         min_bet = int(c_cfg.get("min_bet", 10))
+        if config.is_feature_enabled("cultivation", True) and interaction.guild is not None:
+            mods = get_economy_db().get_destiny_modifiers(interaction.guild.id, interaction.author.id)
+            min_floor = int(mods.get("casino_min_bet_floor", 0) or 0)
+            if min_floor > min_bet:
+                min_bet = min_floor
         max_bet = int(c_cfg.get("pvp_max_bet", 250000) if is_pvp else c_cfg.get("max_bet", 50000))
         if bet_amt < min_bet:
             await interaction.response.send_message(

@@ -227,6 +227,12 @@ def check_casino_allowed(
         return None
 
     min_bet = int(c_cfg.get("min_bet", 10))
+    if config.is_feature_enabled("cultivation", True) and inter.guild is not None:
+        from utils.economy_db import get_economy_db
+        mods = get_economy_db().get_destiny_modifiers(inter.guild.id, inter.author.id)
+        min_floor = int(mods.get("casino_min_bet_floor", 0) or 0)
+        if min_floor > min_bet:
+            min_bet = min_floor
     max_bet = int(c_cfg.get("pvp_max_bet", 250000) if mode == "pvp" else c_cfg.get("max_bet", 50000))
     if bet < min_bet:
         return f"Mức cược tối thiểu là **{fmt_coins(min_bet)}**."

@@ -131,7 +131,10 @@ class TestCompanionPetsAndStoryV1Migration(unittest.TestCase):
         self.assertNotIn("grade", cols)
 
         prof = migrated_db.get_user_story_profile(1001, 888)
-        self.assertEqual(set(prof["unlocked"].keys()), set(STORY_ORDER))
+        self.assertEqual(
+            set(prof["unlocked"].keys()),
+            {"sages_eye", "industrial_revolution", "absolute_strength", "mystic_punch", "lie_eater"},
+        )
         self.assertEqual(prof["unlocked"]["sages_eye"]["tier"], 4)
         self.assertEqual(prof["unlocked"]["absolute_strength"]["tier"], 4)
         self.assertEqual(prof["unlocked"]["lie_eater"]["tier"], 2)
@@ -231,7 +234,7 @@ class TestCompanionPetsAndStoryV1Migration(unittest.TestCase):
     # Live Companion Pet archetypes + Story v1 coexistence
     # ------------------------------------------------------------------
     def test_all_four_pet_archetypes_live_mechanics_with_story_v1(self):
-        self.assertEqual(len(STORY_ORDER), 5)
+        self.assertEqual(len(STORY_ORDER), 9)
         self.assertEqual(set(STORY_DEFS.keys()), set(STORY_ORDER))
         self.assertTrue(all(p.archetype != "boss" for p in PET_DEFS.values()))
         self.assertEqual(sum(1 for p in PET_DEFS.values() if p.archetype == "protector"), 5)

@@ -194,6 +194,10 @@ class TestStoryConfigAndAdminParity(_StoryBaseTestCase):
                 "absolute_strength",
                 "mystic_punch",
                 "lie_eater",
+                "tai_loc_qua_lon",
+                "thoi_khong_cua_than",
+                "diet_the_chan_dong",
+                "chan_vuong_van_loi",
             ],
         )
         self.assertEqual(set(STORY_DEFS.keys()), set(STORY_ORDER))
@@ -979,11 +983,11 @@ class TestStoryCogsAndIntegrations(_StoryBaseTestCase):
         self.db.credit(self.gid, member.id, 3000)
         self.db.perform_breakthrough(self.gid, member.id, "than_hanh_bach_bien")
 
-        # Give Pathway Seq 9 (+5% work)
+        # Give Pathway Seq 9 (+5% work via phong_phap)
         self.db.set_mundane_job(self.gid, member.id, "codat")
         with self.db._lock, self.db._connect(write=True) as conn:
             conn.execute(
-                "UPDATE user_pathways SET pathway_id = 'fool', sequence_num = 9 WHERE guild_id = ? AND user_id = ?",
+                "UPDATE user_pathways SET pathway_id = 'phong_phap', sequence_num = 9 WHERE guild_id = ? AND user_id = ?",
                 (str(self.gid), str(member.id)),
             )
 

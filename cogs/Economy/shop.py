@@ -389,9 +389,11 @@ class ShopCommands(commands.Cog):
             return
 
         discount_pct = 0
+        wandering_merchant = False
         if config.is_feature_enabled("cultivation", True):
             mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, inter.author.id)
             discount_pct = int(mods.get("shop_discount_pct", 0))
+            wandering_merchant = bool(mods.get("has_wandering_merchant", False))
 
         try:
             purchase = await asyncio.to_thread(
@@ -401,6 +403,7 @@ class ShopCommands(commands.Cog):
                 item_id,
                 quantity=quantity,
                 discount_pct=discount_pct,
+                wandering_merchant_active=wandering_merchant,
             )
         except EconomyError as exc:
             await send_error(inter, str(exc))

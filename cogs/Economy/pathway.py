@@ -9,6 +9,7 @@ import disnake
 from disnake.ext import commands
 
 import config
+from cogs.Economy.stories import announce_story_unlocks
 from utils.economy_db import (
     EconomyError,
     get_economy_db,
@@ -143,18 +144,28 @@ class PotionSelectView(disnake.ui.View):
                     (
                         f"Bạn đã uống **{pdef.potion_item_name}** và bước vào **{pdef.name}**.\n\n"
                         f"- **Danh Sách hiện tại:** {s_info['sequence_label']} — **{s_info['sequence_name']}** (*{s_info['tier_label']}*)\n"
-                        f"- **Thưởng `/work`:** `+{s_info['work_bonus_pct']}%`\n"
+                        f"- **Hiệu ứng:** {s_info['effect_summary']}\n"
                         f"- Thông tin **Phi Phàm Nhân** đã xuất hiện trong `/balance`."
                     ),
                     requester=interaction.author,
                 )
             else:
+                cost_note = (
+                    "**Chân Vương Của Vạn Lối (Miễn phí chuyển đổi)**"
+                    if res.get("free_switch")
+                    else "**1x Thuốc Chuyển Đổi Con Đường**"
+                )
+                progress_note = (
+                    f"Khôi phục cấp đã lưu: **{s_info['sequence_label']}**"
+                    if res.get("restored")
+                    else f"Bắt đầu mới tại: **{s_info['sequence_label']}** *(cấp của Con Đường cũ đã được lưu lại)*"
+                )
                 embed = success_embed(
                     "Chuyển đổi Con Đường thành công",
                     (
-                        f"Bạn đã dùng **1x Thuốc Chuyển Đổi Con Đường** và chuyển sang **{pdef.name}**.\n\n"
-                        f"- **Giữ nguyên cấp:** {s_info['sequence_label']} — **{s_info['sequence_name']}** (*{s_info['tier_label']}*)\n"
-                        f"- **Thưởng `/work`:** `+{s_info['work_bonus_pct']}%`"
+                        f"Bạn đã dùng {cost_note} và chuyển sang **{pdef.name}**.\n\n"
+                        f"- **{progress_note}** — **{s_info['sequence_name']}** (*{s_info['tier_label']}*)\n"
+                        f"- **Hiệu ứng:** {s_info['effect_summary']}"
                     ),
                     requester=interaction.author,
                 )
@@ -204,7 +215,7 @@ class AdvanceConfirmView(disnake.ui.View):
                     f"Bạn đã vượt qua tiếng thì thầm điên loạn (tỉ lệ `{res['chance_pct']:.1f}%`) và tấn thăng.\n\n"
                     f"- **Con Đường:** **{pdef.name}**\n"
                     f"- **Danh Sách mới:** {s_info['sequence_label']} — **{s_info['sequence_name']}** (*{s_info['tier_label']}*)\n"
-                    f"- **Thưởng `/work` mới:** `+{s_info['work_bonus_pct']}%`"
+                    f"- **Hiệu ứng mới:** {s_info['effect_summary']}"
                 ),
                 requester=interaction.author,
             )
@@ -220,6 +231,16 @@ class AdvanceConfirmView(disnake.ui.View):
                 requester=interaction.author,
             )
         await interaction.response.edit_message(embed=embed, view=self)
+        story_unlocks = res.get("story_unlocks") or []
+        if res["success"] and story_unlocks and config.is_feature_enabled("stories", True):
+            await announce_story_unlocks(
+                None,
+                interaction.channel,
+                self.guild_id,
+                interaction.author,
+                story_unlocks,
+                source="pathway_advance",
+            )
 
     @disnake.ui.button(label="Hủy", style=disnake.ButtonStyle.secondary)
     async def cancel_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
@@ -322,7 +343,7 @@ class PathwayCommands(commands.Cog):
                 value=(
                     f"**{pdef.name}**\n"
                     f"**{s_info['sequence_label']}** — **{s_info['sequence_name']}**\n"
-                    f"Cấp bậc: *{s_info['tier_label']}* • Thưởng `/work`: **`+{s_info['work_bonus_pct']}%`**"
+                    f"Cấp bậc: *{s_info['tier_label']}* • Hiệu ứng: **{s_info['effect_summary']}**"
                 ),
                 inline=False,
             )
@@ -459,7 +480,11 @@ class PathwayCommands(commands.Cog):
             )
             return
 
+        saved_progress = await asyncio.to_thread(self.db.get_saved_pathway_progress, inter.guild.id, inter.author.id)
         other_potions = [pid for pid in prof["stash"] if pid != s_info["pathway_id"]]
+        for saved_pid in saved_progress:
+            if saved_pid != s_info["pathway_id"] and saved_pid not in other_potions:
+                other_potions.append(saved_pid)
         if not other_potions:
             await inter.response.send_message(
                 embed=warning_embed(
@@ -475,8 +500,8 @@ class PathwayCommands(commands.Cog):
             title="Chuyển Đổi Con Đường",
             description=(
                 f"Con Đường hiện tại: **{s_info['pathway_name']}** (**{s_info['sequence_label']}**)\n\n"
-                "Chọn Con Đường mới trong kho bên dưới để chuyển đổi (tiêu hao **1x Thuốc Chuyển Đổi Con Đường** mua giá `5,000` ở `/shop`, "
-                "**giữ nguyên cấp Danh Sách hiện tại**):"
+                "Chọn Con Đường mới bên dưới để chuyển đổi (tiêu hao **1x Thuốc Chuyển Đổi Con Đường** mua giá `5,000` ở `/shop`, "
+                "**cấp Danh Sách của từng Con Đường được lưu riêng**):"
             ),
             color=Theme.VOICE,
             requester=inter.author,
