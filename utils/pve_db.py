@@ -864,6 +864,7 @@ class PveDB:
                 kept.append(it)
 
         if total_dust > 0:
+            total_dust = self._scale_pve_mat_locked(conn, gid, uid, total_dust)
             conn.execute(
                 "UPDATE pve_characters SET linh_tran = linh_tran + ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
                 (total_dust, now, gid, uid),
@@ -2137,6 +2138,17 @@ class PveDB:
     # HUNT (/pve sanyeu)
     # =========================================================================
 
+    def _scale_pve_mat_locked(self, conn: sqlite3.Connection, gid: str, uid: str, amount: int) -> int:
+        """Nhân sản lượng nguyên liệu PvE (Linh Trần, Huyền Thiết, Linh Văn Thạch) theo Con Đường Cơm Chuột."""
+        val = int(amount or 0)
+        if val <= 0:
+            return 0
+        pw_effects = self.eco_db._get_effective_pathway_effects_locked(conn, gid, uid)
+        mat_bonus_pct = max(0.0, float(pw_effects.get("pve_material_bonus_pct", 0.0)))
+        if mat_bonus_pct <= 0.0:
+            return val
+        return max(val, int(round(val * (1.0 + mat_bonus_pct / 100.0))))
+
     def execute_hunt_batch(
         self,
         guild_id: int | str,
@@ -2483,7 +2495,7 @@ class PveDB:
                     eff_seed,
                     b_state.player_turn,
                     b_state.status,
-                    boss_cost,
+                    actual_cost,
                     now,
                     now,
                 ),
@@ -2500,7 +2512,7 @@ class PveDB:
                     target_f,
                     eff_seed,
                     now,
-                    stamina_cost=boss_cost,
+                    stamina_cost=actual_cost,
                 )
 
             return {
@@ -2513,7 +2525,7 @@ class PveDB:
                 "seed": eff_seed,
                 "turn": b_state.player_turn,
                 "status": b_state.status,
-                "stamina_cost": boss_cost,
+                "stamina_cost": actual_cost,
                 "resumed": False,
                 "shop_dai_hoan_dan": dai_qty,
                 "auto_use_items": auto_use_items,
@@ -2542,7 +2554,7 @@ class PveDB:
     ) -> dict[str, Any]:
         """Chốt phần thưởng hoặc hoàn Linh Lực theo chi phí thực tế của phiên khi trận boss kết thúc."""
         char_row = self._ensure_character_locked(conn, gid, uid, now)
-        paid_cost = int(stamina_cost) if (stamina_cost is not None and int(stamina_cost) > 0) else _cfg_int("boss_cost", 20)
+        paid_cost = max(0, int(stamina_cost)) if stamina_cost is not None else _cfg_int("boss_cost", 20)
         refund_pct_int = _cfg_int("loss_stamina_refund_pct", 50)
 
         if state.status != "won":
@@ -2609,6 +2621,7 @@ class PveDB:
             conn, gid, uid, char_row, loot.items, now
         )
 
+        boss_stones = self._scale_pve_mat_locked(conn, gid, uid, loot.huyen_thiet)
         conn.execute(
             """
             UPDATE pve_characters
@@ -2618,7 +2631,7 @@ class PveDB:
             WHERE guild_id = ? AND user_id = ?
             """,
             (
-                loot.huyen_thiet,
+                boss_stones,
                 loot.manh_thien_dao,
                 new_floor,
                 new_wins,
@@ -2640,7 +2653,7 @@ class PveDB:
             "sc_gained": final_sc,
             "balance_after": bal_after,
             "tuvi_gained": final_tuvi,
-            "stones_gained": loot.huyen_thiet,
+            "stones_gained": boss_stones,
             "shards_gained": loot.manh_thien_dao,
             "kept_items": kept_items,
             "auto_dismantled": dismantled_items,
@@ -2980,7 +2993,7 @@ class PveDB:
                     eff_seed,
                     b_state.player_turn,
                     b_state.status,
-                    abyss_cost,
+                    actual_cost,
                     now,
                     now,
                 ),
@@ -2998,7 +3011,7 @@ class PveDB:
                     season_id,
                     eff_seed,
                     now,
-                    stamina_cost=abyss_cost,
+                    stamina_cost=actual_cost,
                 )
 
             return {
@@ -3012,7 +3025,7 @@ class PveDB:
                 "seed": eff_seed,
                 "turn": b_state.player_turn,
                 "status": b_state.status,
-                "stamina_cost": abyss_cost,
+                "stamina_cost": actual_cost,
                 "resumed": False,
                 "shop_dai_hoan_dan": dai_qty,
                 "auto_use_items": auto_use_items,
@@ -3043,8 +3056,8 @@ class PveDB:
         """Chốt thưởng Tâm Ma Vực khi thắng hoặc hoàn Linh Lực khi thua/rút lui."""
         char_row = self._ensure_character_locked(conn, gid, uid, now)
         paid_cost = (
-            int(stamina_cost)
-            if (stamina_cost is not None and int(stamina_cost) > 0)
+            max(0, int(stamina_cost))
+            if stamina_cost is not None
             else get_abyss_stamina_cost()
         )
         refund_pct_int = _cfg_int("loss_stamina_refund_pct", 50)
@@ -3126,6 +3139,8 @@ class PveDB:
             allow_rare_overcap=True,
         )
 
+        abyss_stones = self._scale_pve_mat_locked(conn, gid, uid, int(loot["huyen_thiet"]))
+        abyss_runes = self._scale_pve_mat_locked(conn, gid, uid, int(loot["linh_van_thach"]))
         conn.execute(
             """
             UPDATE pve_characters
@@ -3138,8 +3153,8 @@ class PveDB:
             WHERE guild_id = ? AND user_id = ?
             """,
             (
-                int(loot["huyen_thiet"]),
-                int(loot["linh_van_thach"]),
+                abyss_stones,
+                abyss_runes,
                 int(loot["manh_thien_dao"]),
                 int(loot["cam_pity_after"]),
                 now,
@@ -3159,8 +3174,8 @@ class PveDB:
             "sc_gained": final_sc,
             "balance_after": bal_after,
             "tuvi_gained": final_tuvi,
-            "stones_gained": int(loot["huyen_thiet"]),
-            "linh_van_thach_gained": int(loot["linh_van_thach"]),
+            "stones_gained": abyss_stones,
+            "linh_van_thach_gained": abyss_runes,
             "shards_gained": int(loot["manh_thien_dao"]),
             "kept_items": kept_items,
             "auto_dismantled": dismantled_items,
@@ -4430,6 +4445,9 @@ class PveDB:
                     elif isinstance(titles.get(t_key), dict) and not titles[t_key].get("name"):
                         titles[t_key]["name"] = t_name
 
+                coop_stones = self._scale_pve_mat_locked(conn, gid, uid, int(rw["huyen_thiet"]))
+                coop_dust = self._scale_pve_mat_locked(conn, gid, uid, int(rw["linh_tran"]))
+                coop_runes = self._scale_pve_mat_locked(conn, gid, uid, int(rw["linh_van_thach"]))
                 conn.execute(
                     """
                     UPDATE pve_characters
@@ -4445,10 +4463,10 @@ class PveDB:
                     WHERE guild_id = ? AND user_id = ?
                     """,
                     (
-                        int(rw["huyen_thiet"]),
-                        int(rw["linh_tran"]),
+                        coop_stones,
+                        coop_dust,
                         int(rw["cong_hien"]),
-                        int(rw["linh_van_thach"]),
+                        coop_runes,
                         int(rw["manh_thien_dao"]),
                         int(rw["cam_pity_after"]),
                         json.dumps(titles, ensure_ascii=False),

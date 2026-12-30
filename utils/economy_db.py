@@ -1536,13 +1536,8 @@ class EconomyDB:
         codes = self._get_active_destiny_codes_locked(conn, gid, uid, now)
         innate_amp_pct = 0
         if config.is_feature_enabled("stories", True):
-            row = conn.execute(
-                "SELECT tier FROM user_stories WHERE guild_id = ? AND user_id = ? AND story_id = 'tai_loc_qua_lon'",
-                (gid, uid),
-            ).fetchone()
-            if row is not None:
-                t = int(row["tier"])
-                innate_amp_pct = 20 if t >= 2 else (10 if t >= 1 else 0)
+            s_mods = self._get_story_modifiers_locked(conn, gid, uid)
+            innate_amp_pct = int(s_mods.get("innate_amp_pct", 0) or 0)
         return compute_modifiers(codes, innate_amp_pct=innate_amp_pct)
 
     def _get_effective_pathway_effects_locked(
@@ -1899,7 +1894,9 @@ class EconomyDB:
         cfg: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         tiers = self._get_unlocked_story_tiers_locked(conn, gid, uid)
-        return compute_story_modifiers(tiers, cfg or self._story_cfg())
+        pw_effects = self._get_effective_pathway_effects_locked(conn, gid, uid)
+        story_amp = float(pw_effects.get("story_amp_pct", 0.0))
+        return compute_story_modifiers(tiers, cfg or self._story_cfg(), story_amp_pct=story_amp)
 
     def _ensure_story_progress_row_locked(
         self,
@@ -6587,6 +6584,7 @@ class EconomyDB:
                 "SELECT * FROM user_story_progress WHERE guild_id = ? AND user_id = ?",
                 (gid, uid),
             ).fetchone()
+            pw_effects = self._get_effective_pathway_effects_locked(conn, gid, uid)
 
         tiers_map: dict[str, int] = {}
         unlocked: dict[str, dict[str, Any]] = {}
@@ -6610,7 +6608,11 @@ class EconomyDB:
                 "updated_at": int(r["updated_at"]),
             }
 
-        modifiers = compute_story_modifiers(tiers_map, story_cfg)
+        modifiers = compute_story_modifiers(
+            tiers_map,
+            story_cfg,
+            story_amp_pct=float(pw_effects.get("story_amp_pct", 0.0)),
+        )
         daily_cap = max(0, int(modifiers.get("daily_casino_bonus_cap", 0)))
 
         if p_row is None:
@@ -7159,13 +7161,35 @@ class EconomyDB:
             tier_counts = {"common": 0, "rare": 0, "epic": 0, "legendary": 0, "mythic": 0}
             total_essence_gained = 0
 
+            # Con Đường Sai Lầm (Error): cộng thêm tỉ lệ Epic, Legendary, Mythic (trừ vào Common để tổng = 100%)
+            eff_pet_cfg = dict(pet_cfg)
+            pw_effects = self._get_effective_pathway_effects_locked(conn, gid, uid)
+            add_epic = max(0.0, float(pw_effects.get("pet_gacha_epic_add_pct", 0.0)))
+            add_leg = max(0.0, float(pw_effects.get("pet_gacha_leg_add_pct", 0.0)))
+            add_mythic = max(0.0, float(pw_effects.get("pet_gacha_mythic_add_pct", 0.0)))
+            total_added = add_epic + add_leg + add_mythic
+            if total_added > 0.0:
+                base_common = float(eff_pet_cfg.get("rate_common", 58.9))
+                base_rare = float(eff_pet_cfg.get("rate_rare", 30.0))
+                base_epic = float(eff_pet_cfg.get("rate_epic", 10.0))
+                base_leg = float(eff_pet_cfg.get("rate_legendary", 1.0))
+                base_mythic = float(eff_pet_cfg.get("rate_mythic", 0.1))
+                deduct_common = min(base_common, total_added)
+                rem_deduct = max(0.0, total_added - deduct_common)
+                deduct_rare = min(base_rare, rem_deduct)
+                eff_pet_cfg["rate_common"] = round(max(0.0, base_common - deduct_common), 4)
+                eff_pet_cfg["rate_rare"] = round(max(0.0, base_rare - deduct_rare), 4)
+                eff_pet_cfg["rate_epic"] = round(base_epic + add_epic, 4)
+                eff_pet_cfg["rate_legendary"] = round(base_leg + add_leg, 4)
+                eff_pet_cfg["rate_mythic"] = round(base_mythic + add_mythic, 4)
+
             for idx in range(int(count)):
                 min_rare = (int(count) == 10 and idx == 9 and tier_counts["common"] == 9)
                 tier = roll_single_pet_tier(
                     pity_epic=pity_e,
                     pity_legendary=pity_l,
                     pity_mythic=pity_m,
-                    cfg=pet_cfg,
+                    cfg=eff_pet_cfg,
                     min_rare=min_rare,
                     rng=r,
                 )

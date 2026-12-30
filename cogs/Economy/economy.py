@@ -537,15 +537,41 @@ class StealIdAliasQuizView(disnake.ui.View):
         self._resolved = True
         disable_all_buttons(self)
         try:
+            cult_on = config.is_feature_enabled("cultivation", True)
+            thief_mods = (
+                await asyncio.to_thread(self.cog.db.get_destiny_modifiers, self.guild_id, self.thief.id)
+                if cult_on
+                else {}
+            )
+            target_mods = (
+                await asyncio.to_thread(self.cog.db.get_destiny_modifiers, self.guild_id, self.target.id)
+                if cult_on
+                else {}
+            )
+            iron_stacks = (
+                await asyncio.to_thread(self.cog.db.get_iron_shoe_stacks, self.guild_id, self.thief.id)
+                if cult_on and thief_mods.get("has_iron_shoe_dancer")
+                else 0
+            )
+            eff_cd = command_cooldown_seconds("id steal", thief_mods, iron_shoe_stacks=iron_stacks)
+            pw_effects = await asyncio.to_thread(
+                self.cog.db.get_effective_pathway_effects, self.guild_id, self.thief.id
+            )
+            refund_chance = float(pw_effects.get("cd_stamina_refund_pct", 0.0))
+            refund_cd = refund_chance > 0 and (random.random() * 100.0) < refund_chance
             result = await asyncio.to_thread(
                 self.cog.db.attempt_steal_cccd,
                 self.guild_id,
                 self.thief.id,
                 self.target.id,
                 guessed_correctly=False,
-                cooldown_sec=int(self.cccd_cfg.get("steal_cooldown_sec", 7200)),
+                cooldown_sec=eff_cd,
                 rate_pct=int(self.cccd_cfg.get("pawn_pct", 10)),
                 min_payout=int(self.cccd_cfg.get("min_payout", 10)),
+                payout_bonus_pct=int(thief_mods.get("id_steal_payout_pct", 0)) if cult_on else 0,
+                target_refund_pct=int(target_mods.get("rob_refund_pct", 0)) if cult_on else 0,
+                refund_cd=refund_cd,
+                iron_shoe_increment=bool(cult_on and thief_mods.get("has_iron_shoe_dancer")),
             )
         except Exception:
             result = None
@@ -936,7 +962,7 @@ class EconomyCommands(commands.Cog):
             pet_work_pct=int(pet_bonuses.get("pet_work_pct", 0)),
             story_work_pct=story_work_pct,
             tier_unknown_work_pct=tier3_work_pct,
-            story_amp_pct=float(pw_effects.get("story_amp_pct", 0.0)),
+            story_amp_pct=0.0,  # Đã khuếch đại sẵn trong story_mods bởi Con Đường ■■
             iron_shoe_stack_pct=iron_stacks,
             wallet_cash=int(wallet_now.get("balance", 0)),
         )

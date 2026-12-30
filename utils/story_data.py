@@ -262,10 +262,13 @@ def format_story_effect(story_id: str, tier: int, cfg: dict[str, Any] | None = N
 def compute_story_modifiers(
     unlocked_tiers: dict[str, int],
     cfg: dict[str, Any] | None = None,
+    *,
+    story_amp_pct: float = 0.0,
 ) -> dict[str, Any]:
     """Compute aggregated Story modifiers from a user's unlocked {story_id: tier} map.
 
     Higher tiers strictly replace lower tiers within the same Story (never additive).
+    `story_amp_pct`: hệ số cường hóa toàn bộ hiệu ứng Câu Chuyện từ Con Đường ■■ (Oldest Dream).
     """
     clean_tiers: dict[str, int] = {}
     if unlocked_tiers:
@@ -281,6 +284,8 @@ def compute_story_modifiers(
     highest_tier = max(clean_tiers.values(), default=0)
     highest_tier_label = str(STORY_TIERS[highest_tier]["label"]) if highest_tier in STORY_TIERS else ""
     total_score = sum(int(STORY_TIERS[t]["score"]) for t in clean_tiers.values())
+
+    amp_mult = 1.0 + max(0.0, float(story_amp_pct)) / 100.0
 
     sages_t = clean_tiers.get("sages_eye", 0)
     pve_win_profit_pct = _cfg_int(cfg, f"pve_win_pct_t{sages_t}") if sages_t else 0
@@ -311,6 +316,23 @@ def compute_story_modifiers(
     has_all_paths_seq3 = clean_tiers.get("chan_vuong_van_loi", 0) >= 5
     free_pathway_switch = has_all_paths_seq3
 
+    if amp_mult > 1.0:
+        if pve_win_profit_pct > 0:
+            pve_win_profit_pct = int(round(pve_win_profit_pct * amp_mult))
+        if work_reward_pct > 0:
+            work_reward_pct = int(round(work_reward_pct * amp_mult))
+        if pve_cashback_pct > 0:
+            pve_cashback_pct = min(90, int(round(pve_cashback_pct * amp_mult)))
+        if work_cd_reduce_sec > 0:
+            work_cd_reduce_sec = int(round(work_cd_reduce_sec * amp_mult))
+            work_cd_reduce_min = int(round(work_cd_reduce_sec / 60.0))
+        if pve_save_chance_pct > 0:
+            pve_save_chance_pct = min(95, int(round(pve_save_chance_pct * amp_mult)))
+        if innate_amp_pct > 0:
+            innate_amp_pct = int(round(innate_amp_pct * amp_mult))
+        if tier3_work_pct > 0:
+            tier3_work_pct = int(round(tier3_work_pct * amp_mult))
+
     return {
         "pve_win_profit_pct": pve_win_profit_pct,
         "pve_win_cap": pve_win_cap,
@@ -327,6 +349,7 @@ def compute_story_modifiers(
         "tier3_work_pct": tier3_work_pct,
         "has_all_paths_seq3": has_all_paths_seq3,
         "free_pathway_switch": free_pathway_switch,
+        "story_amp_pct": round(float(story_amp_pct), 2),
         "highest_tier": highest_tier,
         "highest_tier_label": highest_tier_label,
         "total_score": total_score,
