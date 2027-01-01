@@ -45,7 +45,7 @@ Ghi các sự kiện quan trọng qua `emit_log()` trong [utils/audit_logger.py]
 - Không đưa công cụ dev (`ruff`, `ty`, `pre-commit`, `pytest`, `coverage`) hoặc thư viện nặng (`scikit-learn`, `pandas`, `scipy`) vào `requirements.txt`.
 - Kiểm tra quyền ở phía xử lý cho cả lệnh, nút tương tác và API. Với thao tác cá nhân, chỉ cho đúng người dùng xác nhận. Chặn nhận thưởng hoặc trừ tiền hai lần khi bấm lặp.
 - Trong async handler, đưa SQLite và HTTP đồng bộ sang `await asyncio.to_thread(...)` để tránh chặn Discord event loop. Dùng `defer()` trước tác vụ lâu và kiểm tra cả nhánh lỗi, hết hạn tương tác.
-- Đặt các cập nhật liên quan trong cùng transaction và `self._lock`. Nếu mở rộng `EconomyDB`, ưu tiên tách mixin theo miền nghiệp vụ (`utils/economy_mixins/` khi có) thay vì phình to [utils/economy_db.py](./utils/economy_db.py).
+- Đặt các cập nhật liên quan trong cùng transaction và `self._lock`. Nếu thêm phương thức cho `EconomyDB`, đặt đúng mixin miền nghiệp vụ trong [utils/economy_mixins/](./utils/economy_mixins/) thay vì dồn thêm vào [utils/economy_db.py](./utils/economy_db.py).
 - Khi đổi schema, kiểm thử trên cả DB mới và DB dùng schema thật từ `main`. Kiểm tra dữ liệu cũ, thao tác ghi mới và chạy migration lần hai. Ghi rõ cách sao lưu và phục hồi trong PR.
 
 ## 6. Chuẩn mã sạch (Clean Code) bắt buộc

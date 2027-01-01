@@ -76,7 +76,8 @@ bot sech ver 2.0/
 │
 ├── utils/                       # Module dùng chung
 │   ├── activity_db.py           # SQLite store cho Dashboard & Yearly Recap (chỉ lưu số liệu tổng hợp)
-│   ├── economy_db.py            # SQLite store ACID cho Economy, Casino escrow, Shop, Pathway, ORV Stories & Companion Pets (data/economy.db)
+│   ├── economy_db.py            # SQLite store ACID lõi (EconomyDB) lắp ráp các mixin nghiệp vụ (data/economy.db)
+│   ├── economy_mixins/          # Các domain mixin của EconomyDB: common, casino, shop, cultivation, cccd, pathway, stories, pets
 │   ├── story_data.py            # Pure Python definitions & math cho 5 Câu Chuyện ẩn ORV (/story)
 │   ├── story_pet_data.py        # Pure Python definitions & math cho 20 Linh Thú Đồng Hành (/pet)
 │   ├── pve_db.py                # SQLite repository ACID cho Trấn Yêu Tháp (dùng chung lock & transaction với EconomyDB)
