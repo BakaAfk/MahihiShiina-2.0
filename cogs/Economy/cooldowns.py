@@ -45,7 +45,9 @@ class CooldownCommands(commands.Cog):
                 member = guild.get_member(uid)
                 if member is None:
                     continue
-                if await asyncio.to_thread(self.db.claim_reminder, gid, uid, command, last):
+                if await asyncio.to_thread(
+                    self.db.claim_reminder, gid, uid, command, last
+                ):
                     await send_economy_dm(
                         member,
                         f"/{command} đã sẵn sàng",
@@ -55,12 +57,18 @@ class CooldownCommands(commands.Cog):
         except sqlite3.Error:
             logger.exception("Không thể xử lý nhắc hồi lệnh Economy")
 
-    async def _ensure_enabled(self, inter: disnake.ApplicationCommandInteraction) -> bool:
+    async def _ensure_enabled(
+        self, inter: disnake.ApplicationCommandInteraction
+    ) -> bool:
         if inter.guild is None:
             await send_error(inter, "Lệnh chỉ hoạt động trong server.")
             return False
         if not config.is_feature_enabled("economy", True):
-            await send_error(inter, "Hệ thống Economy hiện đang tạm tắt trong cấu hình server.", title="Tính năng đang tắt")
+            await send_error(
+                inter,
+                "Hệ thống Economy hiện đang tạm tắt trong cấu hình server.",
+                title="Tính năng đang tắt",
+            )
             return False
         ch_err = config.check_economy_channel_access(getattr(inter, "channel", None))
         if ch_err:
@@ -68,34 +76,51 @@ class CooldownCommands(commands.Cog):
             return False
         return True
 
-    @commands.slash_command(name="reminder", description="Xem hoặc bật/tắt nhắc hồi lệnh qua DM cho từng lệnh Economy")
+    @commands.slash_command(
+        name="reminder",
+        description="Xem hoặc bật/tắt nhắc hồi lệnh qua DM cho từng lệnh Economy",
+    )
     async def reminder(
         self,
         inter: disnake.ApplicationCommandInteraction,
         command: str = commands.Param(
-            default=None, choices={f"/{name}": name for name in REMINDER_COLUMNS},
+            default=None,
+            choices={f"/{name}": name for name in REMINDER_COLUMNS},
             description="Lệnh cần nhắc (bỏ trống để xem cài đặt)",
         ),
-        enabled: bool = commands.Param(default=None, description="True để bật, False để tắt tin nhắn nhắc"),
+        enabled: bool = commands.Param(
+            default=None, description="True để bật, False để tắt tin nhắn nhắc"
+        ),
     ):
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
         if (command is None) != (enabled is None):
-            await send_error(inter, "Chọn cả lệnh và trạng thái bật/tắt, hoặc bỏ trống cả hai để xem cài đặt.")
+            await send_error(
+                inter,
+                "Chọn cả lệnh và trạng thái bật/tắt, hoặc bỏ trống cả hai để xem cài đặt.",
+            )
             return
         gid, uid = inter.guild.id, inter.author.id
         if command is not None:
             await asyncio.to_thread(self.db.set_reminder, gid, uid, command, enabled)
         active = await asyncio.to_thread(self.db.get_reminders, gid, uid)
-        lines = [f"`/{name}` — **{'Bật' if name in active else 'Tắt'}**" for name in REMINDER_COLUMNS]
+        lines = [
+            f"`/{name}` — **{'Bật' if name in active else 'Tắt'}**"
+            for name in REMINDER_COLUMNS
+        ]
         embed = info_embed(
             f"Nhắc hồi lệnh qua DM — {inter.guild.name}",
-            "\n".join(lines) + "\n\nDùng `/reminder` với `command` và `enabled` để thay đổi từng lệnh.",
+            "\n".join(lines)
+            + "\n\nDùng `/reminder` với `command` và `enabled` để thay đổi từng lệnh.",
         )
         await inter.response.send_message(embed=embed, ephemeral=True)
 
-    async def _run_cooldowns(self, inter: disnake.ApplicationCommandInteraction, member: disnake.Member | None):
-        if not await self._ensure_enabled(inter):
+    async def _run_cooldowns(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        member: disnake.Member | None,
+    ):
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
 
         target = member or inter.author
@@ -123,12 +148,15 @@ class CooldownCommands(commands.Cog):
 
         # Daily status (GMT+7 date string)
         from datetime import datetime, timedelta
+
         from utils.economy_db import VN_TZ
 
         now_vn = datetime.now(VN_TZ)
         today_str = now_vn.strftime("%Y-%m-%d")
         if wallet["last_daily_date"] == today_str:
-            tomorrow_vn = (now_vn + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+            tomorrow_vn = (now_vn + timedelta(days=1)).replace(
+                hour=0, minute=0, second=0, microsecond=0
+            )
             daily_ts = int(tomorrow_vn.timestamp())
             daily_line = f"Hồi lại <t:{daily_ts}:R>"
         else:
@@ -153,20 +181,34 @@ class CooldownCommands(commands.Cog):
             cmd_story_mods = story_mods if stories_on else None
             cd = command_cooldown_seconds(command, mods, story_mods=cmd_story_mods)
             reduction = int(mods.get(f"{command}_cd_reduce_pct", 0))
-            story_min = int(story_mods.get("work_cd_reduce_min", 0)) if (stories_on and command == "work") else 0
+            story_min = (
+                int(story_mods.get("work_cd_reduce_min", 0))
+                if (stories_on and command == "work")
+                else 0
+            )
             line = _fmt_cmd_cd(wallet[column], cd, reduction, story_min)
             cooldown_lines.append(f"**/{command}:** {line}")
 
-        alias_cd = max(60, int(config.get_nested("CCCD_CONFIG.alias_cooldown_sec", 7200)))
+        alias_cd = max(
+            60, int(config.get_nested("CCCD_CONFIG.alias_cooldown_sec", 7200))
+        )
         alias_line = _fmt_cmd_cd(wallet["last_alias_ts"], alias_cd, 0)
         cooldown_lines.append(f"**/id alias (đổi tên):** {alias_line}")
-        wd_cd = int(config.get_nested("ECONOMY_CONFIG.bank_withdraw_cooldown_sec", 0) or 0)
-        wd_line = _fmt_cmd_cd(wallet["last_bank_withdraw_ts"], wd_cd, 0) if wd_cd > 0 else "Không giới hạn"
+        wd_cd = int(
+            config.get_nested("ECONOMY_CONFIG.bank_withdraw_cooldown_sec", 0) or 0
+        )
+        wd_line = (
+            _fmt_cmd_cd(wallet["last_bank_withdraw_ts"], wd_cd, 0)
+            if wd_cd > 0
+            else "Không giới hạn"
+        )
         cooldown_lines.append(f"**/withdraw:** {wd_line}")
 
         embed = make_embed(
             title=f"Cooldown & Power-Up — {target.display_name}",
-            footer="Nhắc hồi lệnh qua DM • /reminder" if target.id == inter.author.id else None,
+            footer="Nhắc hồi lệnh qua DM • /reminder"
+            if target.id == inter.author.id
+            else None,
             color=Theme.INFO,
             author=target,
             thumbnail=target.display_avatar.url,
@@ -180,17 +222,27 @@ class CooldownCommands(commands.Cog):
 
         active_lines: list[str] = []
         if "activity_boost" in buffs:
-            active_lines.append(f"**Bùa x2 Coin Activity:** Hết hạn <t:{buffs['activity_boost']['expires_at']}:R>")
+            active_lines.append(
+                f"**Bùa x2 Coin Activity:** Hết hạn <t:{buffs['activity_boost']['expires_at']}:R>"
+            )
         if "casino_insurance_24h" in buffs:
-            active_lines.append(f"**Bảo Hiểm Casino 24h (Hoàn 25%):** Hết hạn <t:{buffs['casino_insurance_24h']['expires_at']}:R>")
+            active_lines.append(
+                f"**Bảo Hiểm Casino 24h (Hoàn 25%):** Hết hạn <t:{buffs['casino_insurance_24h']['expires_at']}:R>"
+            )
         if nick_prank:
-            active_lines.append(f"**Đang bị Vé Đổi Biệt Danh:** Trả tên cũ <t:{nick_prank['expires_at']}:R>")
+            active_lines.append(
+                f"**Đang bị Vé Đổi Biệt Danh:** Trả tên cũ <t:{nick_prank['expires_at']}:R>"
+            )
         if "nick_prank_immunity" in buffs:
-            active_lines.append(f"**Miễn nhiễm Đổi Biệt Danh:** Còn <t:{buffs['nick_prank_immunity']['expires_at']}:R>")
+            active_lines.append(
+                f"**Miễn nhiễm Đổi Biệt Danh:** Còn <t:{buffs['nick_prank_immunity']['expires_at']}:R>"
+            )
 
         embed.add_field(
             name="Hiệu ứng đang bật",
-            value="\n".join(active_lines) if active_lines else "*(Không có hiệu ứng thời hạn nào đang chạy)*",
+            value="\n".join(active_lines)
+            if active_lines
+            else "*(Không có hiệu ứng thời hạn nào đang chạy)*",
             inline=False,
         )
 
@@ -198,7 +250,9 @@ class CooldownCommands(commands.Cog):
         if pve_on:
             from utils.pve_db import get_pve_db
 
-            pve_sum = await asyncio.to_thread(get_pve_db().get_cooldown_summary, gid, uid)
+            pve_sum = await asyncio.to_thread(
+                get_pve_db().get_cooldown_summary, gid, uid
+            )
             if pve_sum is not None:
                 full_txt = (
                     "Đã đầy"
@@ -226,22 +280,33 @@ class CooldownCommands(commands.Cog):
                 f"{RARITY_META.get(a['rarity'], RARITY_META['green'])['emoji']} **{a['name']}** — {a['summary']} *(hết <t:{a['expires_at']}:R>)*"
                 for a in cult_prof["acquired"]
             ]
-            embed.add_field(name="Hậu Thiên Khí Vận", value="\n".join(acq_lines), inline=False)
+            embed.add_field(
+                name="Hậu Thiên Khí Vận", value="\n".join(acq_lines), inline=False
+            )
         await inter.response.send_message(embed=embed)
 
-    @commands.slash_command(name="cooldowns", description="Xem thời gian hồi lệnh Economy và các Power-up đang bật")
+    @commands.slash_command(
+        name="cooldowns",
+        description="Xem thời gian hồi lệnh Economy và các Power-up đang bật",
+    )
     async def cooldowns(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        member: disnake.Member = commands.Param(default=None, description="Thành viên muốn xem"),
+        member: disnake.Member = commands.Param(
+            default=None, description="Thành viên muốn xem"
+        ),
     ):
         await self._run_cooldowns(inter, member)
 
-    @commands.slash_command(name="cd", description="Alias của /cooldowns — Xem cooldown & Power-up")
+    @commands.slash_command(
+        name="cd", description="Alias của /cooldowns — Xem cooldown & Power-up"
+    )
     async def cd(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        member: disnake.Member = commands.Param(default=None, description="Thành viên muốn xem"),
+        member: disnake.Member = commands.Param(
+            default=None, description="Thành viên muốn xem"
+        ),
     ):
         await self._run_cooldowns(inter, member)
 

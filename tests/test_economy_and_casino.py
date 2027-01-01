@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 import tempfile
 import types
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import disnake
@@ -95,26 +95,68 @@ class TestEconomyDB(unittest.TestCase):
         self.assertEqual(w["bank"], 200)
 
         # Daily streak progression + same-day cooldown + reset after gap
-        d1 = self.db.claim_daily(self.gid, 10, base=250, streak_bonus=50, streak_cap=700, today_override="2026-12-10")
+        d1 = self.db.claim_daily(
+            self.gid,
+            10,
+            base=250,
+            streak_bonus=50,
+            streak_cap=700,
+            today_override="2026-12-10",
+        )
         self.assertEqual(d1["streak"], 1)
         self.assertEqual(d1["reward"], 250)
         with self.assertRaises(CooldownError):
-            self.db.claim_daily(self.gid, 10, base=250, streak_bonus=50, streak_cap=700, today_override="2026-12-10")
-        d2 = self.db.claim_daily(self.gid, 10, base=250, streak_bonus=50, streak_cap=700, today_override="2026-12-11")
+            self.db.claim_daily(
+                self.gid,
+                10,
+                base=250,
+                streak_bonus=50,
+                streak_cap=700,
+                today_override="2026-12-10",
+            )
+        d2 = self.db.claim_daily(
+            self.gid,
+            10,
+            base=250,
+            streak_bonus=50,
+            streak_cap=700,
+            today_override="2026-12-11",
+        )
         self.assertEqual(d2["streak"], 2)
         self.assertEqual(d2["reward"], 300)
-        d_gap = self.db.claim_daily(self.gid, 10, base=250, streak_bonus=50, streak_cap=700, today_override="2026-12-15")
+        d_gap = self.db.claim_daily(
+            self.gid,
+            10,
+            base=250,
+            streak_bonus=50,
+            streak_cap=700,
+            today_override="2026-12-15",
+        )
         self.assertEqual(d_gap["streak"], 1)
 
         # Rob success and cooldown
         rob_res = self.db.execute_rob(
-            self.gid, 1, 2, success=True, steal_pct=20, fine_pct=25, min_target_wallet=100, cooldown_sec=3600
+            self.gid,
+            1,
+            2,
+            success=True,
+            steal_pct=20,
+            fine_pct=25,
+            min_target_wallet=100,
+            cooldown_sec=3600,
         )
         self.assertTrue(rob_res["success"])
         self.assertEqual(rob_res["amount"], 90)
         with self.assertRaises(CooldownError):
             self.db.execute_rob(
-                self.gid, 1, 2, success=False, steal_pct=20, fine_pct=25, min_target_wallet=100, cooldown_sec=3600
+                self.gid,
+                1,
+                2,
+                success=False,
+                steal_pct=20,
+                fine_pct=25,
+                min_target_wallet=100,
+                cooldown_sec=3600,
             )
 
     def test_pvp_escrow_settle_and_idempotent_refund(self):
@@ -126,7 +168,11 @@ class TestEconomyDB(unittest.TestCase):
         self.assertEqual(self.db.get_wallet(self.gid, 1)["balance"], 600)
         self.assertEqual(self.db.get_wallet(self.gid, 2)["balance"], 600)
 
-        self.assertTrue(self.db.escrow_settle(self.gid, m1, "tok", payouts={1: 760}, winner_ids=[1], house_rake=40))
+        self.assertTrue(
+            self.db.escrow_settle(
+                self.gid, m1, "tok", payouts={1: 760}, winner_ids=[1], house_rake=40
+            )
+        )
         # Second settle or refund must be no-op
         self.assertFalse(self.db.escrow_refund(self.gid, m1, "tok"))
         self.assertEqual(self.db.get_wallet(self.gid, 1)["balance"], 1360)
@@ -142,7 +188,13 @@ class TestEconomyDB(unittest.TestCase):
     def test_shop_buy_limits_and_rollback(self):
         self.db.credit(self.gid, 5, 2000)
         item = self.db.create_shop_item(
-            self.gid, name="VIP Role", price=800, item_type="role", role_id=777, stock=1, max_per_user=1
+            self.gid,
+            name="VIP Role",
+            price=800,
+            item_type="role",
+            role_id=777,
+            stock=1,
+            max_per_user=1,
         )
         buy = self.db.buy_shop_item(self.gid, 5, item["id"])
         self.assertEqual(buy["balance_after"], 1200)
@@ -159,13 +211,19 @@ class TestEconomyDB(unittest.TestCase):
 
     def test_seed_default_shop_items_custom_adjustments(self):
         added = self.db.seed_default_shop_items(self.gid)
-        self.assertEqual(added, 23)
+        self.assertEqual(added, 29)
         # Idempotent on second call
         self.assertEqual(self.db.seed_default_shop_items(self.gid), 0)
 
         items = self.db.list_shop_items(self.gid, include_disabled=True)
         codes = {it["effect_code"]: it for it in items}
         self.assertNotIn("megaphone", codes)
+        self.assertIn("pet_food_small", codes)
+        self.assertIn("pet_food_large", codes)
+        self.assertIn("pve_buff_spd", codes)
+        self.assertIn("pve_buff_atk", codes)
+        self.assertIn("pve_buff_def", codes)
+        self.assertIn("pve_buff_shield", codes)
         self.assertIn("rob_shield", codes)
         self.assertIn("pathway_switch", codes)
         self.assertIn("cccd_shield", codes)
@@ -182,7 +240,10 @@ class TestEconomyDB(unittest.TestCase):
         self.assertIn("tinh_tam_dan", codes)
         self.assertEqual(codes["mute_special_30m"]["name"], "Gô bồ ban")
         self.assertEqual(codes["mute_special_30m"]["price"], 20000)
-        self.assertEqual(codes["mute_special_30m"]["effect_meta"]["target_user_id"], "1060201579631878204")
+        self.assertEqual(
+            codes["mute_special_30m"]["effect_meta"]["target_user_id"],
+            "1060201579631878204",
+        )
         self.assertEqual(codes["mute_special_30m"]["effect_meta"]["duration_sec"], 1800)
         # Rebalanced pricing sanity checks
         self.assertEqual(codes["rob_shield"]["price"], 500)
@@ -219,7 +280,9 @@ class TestEconomyDB(unittest.TestCase):
         self.db.seed_default_shop_items(self.gid)
         self.db.credit(self.gid, 10, 2000)  # robber
         self.db.credit(self.gid, 20, 1000)  # target
-        self.assertTrue(self.db.grant_inventory_by_effect(self.gid, 20, "rob_shield", 1))
+        self.assertTrue(
+            self.db.grant_inventory_by_effect(self.gid, 20, "rob_shield", 1)
+        )
 
         res = self.db.execute_rob(
             self.gid,
@@ -238,50 +301,80 @@ class TestEconomyDB(unittest.TestCase):
         self.assertEqual(res["amount"], 600)
         self.assertEqual(self.db.get_wallet(self.gid, 10)["balance"], 1400)
         self.assertEqual(self.db.get_wallet(self.gid, 20)["balance"], 1600)
-        self.assertEqual(self.db.count_inventory_by_effect(self.gid, 20, "rob_shield"), 0)
+        self.assertEqual(
+            self.db.count_inventory_by_effect(self.gid, 20, "rob_shield"), 0
+        )
 
     def test_streak_freeze_auto_preserves_daily_streak(self):
         self.db.seed_default_shop_items(self.gid)
-        self.assertTrue(self.db.grant_inventory_by_effect(self.gid, 30, "streak_freeze", 1))
+        self.assertTrue(
+            self.db.grant_inventory_by_effect(self.gid, 30, "streak_freeze", 1)
+        )
 
         d1 = self.db.claim_daily(
-            self.gid, 30, base=100, streak_bonus=20, streak_cap=500, today_override="2026-12-01"
+            self.gid,
+            30,
+            base=100,
+            streak_bonus=20,
+            streak_cap=500,
+            today_override="2026-12-01",
         )
         self.assertEqual(d1["streak"], 1)
         self.assertFalse(d1["freeze_used"])
 
         # Skip 2026-12-02, claim on 2026-12-03 -> streak freeze saves streak!
         d2 = self.db.claim_daily(
-            self.gid, 30, base=100, streak_bonus=20, streak_cap=500, today_override="2026-12-03"
+            self.gid,
+            30,
+            base=100,
+            streak_bonus=20,
+            streak_cap=500,
+            today_override="2026-12-03",
         )
         self.assertEqual(d2["streak"], 2)
         self.assertTrue(d2["freeze_used"])
-        self.assertEqual(self.db.count_inventory_by_effect(self.gid, 30, "streak_freeze"), 0)
+        self.assertEqual(
+            self.db.count_inventory_by_effect(self.gid, 30, "streak_freeze"), 0
+        )
 
     def test_pve_insurance_single_and_24h(self):
         self.db.seed_default_shop_items(self.gid)
         self.db.credit(self.gid, 40, 5000)
 
         # Single-use insurance (35% cashback)
-        self.assertTrue(self.db.grant_inventory_by_effect(self.gid, 40, "casino_insurance", 1))
-        loss1 = self.db.play_instant_pve(self.gid, 40, "coinflip", bet=1000, payout=0, won=False)
+        self.assertTrue(
+            self.db.grant_inventory_by_effect(self.gid, 40, "casino_insurance", 1)
+        )
+        loss1 = self.db.play_instant_pve(
+            self.gid, 40, "coinflip", bet=1000, payout=0, won=False
+        )
         self.assertEqual(loss1["insurance_refund"], 350)
         self.assertEqual(self.db.get_wallet(self.gid, 40)["balance"], 4350)
-        self.assertEqual(self.db.count_inventory_by_effect(self.gid, 40, "casino_insurance"), 0)
+        self.assertEqual(
+            self.db.count_inventory_by_effect(self.gid, 40, "casino_insurance"), 0
+        )
 
         # 24h insurance buff (25% cashback repeatedly without consuming buff)
         self.db.set_timed_buff(self.gid, 40, "casino_insurance_24h", 86400, stack=True)
-        loss2 = self.db.play_instant_pve(self.gid, 40, "dice", bet=1000, payout=0, won=False)
-        loss3 = self.db.play_instant_pve(self.gid, 40, "slots", bet=800, payout=0, won=False)
+        loss2 = self.db.play_instant_pve(
+            self.gid, 40, "dice", bet=1000, payout=0, won=False
+        )
+        loss3 = self.db.play_instant_pve(
+            self.gid, 40, "slots", bet=800, payout=0, won=False
+        )
         self.assertEqual(loss2["insurance_refund"], 250)
         self.assertEqual(loss3["insurance_refund"], 200)
         # 4350 - 1000 + 250 - 800 + 200 = 3000
         self.assertEqual(self.db.get_wallet(self.gid, 40)["balance"], 3000)
-        self.assertIsNotNone(self.db.get_active_buff(self.gid, 40, "casino_insurance_24h"))
+        self.assertIsNotNone(
+            self.db.get_active_buff(self.gid, 40, "casino_insurance_24h")
+        )
 
     def test_buffs_and_dashboard_badges(self):
         self.db.set_timed_buff(self.gid, 50, "activity_boost", 3600)
-        self.db.set_persistent_buff(self.gid, 50, "dashboard_badge", meta={"label": "VIP", "color": "#f59e0b"})
+        self.db.set_persistent_buff(
+            self.gid, 50, "dashboard_badge", meta={"label": "VIP", "color": "#f59e0b"}
+        )
         buffs = self.db.get_all_user_buffs(self.gid, 50)
         self.assertIn("activity_boost", buffs)
         badges = self.db.get_all_dashboard_badges(self.gid)
@@ -348,15 +441,17 @@ class TestEconomyDB(unittest.TestCase):
         self.assertIn(guaranteed[0].rarity, ("orange", "red"))
 
         # Hard cap verification even when stacking strong destinies
-        mods = compute_modifiers([
-            "co_than_chi_khi",  # +20% activity, -15% work_cd
-            "quy_coc_noi_mon",  # +15% activity
-            "linh_khi_tu_the",  # +12% activity (total 47% -> capped 45%)
-            "tai_than_chieu_co",  # +30% activity
-            "tu_bao_bon",       # +50% bank_cap
-            "kim_chung_trao",   # +25% bank_cap
-            "linh_thach_ho_the", # +30% bank_cap (total 105% -> capped 100%)
-        ])
+        mods = compute_modifiers(
+            [
+                "co_than_chi_khi",  # +20% activity, -15% work_cd
+                "quy_coc_noi_mon",  # +15% activity
+                "linh_khi_tu_the",  # +12% activity (total 47% -> capped 45%)
+                "tai_than_chieu_co",  # +30% activity
+                "tu_bao_bon",  # +50% bank_cap
+                "kim_chung_trao",  # +25% bank_cap
+                "linh_thach_ho_the",  # +30% bank_cap (total 105% -> capped 100%)
+            ]
+        )
         self.assertEqual(mods["activity_coin_pct"], 45)
         self.assertEqual(mods["bank_cap_pct"], 100)
 
@@ -365,7 +460,11 @@ class TestEconomyDB(unittest.TestCase):
         self.db.save_innate_destinies(
             self.gid,
             70,
-            [(0, "co_than_chi_khi", "red", False), (1, "tu_bao_bon", "red", False), (2, "cham_chi", "green", False)],
+            [
+                (0, "co_than_chi_khi", "red", False),
+                (1, "tu_bao_bon", "red", False),
+                (2, "cham_chi", "green", False),
+            ],
             decrement_free=True,
             pity_action="reset",
         )
@@ -390,43 +489,77 @@ class TestEconomyDB(unittest.TestCase):
         self.assertGreaterEqual(cleared, 1)
 
         # Nghịch Thiên Chuyển Vận daily PvE reversal (50% of >=1,000 loss once/day)
-        loss_rev = self.db.play_instant_pve(self.gid, 70, "coinflip", bet=2000, payout=0, won=False)
+        loss_rev = self.db.play_instant_pve(
+            self.gid, 70, "coinflip", bet=2000, payout=0, won=False
+        )
         self.assertEqual(loss_rev["insurance_refund"], 1000)
         # Second large loss on the same day should NOT trigger reversal again
-        loss_rev2 = self.db.play_instant_pve(self.gid, 70, "coinflip", bet=1500, payout=0, won=False)
+        loss_rev2 = self.db.play_instant_pve(
+            self.gid, 70, "coinflip", bet=1500, payout=0, won=False
+        )
         self.assertEqual(loss_rev2["insurance_refund"], 0)
 
         # Shop discount (10% via Thiên Cơ Thần Toán, except mute_special_30m)
         items = {it["effect_code"]: it for it in self.db.list_shop_items(self.gid)}
-        disc_buy = self.db.buy_shop_item(self.gid, 70, items["rob_shield"]["id"], discount_pct=10)
+        disc_buy = self.db.buy_shop_item(
+            self.gid, 70, items["rob_shield"]["id"], discount_pct=10
+        )
         self.assertEqual(disc_buy["item"]["price"], 450)
         self.db.credit(self.gid, 70, 25000)
-        special_buy = self.db.buy_shop_item(self.gid, 70, items["mute_special_30m"]["id"], discount_pct=10)
+        special_buy = self.db.buy_shop_item(
+            self.gid, 70, items["mute_special_30m"]["id"], discount_pct=10
+        )
         self.assertEqual(special_buy["item"]["price"], 20000)
 
     def test_bank_pct_cap_safe_floor_withdraw_fee_and_cooldown(self):
         # Safe floor protects newbies (400 net_worth * 65% = 260, but safe_floor=500 -> cap=500)
-        self.assertEqual(compute_effective_bank_cap(400, max_bank_balance=0, max_bank_pct=65, safe_floor=500), 500)
+        self.assertEqual(
+            compute_effective_bank_cap(
+                400, max_bank_balance=0, max_bank_pct=65, safe_floor=500
+            ),
+            500,
+        )
         # Combined abs_cap and pct_cap takes minimum
-        self.assertEqual(compute_effective_bank_cap(10000, max_bank_balance=8000, max_bank_pct=65, safe_floor=500), 6500)
-        self.assertEqual(compute_effective_bank_cap(10000, max_bank_balance=5000, max_bank_pct=65, safe_floor=500), 5000)
+        self.assertEqual(
+            compute_effective_bank_cap(
+                10000, max_bank_balance=8000, max_bank_pct=65, safe_floor=500
+            ),
+            6500,
+        )
+        self.assertEqual(
+            compute_effective_bank_cap(
+                10000, max_bank_balance=5000, max_bank_pct=65, safe_floor=500
+            ),
+            5000,
+        )
 
         # Khí Vận bank_pct_bonus + bank_fee_reduce_pct caps
-        mods = compute_modifiers(["tu_bao_bon", "kim_chung_trao", "ngan_kho_chuyen_gia"])
+        mods = compute_modifiers(
+            ["tu_bao_bon", "kim_chung_trao", "ngan_kho_chuyen_gia"]
+        )
         self.assertEqual(mods["bank_pct_bonus"], 20)
         self.assertEqual(mods["bank_fee_reduce_pct"], 100)
 
         # Deposit capped at 65% of 2,000 = 1,300
         self.db.credit(self.gid, 80, 2000)
         with self.assertRaises(EconomyError):
-            self.db.bank_move(self.gid, 80, 1400, direction="deposit", max_bank_pct=65, safe_floor=500)
-        dep = self.db.bank_move(self.gid, 80, 1300, direction="deposit", max_bank_pct=65, safe_floor=500)
+            self.db.bank_move(
+                self.gid, 80, 1400, direction="deposit", max_bank_pct=65, safe_floor=500
+            )
+        dep = self.db.bank_move(
+            self.gid, 80, 1300, direction="deposit", max_bank_pct=65, safe_floor=500
+        )
         self.assertEqual(dep["bank"], 1300)
         self.assertEqual(dep["balance"], 700)
 
         # Withdraw applies 2% fee and enforces cooldown
         wd = self.db.bank_move(
-            self.gid, 80, 1000, direction="withdraw", withdraw_fee_pct=2, withdraw_cooldown_sec=900
+            self.gid,
+            80,
+            1000,
+            direction="withdraw",
+            withdraw_fee_pct=2,
+            withdraw_cooldown_sec=900,
         )
         self.assertEqual(wd["fee"], 20)
         self.assertEqual(wd["received"], 980)
@@ -436,7 +569,12 @@ class TestEconomyDB(unittest.TestCase):
 
         with self.assertRaises(CooldownError):
             self.db.bank_move(
-                self.gid, 80, 100, direction="withdraw", withdraw_fee_pct=2, withdraw_cooldown_sec=900
+                self.gid,
+                80,
+                100,
+                direction="withdraw",
+                withdraw_fee_pct=2,
+                withdraw_cooldown_sec=900,
             )
 
     def test_reminders_follow_current_wallet_and_survive_restart(self):
@@ -473,9 +611,15 @@ class TestEconomyDB(unittest.TestCase):
 
     def test_reminder_command_and_delivery(self):
         member = types.SimpleNamespace(id=65, send=AsyncMock())
-        guild = types.SimpleNamespace(id=self.gid, name="Guild", unavailable=False, get_member=lambda uid: member)
+        guild = types.SimpleNamespace(
+            id=self.gid, name="Guild", unavailable=False, get_member=lambda uid: member
+        )
         bot = types.SimpleNamespace(is_ready=lambda: True, get_guild=lambda gid: guild)
-        inter = types.SimpleNamespace(author=member, guild=guild, response=types.SimpleNamespace(send_message=AsyncMock()))
+        inter = types.SimpleNamespace(
+            author=member,
+            guild=guild,
+            response=types.SimpleNamespace(send_message=AsyncMock()),
+        )
         with patch("cogs.Economy.cooldowns.get_economy_db", return_value=self.db):
             cog = CooldownCommands(bot)
 
@@ -491,9 +635,13 @@ class TestEconomyDB(unittest.TestCase):
                 await cog.reminder_loop()
                 member.send.assert_awaited_once()
                 self.assertIn("/work", member.send.await_args.kwargs["embed"].title)
-                self.assertIn(guild.name, member.send.await_args.kwargs["embed"].description)
+                self.assertIn(
+                    guild.name, member.send.await_args.kwargs["embed"].description
+                )
             # A player blocking DMs should not break future dispatch or retry every tick.
-            member.send.side_effect = disnake.Forbidden(types.SimpleNamespace(status=403, reason="Forbidden"), "DMs off")
+            member.send.side_effect = disnake.Forbidden(
+                types.SimpleNamespace(status=403, reason="Forbidden"), "DMs off"
+            )
             with patch("utils.economy_db.time.time", return_value=12000):
                 self.db.claim_work(self.gid, member.id, reward=100, cooldown_sec=1800)
             with patch("utils.economy_db.time.time", return_value=13800):
@@ -508,19 +656,30 @@ class TestEconomyDB(unittest.TestCase):
     def test_rob_dm_and_inventory(self):
         guild = types.SimpleNamespace(id=self.gid, name="TestGuild")
         avatar = types.SimpleNamespace(url="https://example.com/avatar.png")
-        thief = types.SimpleNamespace(id=11, display_name="T", mention="<@11>", display_avatar=avatar)
+        thief = types.SimpleNamespace(
+            id=11, display_name="T", mention="<@11>", display_avatar=avatar
+        )
         victim = types.SimpleNamespace(
-            id=12, bot=False, display_name="V", mention="<@12>", display_avatar=avatar, send=AsyncMock(),
+            id=12,
+            bot=False,
+            display_name="V",
+            mention="<@12>",
+            display_avatar=avatar,
+            send=AsyncMock(),
         )
         inter = types.SimpleNamespace(
-            guild=guild, author=thief, channel=None, response=types.SimpleNamespace(send_message=AsyncMock()),
+            guild=guild,
+            author=thief,
+            channel=None,
+            response=types.SimpleNamespace(send_message=AsyncMock()),
         )
         self.db.credit(self.gid, victim.id, 5000)
         self.db.seed_default_shop_items(self.gid)
         with patch("cogs.Economy.economy.get_economy_db", return_value=self.db):
             cog = EconomyCommands(None)
-        with patch("cogs.Economy.economy.emit_log", new_callable=AsyncMock), patch(
-            "cogs.Economy.economy.random.randint", side_effect=[1, 20]
+        with (
+            patch("cogs.Economy.economy.emit_log", new_callable=AsyncMock),
+            patch("cogs.Economy.economy.random.randint", side_effect=[1, 20]),
         ):
             asyncio.run(cog.rob.callback(cog, inter, victim))
         victim.send.assert_awaited_once()
@@ -554,7 +713,11 @@ class TestEconomyDB(unittest.TestCase):
         self.db.save_innate_destinies(
             self.gid,
             uid,
-            [(0, "dao_chich_chi_to", "orange", False), (1, "cham_chi", "green", False), (2, "binh_tam", "green", False)],
+            [
+                (0, "dao_chich_chi_to", "orange", False),
+                (1, "cham_chi", "green", False),
+                (2, "binh_tam", "green", False),
+            ],
             decrement_free=False,
             pity_action="none",
         )
@@ -618,13 +781,17 @@ class TestEconomyDB(unittest.TestCase):
         inter = types.SimpleNamespace(
             guild=types.SimpleNamespace(id=self.gid),
             author=member,
-            response=types.SimpleNamespace(send_message=AsyncMock(side_effect=_send_message)),
+            response=types.SimpleNamespace(
+                send_message=AsyncMock(side_effect=_send_message)
+            ),
         )
         asyncio.run(cog._run_cooldowns(inter, None))
 
         self.assertEqual(len(sent_payloads), 1)
         embed = sent_payloads[0]["embed"]
-        cd_field = next(f for f in embed.fields if f.name == "Thời gian hồi lệnh Economy")
+        cd_field = next(
+            f for f in embed.fields if f.name == "Thời gian hồi lệnh Economy"
+        )
         self.assertIn(f"<t:{w['last_rob_ts'] + 4680}:R>", cd_field.value)
         self.assertNotIn(f"<t:{w['last_rob_ts'] + 7200}:R>", cd_field.value)
         self.assertIn("Khí Vận -35%", cd_field.value)
@@ -637,7 +804,9 @@ class TestEconomyDB(unittest.TestCase):
         with patch("utils.economy_db.time.time", return_value=w["last_rob_ts"] + 4679):
             self.assertEqual(self.db.due_reminders(), [])
         with patch("utils.economy_db.time.time", return_value=w["last_rob_ts"] + 4680):
-            self.assertEqual(self.db.due_reminders(), [(self.gid, uid, "rob", w["last_rob_ts"])])
+            self.assertEqual(
+                self.db.due_reminders(), [(self.gid, uid, "rob", w["last_rob_ts"])]
+            )
 
     def test_shop_bulk_buy_discount_limits_role_guard_and_refund(self):
         """Mua số lượng lớn trong /shop buy: tính tổng giá giảm giá, kiểm tra stock/max_per_user, chặn Role >1 & hoàn tiền."""
@@ -674,14 +843,18 @@ class TestEconomyDB(unittest.TestCase):
         self.assertEqual(self.db.get_wallet(self.gid, uid)["balance"], 50_000)
 
         # Mua số lượng lớn x4 có giảm giá Khí Vận 10% -> đơn giá 900, tổng 3,600, kho còn 2
-        buy = self.db.buy_shop_item(self.gid, uid, potion["id"], quantity=4, discount_pct=10)
+        buy = self.db.buy_shop_item(
+            self.gid, uid, potion["id"], quantity=4, discount_pct=10
+        )
         self.assertEqual(buy["quantity"], 4)
         self.assertEqual(buy["unit_price"], 900)
         self.assertEqual(buy["total_price"], 3600)
         self.assertEqual(buy["original_total_price"], 4000)
         self.assertEqual(buy["owned_after"], 4)
         self.assertEqual(buy["balance_after"], 46_400)
-        item_after = next(it for it in self.db.list_shop_items(self.gid) if it["id"] == potion["id"])
+        item_after = next(
+            it for it in self.db.list_shop_items(self.gid) if it["id"] == potion["id"]
+        )
         self.assertEqual(item_after["stock"], 2)
 
         # Kiểm tra /shop buy slash command với quantity=2 và discount note không bị ghi đè bởi extra_note
@@ -698,10 +871,23 @@ class TestEconomyDB(unittest.TestCase):
             cog = ShopCommands(fake_bot)
             cog.db = self.db
             try:
-                with patch.object(cog, "_ensure_enabled", new_callable=AsyncMock, return_value=True), patch.object(
-                    self.db, "get_destiny_modifiers", return_value={"shop_discount_pct": 10}
-                ), patch("cogs.Economy.shop.emit_log", new_callable=AsyncMock):
-                    await cog.shop_buy.callback(cog, inter, item_id=potion["id"], quantity=2)
+                with (
+                    patch.object(
+                        cog,
+                        "_ensure_enabled",
+                        new_callable=AsyncMock,
+                        return_value=True,
+                    ),
+                    patch.object(
+                        self.db,
+                        "get_destiny_modifiers",
+                        return_value={"shop_discount_pct": 10},
+                    ),
+                    patch("cogs.Economy.shop.emit_log", new_callable=AsyncMock),
+                ):
+                    await cog.shop_buy.callback(
+                        cog, inter, item_id=potion["id"], quantity=2
+                    )
             finally:
                 cog.restore_expired_nicks.cancel()
 
@@ -710,7 +896,9 @@ class TestEconomyDB(unittest.TestCase):
         self.assertIn("2× Đại Hoàn Đan Test", embed.description or "")
         self.assertIn("Khí Vận giảm **10%**", embed.description or "")
         self.assertIn("/pve khieuchien", embed.description or "")
-        self.assertEqual(self.db.count_inventory_by_effect(self.gid, uid, "pve_dai_hoan_dan"), 6)
+        self.assertEqual(
+            self.db.count_inventory_by_effect(self.gid, uid, "pve_dai_hoan_dan"), 6
+        )
 
         # Kiểm tra giới hạn max_per_user (tăng stock lên 10, đang có 6/8 -> mua 3 phải bị chặn)
         self.db.update_shop_item(self.gid, potion["id"], stock=10)
@@ -720,9 +908,15 @@ class TestEconomyDB(unittest.TestCase):
         # Hoàn tiền bulk quantity=4 trả lại đủ tiền, kho và trừ đúng 4 khỏi inventory
         bal_before_ref = self.db.get_wallet(self.gid, uid)["balance"]
         self.db.refund_shop_purchase(self.gid, uid, potion["id"], 3600, quantity=4)
-        self.assertEqual(self.db.get_wallet(self.gid, uid)["balance"], bal_before_ref + 3600)
-        self.assertEqual(self.db.count_inventory_by_effect(self.gid, uid, "pve_dai_hoan_dan"), 2)
-        item_ref = next(it for it in self.db.list_shop_items(self.gid) if it["id"] == potion["id"])
+        self.assertEqual(
+            self.db.get_wallet(self.gid, uid)["balance"], bal_before_ref + 3600
+        )
+        self.assertEqual(
+            self.db.count_inventory_by_effect(self.gid, uid, "pve_dai_hoan_dan"), 2
+        )
+        item_ref = next(
+            it for it in self.db.list_shop_items(self.gid) if it["id"] == potion["id"]
+        )
         self.assertEqual(item_ref["stock"], 14)
 
 
@@ -730,8 +924,12 @@ class TestCasinoGameLogic(unittest.TestCase):
     def test_blackjack_aces(self):
         self.assertEqual(hand_value([Card("A", "♠"), Card("K", "♥")]), 21)
         self.assertTrue(is_natural_blackjack([Card("A", "♠"), Card("K", "♥")]))
-        self.assertEqual(hand_value([Card("A", "♠"), Card("A", "♥"), Card("9", "♦")]), 21)
-        self.assertEqual(hand_value([Card("A", "♠"), Card("9", "♥"), Card("5", "♣")]), 15)
+        self.assertEqual(
+            hand_value([Card("A", "♠"), Card("A", "♥"), Card("9", "♦")]), 21
+        )
+        self.assertEqual(
+            hand_value([Card("A", "♠"), Card("9", "♥"), Card("5", "♣")]), 15
+        )
 
     def test_slots_evaluation(self):
         seven = ("777", "[7]", 4, 25.0)
