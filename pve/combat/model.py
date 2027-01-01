@@ -18,7 +18,7 @@ class DotEffect:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> "DotEffect":
+    def from_dict(cls, raw: dict[str, Any]) -> DotEffect:
         return cls(
             kind=str(raw["kind"]),
             damage=int(raw["damage"]),
@@ -36,7 +36,9 @@ class PuppetState:
     share: float
     fort_turns: int = 0
     fort_share: float = 0.60
-    temp_turns: int = 0  # 0 = vĩnh viễn (Mặc Gia / Thiên Cơ), >0 = tạm thời (Khôi Lỗi Ti)
+    temp_turns: int = (
+        0  # 0 = vĩnh viễn (Mặc Gia / Thiên Cơ), >0 = tạm thời (Khôi Lỗi Ti)
+    )
     inherit_pen: bool = False
     explode_mult: float = 0.0
 
@@ -44,7 +46,7 @@ class PuppetState:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> "PuppetState":
+    def from_dict(cls, raw: dict[str, Any]) -> PuppetState:
         return cls(
             name=str(raw.get("name", "Khôi Lỗi")),
             max_hp=int(raw["max_hp"]),
@@ -97,7 +99,9 @@ class Combatant:
     weapon_cd: int = 0
     offhand_cd: int = 0
     sig_cd: int = 0
-    talismans: dict[str, int] = field(default_factory=lambda: {"loi": 1, "kim": 1, "cam": 1})
+    talismans: dict[str, int] = field(
+        default_factory=lambda: {"loi": 1, "kim": 1, "cam": 1}
+    )
     talisman_cd: int = 0
     potions_left: int = 0
     big_potion_used: bool = False
@@ -144,6 +148,37 @@ class Combatant:
     mechanic_code: str | None = None
     mechanic_data: dict[str, Any] = field(default_factory=dict)
 
+    def shield_amount(self, base: int) -> int:
+        return round(base * 1.2) if "pve_buff_shield" in self.effect_codes else base
+
+    def companion_crit(self) -> None:
+        if "indescribable_distance" in self.effect_codes:
+            stacks = self.mechanic_data.get("distance_stacks", 0)
+            if stacks < 12:
+                self.mechanic_data["distance_stacks"] = stacks + 1
+                self.crit = min(75.0, self.crit + 1.5)
+                self.cdmg += 3
+
+    def companion_revive(self) -> bool:
+        if (
+            self.cur_hp <= 0
+            and "perpetual_matrix" in self.effect_codes
+            and not self.mechanic_data.get("matrix_used")
+        ):
+            self.mechanic_data["matrix_used"] = True
+            self.cur_hp = 1
+            return True
+        return False
+
+    def dragon_opener(self, skill: str) -> bool:
+        if "final_dragon_apocalypse" not in self.effect_codes:
+            return False
+        used = self.mechanic_data.setdefault("dragon_skills", [])
+        if skill in used:
+            return False
+        used.append(skill)
+        return True
+
     def below_hp_fraction(self, threshold: float) -> bool:
         """Bỏ phần SL đệm của Hung Thú khi xét ngưỡng kích hoạt trang bị."""
         offset = self.mechanic_data.get("raid_hp_offset", 0)
@@ -157,13 +192,16 @@ class Combatant:
         return d
 
     @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> "Combatant":
+    def from_dict(cls, raw: dict[str, Any]) -> Combatant:
         copied = dict(raw)
         dots = [DotEffect.from_dict(x) for x in (copied.pop("dots", None) or [])]
-        puppets = [PuppetState.from_dict(p) for p in (copied.pop("puppets", None) or [])]
+        puppets = [
+            PuppetState.from_dict(p) for p in (copied.pop("puppets", None) or [])
+        ]
         engraving_codes = [str(x) for x in (copied.pop("engraving_codes", None) or [])]
         engraving_vals = {
-            str(k): float(v) for k, v in (copied.pop("engraving_vals", None) or {}).items()
+            str(k): float(v)
+            for k, v in (copied.pop("engraving_vals", None) or {}).items()
         }
         refine_map = {
             str(k): int(v) for k, v in (copied.pop("refine_map", None) or {}).items()
@@ -229,7 +267,7 @@ class BattleState:
         }
 
     @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> "BattleState":
+    def from_dict(cls, raw: dict[str, Any]) -> BattleState:
         return cls(
             mode=str(raw["mode"]),
             player=Combatant.from_dict(raw["player"]),

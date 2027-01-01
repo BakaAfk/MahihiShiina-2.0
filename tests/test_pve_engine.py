@@ -3,7 +3,11 @@ from __future__ import annotations
 import random
 import unittest
 
-from pve.captcha import compute_jail_penalty, create_captcha_challenge, should_trigger_captcha
+from pve.captcha import (
+    compute_jail_penalty,
+    create_captcha_challenge,
+    should_trigger_captcha,
+)
 from pve.combat.engine import calc_hit_damage
 from pve.combat.model import Combatant
 from pve.data import get_game_data
@@ -27,7 +31,10 @@ from pve.raid import (
     compute_raid_settlement_rewards,
     pick_raid_boss_for_weekday,
 )
-from pve.world import compute_tower_progress_after_boss, compute_tower_progress_after_hunt
+from pve.world import (
+    compute_tower_progress_after_boss,
+    compute_tower_progress_after_hunt,
+)
 
 
 class TestPveEngine(unittest.TestCase):
@@ -37,7 +44,10 @@ class TestPveEngine(unittest.TestCase):
         self.assertEqual(len(gd.weapons), 16)
         self.assertEqual(len(gd.offhands), 8)
         self.assertEqual(len(gd.affixes), 14)
-        self.assertEqual(len(gd.sets), 5)
+        self.assertEqual(len(gd.sets), 8)
+        self.assertEqual(
+            set(gd.items_base["set_recipes"]), {"suong_mai", "nhat_quang", "thien_ha"}
+        )
         self.assertEqual(len(gd.bosses_by_floor), 10)
         self.assertEqual(len(gd.raid_bosses), 3)
 
@@ -58,7 +68,9 @@ class TestPveEngine(unittest.TestCase):
         for exp_val, realm_idx, expected_lv in boundaries:
             # Không giới hạn trần (realm 7 = Đăng Tiên)
             uncapped = compute_level_from_exp(exp_val, realm_idx=7)
-            self.assertEqual(uncapped, expected_lv, f"exp={exp_val} phải đạt Cấp {expected_lv}")
+            self.assertEqual(
+                uncapped, expected_lv, f"exp={exp_val} phải đạt Cấp {expected_lv}"
+            )
             # Khi chưa đột phá sang cảnh giới tiếp theo, bị kẹp đúng bằng trần Cảnh Giới hiện tại
             capped_with_huge_exp = compute_level_progress(999_999, realm_idx=realm_idx)
             self.assertEqual(capped_with_huge_exp.level, expected_lv)
@@ -70,27 +82,47 @@ class TestPveEngine(unittest.TestCase):
 
     def test_hand_calculated_damage_formula(self):
         """SPEC §12.2: Công 59 Cấp 10 đánh Thủ 26 -> 52 (1.0) & 94 (1.8); Công 38 Cấp 10 đánh Thủ 36 -> 32."""
-        player = Combatant(name="Thể Tu", level=10, max_hp=516, cur_hp=516, atk=59, def_=36, spd=101)
-        wolf = Combatant(name="Hoang Lang", level=10, max_hp=180, cur_hp=180, atk=38, def_=26, spd=110)
+        player = Combatant(
+            name="Thể Tu", level=10, max_hp=516, cur_hp=516, atk=59, def_=36, spd=101
+        )
+        wolf = Combatant(
+            name="Hoang Lang",
+            level=10,
+            max_hp=180,
+            cur_hp=180,
+            atk=38,
+            def_=26,
+            spd=110,
+        )
 
-        d_basic, is_crit1 = calc_hit_damage(player, wolf, 1.0, allow_crit=False, use_variance=False)
+        d_basic, is_crit1 = calc_hit_damage(
+            player, wolf, 1.0, allow_crit=False, use_variance=False
+        )
         self.assertFalse(is_crit1)
         self.assertEqual(d_basic, 52)
 
-        d_skill, _ = calc_hit_damage(player, wolf, 1.8, allow_crit=False, use_variance=False)
+        d_skill, _ = calc_hit_damage(
+            player, wolf, 1.8, allow_crit=False, use_variance=False
+        )
         self.assertEqual(d_skill, 94)
 
-        d_wolf, _ = calc_hit_damage(wolf, player, 1.0, allow_crit=False, use_variance=False)
+        d_wolf, _ = calc_hit_damage(
+            wolf, player, 1.0, allow_crit=False, use_variance=False
+        )
         self.assertEqual(d_wolf, 32)
 
     def test_lazy_stamina_regeneration(self):
-        cur, ts, sec_full = compute_stamina(50, 1000, 1000 + 360 * 10 + 120, stamina_max=120, regen_sec=360)
+        cur, ts, sec_full = compute_stamina(
+            50, 1000, 1000 + 360 * 10 + 120, stamina_max=120, regen_sec=360
+        )
         self.assertEqual(cur, 60)
         self.assertEqual(ts, 1000 + 360 * 10)
         self.assertEqual(sec_full, 240 + 59 * 360)
 
         # Vượt trần từ Hồi Linh Đan được bảo toàn
-        over_cur, over_ts, over_sec = compute_stamina(145, 1000, 2000, stamina_max=120, regen_sec=360)
+        over_cur, over_ts, over_sec = compute_stamina(
+            145, 1000, 2000, stamina_max=120, regen_sec=360
+        )
         self.assertEqual(over_cur, 145)
         self.assertEqual(over_ts, 2000)
         self.assertEqual(over_sec, 0)
@@ -105,8 +137,12 @@ class TestPveEngine(unittest.TestCase):
         # Tầng 5 (boss): săn thắng bao nhiêu lần cũng không tự mở tầng 6 nếu chưa hạ boss
         f, w, unlocked = compute_tower_progress_after_hunt(5, 5, 5, 0, [])
         self.assertEqual((f, unlocked), (5, False))
-        f, w, cleared, first_clear, unlocked = compute_tower_progress_after_boss(5, 5, w, [])
-        self.assertEqual((f, w, cleared, first_clear, unlocked), (6, 0, [5], True, True))
+        f, w, cleared, first_clear, unlocked = compute_tower_progress_after_boss(
+            5, 5, w, []
+        )
+        self.assertEqual(
+            (f, w, cleared, first_clear, unlocked), (6, 0, [5], True, True)
+        )
 
     def test_daily_quests_and_captcha(self):
         q1 = generate_daily_quests(123, 456, "2026-12-19")
@@ -151,15 +187,33 @@ class TestPveEngine(unittest.TestCase):
 
         hp = compute_initial_raid_hp(5, 20, 1.0)
         self.assertGreater(hp, 5000)
-        self.assertEqual(compute_next_guild_hp_mult(1.0, killed=True, elapsed_hours=3.0), 1.2)
+        self.assertEqual(
+            compute_next_guild_hp_mult(1.0, killed=True, elapsed_hours=3.0), 1.2
+        )
         self.assertEqual(compute_next_guild_hp_mult(1.0, killed=False), 0.85)
 
         parts = [
-            {"user_id": str(100 + i), "damage": (12 - i) * 1000, "level": 20, "realm_idx": 2, "account_age_days": 30}
+            {
+                "user_id": str(100 + i),
+                "damage": (12 - i) * 1000,
+                "level": 20,
+                "realm_idx": 2,
+                "account_age_days": 30,
+            }
             for i in range(10)
         ]
-        parts.append({"user_id": "999", "damage": 500, "level": 8, "realm_idx": 0, "account_age_days": 30})
-        rewards = compute_raid_settlement_rewards(parts, killed=True, killer_id="104", reward_mult=1.0)
+        parts.append(
+            {
+                "user_id": "999",
+                "damage": 500,
+                "level": 8,
+                "realm_idx": 0,
+                "account_age_days": 30,
+            }
+        )
+        rewards = compute_raid_settlement_rewards(
+            parts, killed=True, killer_id="104", reward_mult=1.0
+        )
         top1 = rewards[0]
         self.assertEqual(top1.user_id, "100")
         self.assertIn("thien_dao", top1.chests)

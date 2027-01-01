@@ -1,4 +1,5 @@
 {
+  "set_recipes": {"suong_mai": {"level": 25, "linh_van_thach": 3}, "nhat_quang": {"level": 35, "linh_van_thach": 10}, "thien_ha": {"level": 45, "linh_van_thach": 25}},
   "slots": {
     "weapon": {
       "id": "weapon",

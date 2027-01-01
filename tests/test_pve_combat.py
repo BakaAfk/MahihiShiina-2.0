@@ -4,9 +4,9 @@ import random
 import unittest
 
 from pve.combat import (
+    REGISTERED_EFFECT_HANDLERS,
     BattleState,
     DotEffect,
-    REGISTERED_EFFECT_HANDLERS,
     advance_until_player_turn,
     build_boss_battle,
     choose_ai_action,
@@ -15,7 +15,7 @@ from pve.combat import (
 )
 from pve.data import get_game_data
 from pve.stats import aggregate_character_stats, build_expected_player_stats
-
+from scripts.toir_floor50 import floor50_profile
 
 SIM_V22_BUILDS: list[tuple[str, str, str | None]] = [
     ("kiem_tu", "truong_kiem", "duong_kiem_ho_lo"),
@@ -53,7 +53,9 @@ class TestPveCombat(unittest.TestCase):
     def test_core_combat_mechanics_and_serialization(self):
         """SPEC §12.6: Tụ Lực mỗi hành động 4; Cuồng Nộ lượt 20 (15 cho Viêm Ma); trần 30 lượt; Thủ Thế -50%; Song Thủ; tối đa 1 hồi sinh."""
         rng = random.Random(101)
-        stats_2h = build_expected_player_stats(20, "binh_gia", "truong_thuong", "ho_thuan")
+        stats_2h = build_expected_player_stats(
+            20, "binh_gia", "truong_thuong", "ho_thuan"
+        )
         self.assertTrue(stats_2h.two_handed)
         self.assertIsNone(stats_2h.offhand_id)
 
@@ -78,9 +80,7 @@ class TestPveCombat(unittest.TestCase):
         r2 = random.Random(555)
         advance_until_player_turn(s_no_guard, r1)
         advance_until_player_turn(s_guard, r2)
-        hp_before = s_guard.player.cur_hp
-        execute_player_action(s_no_guard, "potion", r1) if False else None
-        # Cho người chơi đứng yên hoặc Thủ Thế rồi nhận đòn boss
+        # So sánh sát thương nhận sau khi dùng thuốc và sau khi Thủ Thế.
         s_no_guard.player.cur_hp = s_no_guard.player.max_hp - 10
         s_guard.player.cur_hp = s_guard.player.max_hp - 10
         s_no_guard.player.potions_left = 1
@@ -89,7 +89,9 @@ class TestPveCombat(unittest.TestCase):
         dmg_taken_no_guard = s_no_guard.player.max_hp - s_no_guard.player.cur_hp
         dmg_taken_guard = s_guard.player.max_hp - s_guard.player.cur_hp
         self.assertLess(dmg_taken_guard, dmg_taken_no_guard)
-        self.assertAlmostEqual(dmg_taken_guard / max(1, dmg_taken_no_guard), 0.5, delta=0.1)
+        self.assertAlmostEqual(
+            dmg_taken_guard / max(1, dmg_taken_no_guard), 0.5, delta=0.1
+        )
 
         # Kiểm tra Tụ Lực ở hành động thứ 4
         s_charge = build_boss_battle(tank_stats, 10, enable_mechanics=False)
@@ -158,15 +160,26 @@ class TestPveCombat(unittest.TestCase):
         trials_per_build = 300
 
         for floor, bcfg in sorted(gd.bosses_by_floor.items()):
+            if floor == 50:
+                self.assertEqual(bcfg["hp"], 11250)
+                self.assertEqual(bcfg["target_winrate"], 0.75)
             lv = int(bcfg["level"])
             target_wr = float(bcfg["target_winrate"])
             build_wrs: list[float] = []
             for school_id, weapon_id, offhand_id in SIM_V22_BUILDS:
-                p_stats = build_expected_player_stats(lv, school_id, weapon_id, offhand_id)
+                p_stats = (
+                    floor50_profile(school_id, weapon_id, offhand_id)
+                    if floor == 50
+                    else build_expected_player_stats(
+                        lv, school_id, weapon_id, offhand_id
+                    )
+                )
                 wins = 0
-                for _ in range(trials_per_build):
+                for trial in range(trials_per_build):
                     st = build_boss_battle(p_stats, floor, enable_mechanics=True)
-                    run_auto_battle(st, rng)
+                    run_auto_battle(
+                        st, random.Random(20270101 + trial) if floor == 50 else rng
+                    )
                     if st.status == "won":
                         wins += 1
                 build_wrs.append(wins / trials_per_build)
@@ -281,7 +294,9 @@ class TestPveCombat(unittest.TestCase):
         self.assertEqual(act_td, "offhand_skill")
 
         # 10. Mặc Gia: Khôi Lỗi đã vỡ ở lượt bình thường -> lập tức dùng Mặc Thủ dựng lại
-        stats_mg = build_expected_player_stats(25, "mac_gia", "co_quan_no", "khoi_loi_ti")
+        stats_mg = build_expected_player_stats(
+            25, "mac_gia", "co_quan_no", "khoi_loi_ti"
+        )
         st_mg = build_boss_battle(stats_mg, 25, enable_mechanics=True)
         st_mg.player_turn = 5
         st_mg.boss_charging = False
@@ -291,7 +306,9 @@ class TestPveCombat(unittest.TestCase):
         self.assertEqual(act_mg, "signature")
 
         # 11. Võ Phu: ở đúng 3 tầng Quyền Ý -> đánh thường lên 4 tầng trước khi tung Thần Nhân Lôi Cổ Thức 4 quyền
-        stats_vp = build_expected_player_stats(25, "vo_phu", "quyen_sao", "duong_kiem_ho_lo")
+        stats_vp = build_expected_player_stats(
+            25, "vo_phu", "quyen_sao", "duong_kiem_ho_lo"
+        )
         st_vp = build_boss_battle(stats_vp, 25, enable_mechanics=True)
         st_vp.player_turn = 5
         st_vp.boss_charging = False

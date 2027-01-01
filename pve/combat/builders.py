@@ -95,10 +95,15 @@ def build_player_combatant(
         potions_left=max(0, int(potions)),
     )
 
+    if stats.healing_pct:
+        p.mechanic_data["healing_pct"] = stats.healing_pct
+
     # Khởi tạo Khôi Lỗi Mặc Gia (Khôi Lỗi Hộ Chủ)
     has_xao_thu = "unique_xao_thu_khoi_ti" in p.effect_codes
     has_van_co = "unique_van_co_khoi_ti" in p.effect_codes
-    xao_thu_atk = float(gd.uniques["xao_thu_khoi_ti"]["puppet_atk_bonus"]) if has_xao_thu else 0.0
+    xao_thu_atk = (
+        float(gd.uniques["xao_thu_khoi_ti"]["puppet_atk_bonus"]) if has_xao_thu else 0.0
+    )
     van_co_atk = (
         _mythic_param(p, "van_co_khoi_ti", "puppet_atk_bonus", 0.0, 0.05)
         if has_van_co
@@ -153,11 +158,11 @@ def build_player_combatant(
     # Hook đầu trận của Set, Unique & Linh Văn
     if "set_han_long_4" in p.effect_codes:
         sh_pct = float(gd.sets["han_long"]["bonus_4"]["start_shield_hp_pct"])
-        p.shield = max(p.shield, round(p.max_hp * sh_pct))
+        p.shield = max(p.shield, p.shield_amount(round(p.max_hp * sh_pct)))
 
     khai_thuan_pct = _engraving_pct(p, "lv_khai_thuan", 11.5)
     if khai_thuan_pct > 0:
-        p.shield += max(1, round(p.max_hp * khai_thuan_pct))
+        p.shield += p.shield_amount(max(1, round(p.max_hp * khai_thuan_pct)))
 
     if "unique_truy_phong_hai" in p.effect_codes:
         p.gauge += 1000
@@ -186,26 +191,54 @@ def build_monster_combatant(
     mcfg = gd.monsters_cfg
     f = mcfg["base_formula"]
 
-    base_hp = float(f["hp"]["quad"]) * lv * lv + float(f["hp"]["lin"]) * lv + float(f["hp"]["const"])
-    base_atk = float(f["atk"]["quad"]) * lv * lv + float(f["atk"]["lin"]) * lv + float(f["atk"]["const"])
-    base_def = float(f["def"]["quad"]) * lv * lv + float(f["def"]["lin"]) * lv + float(f["def"]["const"])
+    base_hp = (
+        float(f["hp"]["quad"]) * lv * lv
+        + float(f["hp"]["lin"]) * lv
+        + float(f["hp"]["const"])
+    )
+    base_atk = (
+        float(f["atk"]["quad"]) * lv * lv
+        + float(f["atk"]["lin"]) * lv
+        + float(f["atk"]["const"])
+    )
+    base_def = (
+        float(f["def"]["quad"]) * lv * lv
+        + float(f["def"]["lin"]) * lv
+        + float(f["def"]["const"])
+    )
 
     arch_keys = list(mcfg["archetypes"].keys())
-    arch_key = archetype_id if archetype_id in mcfg["archetypes"] else rng.choice(arch_keys)
+    arch_key: str = (
+        archetype_id
+        if archetype_id is not None and archetype_id in mcfg["archetypes"]
+        else str(rng.choice(arch_keys))
+    )
     arch = mcfg["archetypes"][arch_key]
 
     elite_cfg = mcfg["elite"]
-    is_elite = force_elite if force_elite is not None else (rng.random() < float(elite_cfg["spawn_chance"]))
+    is_elite = (
+        force_elite
+        if force_elite is not None
+        else (rng.random() < float(elite_cfg["spawn_chance"]))
+    )
 
-    hp_mult = float(arch["hp_mult"]) * (float(elite_cfg["hp_mult"]) if is_elite else 1.0)
-    atk_mult = float(arch["atk_mult"]) * (float(elite_cfg["atk_mult"]) if is_elite else 1.0)
-    def_mult = float(arch["def_mult"]) * (float(elite_cfg["def_mult"]) if is_elite else 1.0)
+    hp_mult = float(arch["hp_mult"]) * (
+        float(elite_cfg["hp_mult"]) if is_elite else 1.0
+    )
+    atk_mult = float(arch["atk_mult"]) * (
+        float(elite_cfg["atk_mult"]) if is_elite else 1.0
+    )
+    def_mult = float(arch["def_mult"]) * (
+        float(elite_cfg["def_mult"]) if is_elite else 1.0
+    )
 
     raw_name = str(mcfg["names_by_zone"][str(zone_id)][arch_key])
     name = f"{raw_name} [Tinh Anh]" if is_elite else raw_name
 
     ailment_chance = float(arch.get("ailment_chance", 0.0))
-    ailment_type = str(gd.zones[zone_id]["special_ailment"]) if ailment_chance > 0 else None
+    ailment_type = (
+        str(gd.zones[zone_id]["special_ailment"]) if ailment_chance > 0 else None
+    )
 
     hp_val = max(1, round(base_hp * hp_mult))
     enemy = Combatant(
@@ -317,9 +350,13 @@ def build_raid_battle(
     lv = max(10, int(raid_level))
 
     base_atk = float(sf["atk_mult"]) * (
-        float(sf["atk_quad"]) * lv * lv + float(sf["atk_lin"]) * lv + float(sf["atk_const"])
+        float(sf["atk_quad"]) * lv * lv
+        + float(sf["atk_lin"]) * lv
+        + float(sf["atk_const"])
     )
-    base_def = float(sf["def_mult"]) * (float(sf["def_lin"]) * lv + float(sf["def_const"]))
+    base_def = float(sf["def_mult"]) * (
+        float(sf["def_lin"]) * lv + float(sf["def_const"])
+    )
 
     hp_ratio = max(0.0, min(1.0, float(current_hp) / max(1.0, float(max_hp))))
     active_phase = bcfg["phases"][-1]
@@ -336,7 +373,9 @@ def build_raid_battle(
     if effect == "player_crit_halved":
         player.crit = round(player.crit * 0.5, 2)
     elif effect == "permanent_burn":
-        burn_dmg = max(1, round(base_atk * float(active_phase.get("burn_atk_pct", 0.10))))
+        burn_dmg = max(
+            1, round(base_atk * float(active_phase.get("burn_atk_pct", 0.10)))
+        )
         player.dots.append(DotEffect(kind="burn", damage=burn_dmg, turns=99))
 
     # Để Hung Thú không chết giả trong mô phỏng khi máu thật còn rất lớn hoặc rất nhỏ,
@@ -353,7 +392,10 @@ def build_raid_battle(
         crit=float(sf["crit"]),
         cdmg=float(sf["cdmg"]),
         is_boss=True,
-        mechanic_data={"raid_hp_offset": sim_hp - int(current_hp), "raid_max_hp": int(max_hp)},
+        mechanic_data={
+            "raid_hp_offset": sim_hp - int(current_hp),
+            "raid_max_hp": int(max_hp),
+        },
     )
     if effect == "boss_reflect_10":
         boss.reflect_val = float(active_phase.get("boss_reflect_pct", 0.10))
@@ -379,7 +421,7 @@ def build_abyss_wave_combatant(
     weekly_affix_ids: list[str] | tuple[str, ...] = (),
 ) -> Combatant:
     """Dựng `Combatant` kẻ địch cho 1 đợt trong Tâm Ma Vực, áp dụng `cuong_bao` và `hu_vo_giap`."""
-    affixes = set(str(a) for a in weekly_affix_ids)
+    affixes = {str(a) for a in weekly_affix_ids}
     hp_val = max(1, int(wave_cfg["max_hp"]))
     atk_val = max(1, int(wave_cfg["atk"]))
     def_val = max(0, int(wave_cfg.get("def_", wave_cfg.get("def", 0))))
@@ -389,7 +431,9 @@ def build_abyss_wave_combatant(
 
     m_data = copy.deepcopy(wave_cfg.get("mechanic_data") or {})
     if "cuong_bao" in affixes and not m_data.get("cuong_bao_applied"):
-        atk_val = max(1, round(atk_val * (1 + affix_value("cuong_bao", "atk_pct") / 100)))
+        atk_val = max(
+            1, round(atk_val * (1 + affix_value("cuong_bao", "atk_pct") / 100))
+        )
         crit_val = min(100.0, round(crit_val + affix_value("cuong_bao", "crit"), 2))
         m_data["cuong_bao_applied"] = True
 
@@ -412,7 +456,10 @@ def build_abyss_wave_combatant(
     )
 
     if "hu_vo_giap" in affixes:
-        enemy.shield = max(enemy.shield, max(1, round(enemy.max_hp * affix_value("hu_vo_giap", "shield_pct") / 100)))
+        enemy.shield = max(
+            enemy.shield,
+            max(1, round(enemy.max_hp * affix_value("hu_vo_giap", "shield_pct") / 100)),
+        )
 
     return enemy
 
@@ -443,10 +490,20 @@ def build_abyss_battle(
     remaining_waves = [copy.deepcopy(w) for w in waves[1:]]
 
     boss_floor = is_abyss_boss_floor(f)
-    max_turns = int(acfg.get("boss_max_player_turns", 50) if boss_floor else acfg.get("normal_max_player_turns", 40))
-    enrage_turn = int(acfg.get("boss_enrage_turn", 35) if boss_floor else acfg.get("normal_enrage_turn", 28))
+    max_turns = int(
+        acfg.get("boss_max_player_turns", 50)
+        if boss_floor
+        else acfg.get("normal_max_player_turns", 40)
+    )
+    enrage_turn = int(
+        acfg.get("boss_enrage_turn", 35)
+        if boss_floor
+        else acfg.get("normal_enrage_turn", 28)
+    )
     charge_every = int(gd.bosses_cfg["charge_every_actions"])
-    boss_charging = bool(first_enemy.is_boss and ((first_enemy.actions_taken + 1) % charge_every == 0))
+    boss_charging = bool(
+        first_enemy.is_boss and ((first_enemy.actions_taken + 1) % charge_every == 0)
+    )
 
     return BattleState(
         mode="abyss",

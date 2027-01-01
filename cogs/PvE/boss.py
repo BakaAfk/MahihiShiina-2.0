@@ -16,8 +16,15 @@ from pve.items import format_item_label
 from utils.audit_logger import emit_log
 from utils.economy_db import EconomyError, fmt_coins
 from utils.pve_db import get_pve_db
-from utils.pve_ui import ensure_pve_access, format_auto_equip_drop_tag, get_pve_user_lock, hp_bar, record_and_gate_captcha
-from utils.ui import Theme, disable_all_buttons, make_embed, send_error, warning_embed
+from utils.pve_ui import (
+    announce_session_raid,
+    ensure_pve_access,
+    format_auto_equip_drop_tag,
+    get_pve_user_lock,
+    hp_bar,
+    record_and_gate_captcha,
+)
+from utils.ui import Theme, make_embed, send_error, warning_embed
 
 
 def build_boss_battle_embed(
@@ -29,7 +36,7 @@ def build_boss_battle_embed(
     st: BattleState = sess["state"]
     p = st.player
     b = st.enemy
-    bcfg = gd.bosses_by_floor[int(sess["floor"])]
+    _ = gd.bosses_by_floor[int(sess["floor"])]
 
     boss_tags: list[str] = []
     if b.shield > 0:
@@ -50,7 +57,9 @@ def build_boss_battle_embed(
         f"**{b.name}** {hp_bar(b.cur_hp, b.max_hp)} **{b.cur_hp:,} / {b.max_hp:,}**{boss_tag_str}",
     ]
     if st.boss_charging and st.status == "active":
-        lines.append("**[Cảnh báo] Yêu Vương đang Tụ Lực! Đòn kế tiếp gây 200% sát thương.**")
+        lines.append(
+            "**[Cảnh báo] Yêu Vương đang Tụ Lực! Đòn kế tiếp gây 200% sát thương.**"
+        )
 
     sch = gd.schools.get(p.school_id) if p.school_id else None
     sch_name = sch["name"] if sch else "Tu Sĩ"
@@ -69,14 +78,17 @@ def build_boss_battle_embed(
         if alive_p:
             p_tags.append(f"Khôi Lỗi **{alive_p[0].cur_hp:,} SL**")
 
-    dai_avail = 0 if p.big_potion_used else min(1, int(sess.get("shop_dai_hoan_dan", 0)))
+    dai_avail = (
+        0 if p.big_potion_used else min(1, int(sess.get("shop_dai_hoan_dan", 0)))
+    )
     dai_note = " *(đã dùng)*" if p.big_potion_used else ""
     ai_item_on = bool(sess.get("auto_use_items", True))
     lines.extend(
         [
             "",
             f"**{author_name}** — {sch_name} Cấp {p.level}{w_txt}",
-            f"Sinh Lực {hp_bar(p.cur_hp, p.max_hp)} **{p.cur_hp:,} / {p.max_hp:,}** • " + " • ".join(p_tags),
+            f"Sinh Lực {hp_bar(p.cur_hp, p.max_hp)} **{p.cur_hp:,} / {p.max_hp:,}** • "
+            + " • ".join(p_tags),
             f"Hồi Huyết Đan: **{p.potions_left}/3** • Đại Hoàn Đan: **{dai_avail}/1**{dai_note} • AI dùng đồ: **{'BẬT' if ai_item_on else 'TẮT'}**",
         ]
     )
@@ -90,7 +102,9 @@ def build_boss_battle_embed(
         lines.append("\n" + "\n".join(f"• {lg}" for lg in recent_logs))
 
     color = Theme.PRIMARY
-    title_suffix = f"Lượt {min(st.player_turn, st.max_player_turns)}/{st.max_player_turns}"
+    title_suffix = (
+        f"Lượt {min(st.player_turn, st.max_player_turns)}/{st.max_player_turns}"
+    )
     if st.status == "won":
         color = Theme.SUCCESS
         title_suffix = "CHIẾN THẮNG!"
@@ -117,19 +131,27 @@ def build_boss_battle_embed(
                 if settlement["unlocked_next_floor"]
                 else ""
             )
-            shard_txt = f" • **+{settlement['shards_gained']} Mảnh Thiên Đạo**" if settlement["shards_gained"] else ""
+            shard_txt = (
+                f" • **+{settlement['shards_gained']} Mảnh Thiên Đạo**"
+                if settlement["shards_gained"]
+                else ""
+            )
+            realm_stones = int(settlement.get("realm_stones_gained", 0))
+            realm_txt = f" • **+{realm_stones} Đá Phá Cảnh**" if realm_stones else ""
             drop_lines = [
                 f"• {format_item_label(it, include_short_id=True)} *(iLv {it['ilv']})*"
                 + format_auto_equip_drop_tag(it)
                 for it in settlement["kept_items"]
             ]
             for it, dust, _ in settlement["auto_dismantled"]:
-                drop_lines.append(f"• {format_item_label(it)} → tự Luyện Hóa (**+{dust} Linh Trần**)")
+                drop_lines.append(
+                    f"• {format_item_label(it)} → tự Luyện Hóa (**+{dust} Linh Trần**)"
+                )
             embed.add_field(
                 name="Chiến Lợi Phẩm",
                 value=(
                     f"{fc_badge}**+{settlement['tuvi_gained']:,} Tu Vi** • **+{fmt_coins(settlement['sc_gained'])}** • "
-                    f"**+{settlement['stones_gained']} Huyền Thiết**{shard_txt}\n"
+                    f"**+{settlement['stones_gained']} Huyền Thiết**{shard_txt}{realm_txt}\n"
                     + "\n".join(drop_lines)
                     + f"\nBảo hiểm Cam: `{settlement['cam_pity_after']}/80`"
                     + unlock_txt
@@ -155,7 +177,13 @@ def build_boss_battle_embed(
 class BossBattleView(disnake.ui.View):
     """Bảng điều khiển trận đánh Yêu Vương theo lượt (custom_id gắn `session_id:turn:action`)."""
 
-    def __init__(self, cog: "PveBoss", guild_id: int, author: disnake.abc.User, sess: dict[str, Any]):
+    def __init__(
+        self,
+        cog: PveBoss,
+        guild_id: int,
+        author: disnake.abc.User,
+        sess: dict[str, Any],
+    ):
         super().__init__(timeout=600.0)
         self.cog = cog
         self.guild_id = guild_id
@@ -175,11 +203,19 @@ class BossBattleView(disnake.ui.View):
         turn = st.player_turn
 
         # Hàng 0: Đánh thường · Binh Khí Kỹ · Phụ Khí Kỹ · Bản Mệnh Thần Thông · Thủ Thế
-        self._add_action_btn("Đánh", disnake.ButtonStyle.primary, f"pve:boss:{sid}:{turn}:basic", "basic", row=0)
+        self._add_action_btn(
+            "Đánh",
+            disnake.ButtonStyle.primary,
+            f"pve:boss:{sid}:{turn}:basic",
+            "basic",
+            row=0,
+        )
 
         if p.weapon_id and p.weapon_id in gd.weapons:
             w_sk = gd.weapons[p.weapon_id]["skill"]
-            w_lbl = f"{w_sk['name']} ({p.weapon_cd})" if p.weapon_cd > 0 else w_sk["name"]
+            w_lbl = (
+                f"{w_sk['name']} ({p.weapon_cd})" if p.weapon_cd > 0 else w_sk["name"]
+            )
             self._add_action_btn(
                 w_lbl[:80],
                 disnake.ButtonStyle.primary,
@@ -191,7 +227,9 @@ class BossBattleView(disnake.ui.View):
 
         if not p.two_handed and p.offhand_id and p.offhand_id in gd.offhands:
             o_sk = gd.offhands[p.offhand_id]["skill"]
-            o_lbl = f"{o_sk['name']} ({p.offhand_cd})" if p.offhand_cd > 0 else o_sk["name"]
+            o_lbl = (
+                f"{o_sk['name']} ({p.offhand_cd})" if p.offhand_cd > 0 else o_sk["name"]
+            )
             self._add_action_btn(
                 o_lbl[:80],
                 disnake.ButtonStyle.secondary,
@@ -213,7 +251,13 @@ class BossBattleView(disnake.ui.View):
                 row=0,
             )
 
-        self._add_action_btn("Thủ Thế", disnake.ButtonStyle.secondary, f"pve:boss:{sid}:{turn}:guard", "guard", row=0)
+        self._add_action_btn(
+            "Thủ Thế",
+            disnake.ButtonStyle.secondary,
+            f"pve:boss:{sid}:{turn}:guard",
+            "guard",
+            row=0,
+        )
 
         # Hàng 1 (riêng cho Phù Lục Sư): Select Menu chọn lá phù trong Phù Lục Bảo Hạp
         next_row = 1
@@ -239,7 +283,11 @@ class BossBattleView(disnake.ui.View):
                 sel.callback = self._on_talisman_select
                 self.add_item(sel)
             else:
-                wait_txt = f"Phù Lục Bảo Hạp (hồi {p.talisman_cd})" if p.talisman_cd > 0 else "Phù Lục Bảo Hạp (chờ vẽ phù)"
+                wait_txt = (
+                    f"Phù Lục Bảo Hạp (hồi {p.talisman_cd})"
+                    if p.talisman_cd > 0
+                    else "Phù Lục Bảo Hạp (chờ vẽ phù)"
+                )
                 self._add_action_btn(
                     wait_txt,
                     disnake.ButtonStyle.success,
@@ -259,7 +307,11 @@ class BossBattleView(disnake.ui.View):
             disabled=p.potions_left <= 0,
             row=next_row,
         )
-        dai_avail = 0 if p.big_potion_used else min(1, int(self.sess.get("shop_dai_hoan_dan", 0)))
+        dai_avail = (
+            0
+            if p.big_potion_used
+            else min(1, int(self.sess.get("shop_dai_hoan_dan", 0)))
+        )
         can_big = dai_avail > 0
         self._add_action_btn(
             f"Đại Hoàn Đan ({dai_avail})",
@@ -269,17 +321,31 @@ class BossBattleView(disnake.ui.View):
             disabled=not can_big,
             row=next_row,
         )
-        self._add_action_btn("Tự động", disnake.ButtonStyle.secondary, f"pve:boss:{sid}:{turn}:auto", "auto", row=next_row)
+        self._add_action_btn(
+            "Tự động",
+            disnake.ButtonStyle.secondary,
+            f"pve:boss:{sid}:{turn}:auto",
+            "auto",
+            row=next_row,
+        )
         ai_item_on = bool(self.sess.get("auto_use_items", True))
         toggle_item_btn = disnake.ui.Button(
             label=f"AI dùng đồ: {'BẬT' if ai_item_on else 'TẮT'}",
-            style=disnake.ButtonStyle.success if ai_item_on else disnake.ButtonStyle.secondary,
+            style=disnake.ButtonStyle.success
+            if ai_item_on
+            else disnake.ButtonStyle.secondary,
             custom_id=f"pve:boss:{sid}:{turn}:toggle_auto_items",
             row=next_row,
         )
         toggle_item_btn.callback = self._on_toggle_auto_use_items
         self.add_item(toggle_item_btn)
-        self._add_action_btn("Rút lui", disnake.ButtonStyle.danger, f"pve:boss:{sid}:{turn}:flee", "flee", row=next_row)
+        self._add_action_btn(
+            "Rút lui",
+            disnake.ButtonStyle.danger,
+            f"pve:boss:{sid}:{turn}:flee",
+            "flee",
+            row=next_row,
+        )
 
     def _add_action_btn(
         self,
@@ -291,14 +357,20 @@ class BossBattleView(disnake.ui.View):
         disabled: bool = False,
         row: int = 0,
     ) -> None:
-        btn = disnake.ui.Button(label=label, style=style, custom_id=custom_id, disabled=disabled, row=row)
+        btn = disnake.ui.Button(
+            label=label, style=style, custom_id=custom_id, disabled=disabled, row=row
+        )
         btn.callback = self._make_action_cb(action)
         self.add_item(btn)
 
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.author.id:
             await interaction.response.send_message(
-                embed=warning_embed("Không phải trận đấu của bạn", "Chỉ người khiêu chiến mới điều khiển được trận này.", use_now=False),
+                embed=warning_embed(
+                    "Không phải trận đấu của bạn",
+                    "Chỉ người khiêu chiến mới điều khiển được trận này.",
+                    use_now=False,
+                ),
                 ephemeral=True,
             )
             return False
@@ -314,12 +386,16 @@ class BossBattleView(disnake.ui.View):
         chosen = interaction.values[0] if interaction.values else None
         await self._dispatch(interaction, "signature", chosen)
 
-    async def _on_toggle_auto_use_items(self, interaction: disnake.MessageInteraction) -> None:
+    async def _on_toggle_auto_use_items(
+        self, interaction: disnake.MessageInteraction
+    ) -> None:
         lock = get_pve_user_lock(self.guild_id, self.author.id)
         async with lock:
             if self.sess.get("status") != "active":
                 await interaction.response.send_message(
-                    embed=warning_embed("Trận đã kết thúc", "Trận Khiêu Chiến này đã kết thúc rồi."),
+                    embed=warning_embed(
+                        "Trận đã kết thúc", "Trận Khiêu Chiến này đã kết thúc rồi."
+                    ),
                     ephemeral=True,
                 )
                 return
@@ -333,7 +409,9 @@ class BossBattleView(disnake.ui.View):
                     auto_use_items=next_val,
                 )
             except (EconomyError, ValueError) as exc:
-                await interaction.response.send_message(embed=warning_embed("Không thể cập nhật", str(exc)), ephemeral=True)
+                await interaction.response.send_message(
+                    embed=warning_embed("Không thể cập nhật", str(exc)), ephemeral=True
+                )
                 return
             self.sess["auto_use_items"] = next_val == "on"
             self._rebuild_components()
@@ -342,7 +420,9 @@ class BossBattleView(disnake.ui.View):
 
         await interaction.response.edit_message(embed=embed, view=self)
 
-    async def _dispatch(self, interaction: disnake.MessageInteraction, action: str, talisman: str | None) -> None:
+    async def _dispatch(
+        self, interaction: disnake.MessageInteraction, action: str, talisman: str | None
+    ) -> None:
         lock = get_pve_user_lock(self.guild_id, self.author.id)
         async with lock:
             try:
@@ -356,7 +436,9 @@ class BossBattleView(disnake.ui.View):
                     talisman=talisman,
                 )
             except (EconomyError, ValueError) as exc:
-                await interaction.response.send_message(embed=warning_embed("Không thể thực hiện", str(exc)), ephemeral=True)
+                await interaction.response.send_message(
+                    embed=warning_embed("Không thể thực hiện", str(exc)), ephemeral=True
+                )
                 return
 
             # Cập nhật state, UI và registry ngay trong lock để tránh race với AFK watchdog
@@ -370,9 +452,13 @@ class BossBattleView(disnake.ui.View):
             else:
                 self.cog._touch_active_view(self.sess["id"], self, user_action=True)
 
-        await interaction.response.edit_message(embed=embed, view=None if finished else self)
+        await interaction.response.edit_message(
+            embed=embed, view=None if finished else self
+        )
         if finished:
-            await self.cog._log_mythic_if_any(self.guild_id, self.author, interaction.channel, self.sess)
+            await self.cog._log_mythic_if_any(
+                self.guild_id, self.author, interaction.channel, self.sess
+            )
 
 
 class PveBoss(commands.Cog):
@@ -382,7 +468,9 @@ class PveBoss(commands.Cog):
         self.bot = bot
         self.pve_db = get_pve_db()
         # session_id -> (user_last_act_ts, last_step_ts, view, message)
-        self._active_views: dict[str, tuple[float, float, BossBattleView, disnake.Message | None]] = {}
+        self._active_views: dict[
+            str, tuple[float, float, BossBattleView, disnake.Message | None]
+        ] = {}
 
     async def cog_load(self):
         self.afk_watchdog_loop.start()
@@ -420,7 +508,9 @@ class PveBoss(commands.Cog):
         if not self.bot.is_ready() or not self._active_views:
             return
         now = time.time()
-        for sid, (user_last_ts, last_step_ts, view, msg) in list(self._active_views.items()):
+        for sid, (user_last_ts, last_step_ts, view, msg) in list(
+            self._active_views.items()
+        ):
             if (now - last_step_ts) < 60.0:
                 continue
             full_auto = (now - user_last_ts) >= 180.0
@@ -458,7 +548,12 @@ class PveBoss(commands.Cog):
                     view.stop()
                 else:
                     # Giữ nguyên user_last_ts để đạt mốc 180s sẽ chuyển sang đánh hết trận (full_auto)
-                    self._active_views[sid] = (cur_entry[0], time.time(), view, cur_entry[3])
+                    self._active_views[sid] = (
+                        cur_entry[0],
+                        time.time(),
+                        view,
+                        cur_entry[3],
+                    )
                     msg = cur_entry[3]
 
             if msg is not None and embed is not None:
@@ -467,9 +562,17 @@ class PveBoss(commands.Cog):
                 except disnake.HTTPException:
                     pass
             if finished:
-                await self._log_mythic_if_any(view.guild_id, view.author, getattr(msg, "channel", None), view.sess)
+                await self._log_mythic_if_any(
+                    view.guild_id, view.author, getattr(msg, "channel", None), view.sess
+                )
 
-    async def _log_mythic_if_any(self, guild_id: int, author: disnake.abc.User, channel: Any, sess: dict[str, Any]) -> None:
+    async def _log_mythic_if_any(
+        self,
+        guild_id: int,
+        author: disnake.abc.User,
+        channel: Any,
+        sess: dict[str, Any],
+    ) -> None:
         settlement = sess.get("settlement") or {}
         for it in settlement.get("kept_items") or []:
             if it.get("rarity") == "do":
@@ -484,7 +587,9 @@ class PveBoss(commands.Cog):
                     summary=f"{author.display_name} đã đoạt được {format_item_label(it)} khi hạ Yêu Vương Tầng {sess['floor']}!",
                 )
 
-    async def _run_khieuchien(self, inter: disnake.ApplicationCommandInteraction, tang: int | None):
+    async def _run_khieuchien(
+        self, inter: disnake.ApplicationCommandInteraction, tang: int | None
+    ):
         if not await ensure_pve_access(inter):
             return
         if not await record_and_gate_captcha(inter, self.bot):
@@ -519,11 +624,19 @@ class PveBoss(commands.Cog):
 
         if sess["status"] == "active":
             if msg is not None:
-                await asyncio.to_thread(self.pve_db.bind_boss_session_message, sess["id"], inter.channel.id, msg.id)
+                await asyncio.to_thread(
+                    self.pve_db.bind_boss_session_message,
+                    sess["id"],
+                    inter.channel.id,
+                    msg.id,
+                )
             self._touch_active_view(sess["id"], view, msg, user_action=True)
         else:
             view.stop()
-            await self._log_mythic_if_any(inter.guild.id, inter.author, inter.channel, sess)
+            await self._log_mythic_if_any(
+                inter.guild.id, inter.author, inter.channel, sess
+            )
+        await announce_session_raid(self.bot, inter, sess)
 
 
 def setup(bot: commands.Bot):

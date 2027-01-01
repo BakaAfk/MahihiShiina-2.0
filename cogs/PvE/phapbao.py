@@ -14,11 +14,8 @@ from pve.data import get_game_data
 from pve.forge import (
     ForgeError,
     dismantle_yield,
-    hoanhinh_cost,
-    inventory_expansion_cost,
     preview_enhance,
     reroll_cost,
-    transfer_cost,
 )
 from pve.items import compute_item_main_stats, format_item_label, get_item_display_name
 from utils.audit_logger import emit_log
@@ -107,13 +104,19 @@ class EnhanceConfirmView(disnake.ui.View):
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.author.id:
             await interaction.response.send_message(
-                embed=warning_embed("Không phải Lò Rèn của bạn", "Hãy tự chạy `/phapbao cuonghoa`.", use_now=False),
+                embed=warning_embed(
+                    "Không phải Lò Rèn của bạn",
+                    "Hãy tự chạy `/phapbao kho`.",
+                    use_now=False,
+                ),
                 ephemeral=True,
             )
             return False
         return True
 
-    def build_preview_embed(self, item: dict[str, Any], char_state: dict[str, Any], note: str | None = None) -> disnake.Embed:
+    def build_preview_embed(
+        self, item: dict[str, Any], char_state: dict[str, Any], note: str | None = None
+    ) -> disnake.Embed:
         # Không giữ trạng thái Hộ Phù khi mục tiêu cường hóa dưới +13 (chưa có nguy cơ tụt cấp)
         if int(item.get("enhance", 0)) + 1 < 13:
             self.use_ho_phu = False
@@ -134,12 +137,24 @@ class EnhanceConfirmView(disnake.ui.View):
                 requester=self.author,
             )
 
-        pity_txt = f" + Thiên Công Tích Lũy **{prev.pity_bonus:.1f}%**" if prev.pity_bonus > 0 else ""
-        talis_txt = f" + Thiên Công Phù **{prev.talisman_bonus:.0f}%**" if prev.talisman_bonus > 0 else ""
+        pity_txt = (
+            f" + Thiên Công Tích Lũy **{prev.pity_bonus:.1f}%**"
+            if prev.pity_bonus > 0
+            else ""
+        )
+        talis_txt = (
+            f" + Thiên Công Phù **{prev.talisman_bonus:.0f}%**"
+            if prev.talisman_bonus > 0
+            else ""
+        )
         fail_txt = (
             "**Tụt 1 cấp** (gắn Hộ Phù để bảo vệ)"
             if prev.can_downgrade
-            else ("Giữ nguyên cấp *(đã gắn Hộ Phù)*" if (prev.target_level >= 13 and self.use_ho_phu) else f"Giữ nguyên +{prev.current_level}")
+            else (
+                "Giữ nguyên cấp *(đã gắn Hộ Phù)*"
+                if (prev.target_level >= 13 and self.use_ho_phu)
+                else f"Giữ nguyên +{prev.current_level}"
+            )
         )
 
         lines = []
@@ -155,7 +170,9 @@ class EnhanceConfirmView(disnake.ui.View):
             ]
         )
 
-        self.toggle_tcp_btn.label = f"Thiên Công Phù: {'BẬT' if self.use_thien_cong_phu else 'TẮT'}"
+        self.toggle_tcp_btn.label = (
+            f"Thiên Công Phù: {'BẬT' if self.use_thien_cong_phu else 'TẮT'}"
+        )
         self.toggle_hp_btn.label = f"Hộ Phù: {'BẬT' if self.use_ho_phu else 'TẮT'}"
         self.toggle_hp_btn.disabled = prev.target_level < 13
 
@@ -167,7 +184,9 @@ class EnhanceConfirmView(disnake.ui.View):
         )
 
     @disnake.ui.button(label="Đập Cường Hóa", style=disnake.ButtonStyle.success)
-    async def confirm_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+    async def confirm_btn(
+        self, button: disnake.ui.Button, interaction: disnake.MessageInteraction
+    ):
         pve_db = get_pve_db()
         lock = get_pve_user_lock(self.guild_id, self.author.id)
         async with lock:
@@ -180,9 +199,13 @@ class EnhanceConfirmView(disnake.ui.View):
                     use_thien_cong_phu=self.use_thien_cong_phu,
                     use_ho_phu=self.use_ho_phu,
                 )
-                char_state = await asyncio.to_thread(pve_db.get_character_state, self.guild_id, self.author.id)
+                char_state = await asyncio.to_thread(
+                    pve_db.get_character_state, self.guild_id, self.author.id
+                )
             except (EconomyError, ForgeError) as exc:
-                await interaction.response.send_message(embed=warning_embed("Không thể Cường Hóa", str(exc)), ephemeral=True)
+                await interaction.response.send_message(
+                    embed=warning_embed("Không thể Cường Hóa", str(exc)), ephemeral=True
+                )
                 return
 
         out = res["outcome"]
@@ -216,37 +239,61 @@ class EnhanceConfirmView(disnake.ui.View):
             )
 
     @disnake.ui.button(label="Thiên Công Phù: TẮT", style=disnake.ButtonStyle.secondary)
-    async def toggle_tcp_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+    async def toggle_tcp_btn(
+        self, button: disnake.ui.Button, interaction: disnake.MessageInteraction
+    ):
         self.use_thien_cong_phu = not self.use_thien_cong_phu
         pve_db = get_pve_db()
         try:
-            item = await asyncio.to_thread(pve_db.get_item, self.guild_id, self.author.id, self.item_id)
-            char_state = await asyncio.to_thread(pve_db.get_character_state, self.guild_id, self.author.id)
+            item = await asyncio.to_thread(
+                pve_db.get_item, self.guild_id, self.author.id, self.item_id
+            )
+            char_state = await asyncio.to_thread(
+                pve_db.get_character_state, self.guild_id, self.author.id
+            )
         except EconomyError as exc:
             disable_all_buttons(self)
             await interaction.response.edit_message(view=self)
-            await interaction.followup.send(embed=warning_embed("Pháp Bảo không còn khả dụng", str(exc)), ephemeral=True)
+            await interaction.followup.send(
+                embed=warning_embed("Pháp Bảo không còn khả dụng", str(exc)),
+                ephemeral=True,
+            )
             self.stop()
             return
-        await interaction.response.edit_message(embed=self.build_preview_embed(item, char_state), view=self)
+        await interaction.response.edit_message(
+            embed=self.build_preview_embed(item, char_state), view=self
+        )
 
     @disnake.ui.button(label="Hộ Phù: TẮT", style=disnake.ButtonStyle.secondary)
-    async def toggle_hp_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+    async def toggle_hp_btn(
+        self, button: disnake.ui.Button, interaction: disnake.MessageInteraction
+    ):
         self.use_ho_phu = not self.use_ho_phu
         pve_db = get_pve_db()
         try:
-            item = await asyncio.to_thread(pve_db.get_item, self.guild_id, self.author.id, self.item_id)
-            char_state = await asyncio.to_thread(pve_db.get_character_state, self.guild_id, self.author.id)
+            item = await asyncio.to_thread(
+                pve_db.get_item, self.guild_id, self.author.id, self.item_id
+            )
+            char_state = await asyncio.to_thread(
+                pve_db.get_character_state, self.guild_id, self.author.id
+            )
         except EconomyError as exc:
             disable_all_buttons(self)
             await interaction.response.edit_message(view=self)
-            await interaction.followup.send(embed=warning_embed("Pháp Bảo không còn khả dụng", str(exc)), ephemeral=True)
+            await interaction.followup.send(
+                embed=warning_embed("Pháp Bảo không còn khả dụng", str(exc)),
+                ephemeral=True,
+            )
             self.stop()
             return
-        await interaction.response.edit_message(embed=self.build_preview_embed(item, char_state), view=self)
+        await interaction.response.edit_message(
+            embed=self.build_preview_embed(item, char_state), view=self
+        )
 
     @disnake.ui.button(label="Đóng", style=disnake.ButtonStyle.danger)
-    async def close_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+    async def close_btn(
+        self, button: disnake.ui.Button, interaction: disnake.MessageInteraction
+    ):
         disable_all_buttons(self)
         await interaction.response.edit_message(view=self)
         self.stop()
@@ -272,14 +319,20 @@ class DismantleConfirmView(disnake.ui.View):
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.author.id:
             await interaction.response.send_message(
-                embed=warning_embed("Không phải của bạn", "Chỉ chủ kho mới xác nhận Luyện Hóa được.", use_now=False),
+                embed=warning_embed(
+                    "Không phải của bạn",
+                    "Chỉ chủ kho mới xác nhận Luyện Hóa được.",
+                    use_now=False,
+                ),
                 ephemeral=True,
             )
             return False
         return True
 
     @disnake.ui.button(label="Xác nhận Luyện Hóa", style=disnake.ButtonStyle.danger)
-    async def confirm_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+    async def confirm_btn(
+        self, button: disnake.ui.Button, interaction: disnake.MessageInteraction
+    ):
         pve_db = get_pve_db()
         lock = get_pve_user_lock(self.guild_id, self.author.id)
         async with lock:
@@ -292,11 +345,17 @@ class DismantleConfirmView(disnake.ui.View):
                     max_rarity=self.max_rarity,
                 )
             except EconomyError as exc:
-                await interaction.response.send_message(embed=warning_embed("Không thể Luyện Hóa", str(exc)), ephemeral=True)
+                await interaction.response.send_message(
+                    embed=warning_embed("Không thể Luyện Hóa", str(exc)), ephemeral=True
+                )
                 return
 
         disable_all_buttons(self)
-        stone_note = f" • Hoàn **+{res['stones_refunded']:,} Huyền Thiết**" if res["stones_refunded"] > 0 else ""
+        stone_note = (
+            f" • Hoàn **+{res['stones_refunded']:,} Huyền Thiết**"
+            if res["stones_refunded"] > 0
+            else ""
+        )
         embed = success_embed(
             "Luyện Hóa Thành Công",
             f"Đã Luyện Hóa **{res['count']} Pháp Bảo** → Nhận **+{res['dust_gained']:,} Linh Trần**{stone_note}.\n"
@@ -307,19 +366,27 @@ class DismantleConfirmView(disnake.ui.View):
         self.stop()
 
     @disnake.ui.button(label="Hủy", style=disnake.ButtonStyle.secondary)
-    async def cancel_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+    async def cancel_btn(
+        self, button: disnake.ui.Button, interaction: disnake.MessageInteraction
+    ):
         disable_all_buttons(self)
         await interaction.response.edit_message(
-            embed=info_embed("Đã hủy Luyện Hóa", "Pháp Bảo trong kho của bạn vẫn được giữ nguyên."),
+            embed=info_embed(
+                "Đã hủy Luyện Hóa", "Pháp Bảo trong kho của bạn vẫn được giữ nguyên."
+            ),
             view=self,
         )
         self.stop()
 
 
 def _format_main_stats_short(item: dict[str, Any], school_id: str | None) -> str:
-    mains = compute_item_main_stats(item, school_id=school_id, apply_weapon_bonuses=True)
+    mains = compute_item_main_stats(
+        item, school_id=school_id, apply_weapon_bonuses=True
+    )
     return ", ".join(
-        f"{STAT_LABELS.get(k, k)} {v:.1f}%" if k in ("crit", "cdmg") else f"{STAT_LABELS.get(k, k)} {round(v):,}"
+        f"{STAT_LABELS.get(k, k)} {v:.1f}%"
+        if k in ("crit", "cdmg")
+        else f"{STAT_LABELS.get(k, k)} {round(v):,}"
         for k, v in mains.items()
     )
 
@@ -356,7 +423,9 @@ class PhapBaoInventoryView(disnake.ui.View):
         self.slot_filter = slot_filter
         self.rarity_filter = rarity_filter
         self.page = 0
-        self.selected_slot = selected_slot if selected_slot in SLOT_CHOICES.values() else "weapon"
+        self.selected_slot = (
+            selected_slot if selected_slot in SLOT_CHOICES.values() else "weapon"
+        )
         self.selected_item_id = selected_item_id
         self.confirm_dismantle = False
         self.status_note: str | None = None
@@ -422,13 +491,19 @@ class PhapBaoInventoryView(disnake.ui.View):
                     item,
                     school_id=self.char_state.get("school_id"),
                     requester=self.author,
-                    equipped_in_slot=eq_same if (eq_same and not item.get("equipped")) else None,
+                    equipped_in_slot=eq_same
+                    if (eq_same and not item.get("equipped"))
+                    else None,
                 )
                 if self.status_note:
-                    embed.description = f"{self.status_note}\n\n{embed.description or ''}"
+                    embed.description = (
+                        f"{self.status_note}\n\n{embed.description or ''}"
+                    )
                 if self.confirm_dismantle:
                     dust, stones = dismantle_yield(item)
-                    stone_txt = f" + **{stones:,} Huyền Thiết** hoàn lại" if stones > 0 else ""
+                    stone_txt = (
+                        f" + **{stones:,} Huyền Thiết** hoàn lại" if stones > 0 else ""
+                    )
                     embed.add_field(
                         name="Xác nhận Luyện Hóa",
                         value=(
@@ -473,18 +548,26 @@ class PhapBaoInventoryView(disnake.ui.View):
                 marker = "▶ " if slot_id == self.selected_slot else "  "
                 it = eq_map.get(slot_id)
                 if slot_id == "offhand" and stats.two_handed:
-                    eq_lines.append(f"{marker}`{s_name:<12}` *(Khóa bởi vũ khí Song Thủ)*")
+                    eq_lines.append(
+                        f"{marker}`{s_name:<12}` *(Khóa bởi vũ khí Song Thủ)*"
+                    )
                 elif it is None:
                     eq_lines.append(f"{marker}`{s_name:<12}` *(Trống)*")
                 else:
                     eq_lines.append(
                         f"{marker}`{s_name:<12}` {format_item_label(it, include_short_id=True)} *(iLv {it['ilv']})*"
                     )
-            embed.add_field(name="7 Ô Trang Bị", value="\n".join(eq_lines), inline=False)
+            embed.add_field(
+                name="7 Ô Trang Bị", value="\n".join(eq_lines), inline=False
+            )
 
             cur_slot_name = gd.slots[self.selected_slot]["name"]
             cur_eq = eq_map.get(self.selected_slot)
-            candidates = [it for it in self.all_items if it["slot"] == self.selected_slot and not it.get("equipped")]
+            candidates = [
+                it
+                for it in self.all_items
+                if it["slot"] == self.selected_slot and not it.get("equipped")
+            ]
             if self.selected_slot == "offhand" and stats.two_handed:
                 sel_info = "Đang dùng **Vũ Khí Chính Song Thủ** nên ô Vũ Khí Phụ bị khóa. Hãy đổi sang vũ khí 1 tay trước."
             elif cur_eq is not None:
@@ -498,7 +581,9 @@ class PhapBaoInventoryView(disnake.ui.View):
                     f"Ô **{cur_slot_name}** hiện đang trống.\n"
                     f"Có **{len(candidates)}** món phù hợp trong kho — chọn ở menu bên dưới để trang bị ngay."
                 )
-            embed.add_field(name=f"Ô đang chọn: {cur_slot_name}", value=sel_info, inline=False)
+            embed.add_field(
+                name=f"Ô đang chọn: {cur_slot_name}", value=sel_info, inline=False
+            )
             return embed
 
         # mode == "kho"
@@ -509,7 +594,9 @@ class PhapBaoInventoryView(disnake.ui.View):
         chunk = filtered[start : start + self.PAGE_SIZE]
 
         slot_lbl = gd.slots[self.slot_filter]["name"] if self.slot_filter else "Tất cả"
-        rar_lbl = gd.rarities[self.rarity_filter]["name"] if self.rarity_filter else "Tất cả"
+        rar_lbl = (
+            gd.rarities[self.rarity_filter]["name"] if self.rarity_filter else "Tất cả"
+        )
         filter_line = f"Bộ lọc: Vị trí **{slot_lbl}** • Phẩm **{rar_lbl}** • Khớp **{len(filtered)}/{len(self.all_items)}** món"
 
         if not chunk:
@@ -550,11 +637,19 @@ class PhapBaoInventoryView(disnake.ui.View):
                 self.confirm_dismantle = False
             else:
                 if self.confirm_dismantle:
-                    yes_btn = disnake.ui.Button(label="Xác nhận Luyện Hóa", style=disnake.ButtonStyle.danger, row=0)
-                    yes_btn.callback = partial(self._on_confirm_dismantle, item_id=str(item["id"]))
+                    yes_btn = disnake.ui.Button(
+                        label="Xác nhận Luyện Hóa",
+                        style=disnake.ButtonStyle.danger,
+                        row=0,
+                    )
+                    yes_btn.callback = partial(
+                        self._on_confirm_dismantle, item_id=str(item["id"])
+                    )
                     self.add_item(yes_btn)
 
-                    no_btn = disnake.ui.Button(label="Hủy", style=disnake.ButtonStyle.secondary, row=0)
+                    no_btn = disnake.ui.Button(
+                        label="Hủy", style=disnake.ButtonStyle.secondary, row=0
+                    )
                     no_btn.callback = self._on_cancel_dismantle
                     self.add_item(no_btn)
                     return
@@ -566,7 +661,9 @@ class PhapBaoInventoryView(disnake.ui.View):
 
                 eq_btn = disnake.ui.Button(
                     label="Tháo Trang Bị" if is_eq else "Mặc Trang Bị",
-                    style=disnake.ButtonStyle.secondary if is_eq else disnake.ButtonStyle.success,
+                    style=disnake.ButtonStyle.secondary
+                    if is_eq
+                    else disnake.ButtonStyle.success,
                     row=0,
                 )
                 eq_btn.callback = self._on_toggle_equip_selected
@@ -598,19 +695,27 @@ class PhapBaoInventoryView(disnake.ui.View):
                 dis_btn.callback = self._on_request_dismantle
                 self.add_item(dis_btn)
 
-                back_kho = disnake.ui.Button(label="◀ Quay lại Kho", style=disnake.ButtonStyle.secondary, row=1)
+                back_kho = disnake.ui.Button(
+                    label="◀ Quay lại Kho", style=disnake.ButtonStyle.secondary, row=1
+                )
                 back_kho.callback = self._on_mode_kho
                 self.add_item(back_kho)
 
-                to_eq = disnake.ui.Button(label="Trang Bị Đang Mặc", style=disnake.ButtonStyle.primary, row=1)
+                to_eq = disnake.ui.Button(
+                    label="Trang Bị Đang Mặc", style=disnake.ButtonStyle.primary, row=1
+                )
                 to_eq.callback = self._on_mode_trangbi_of_item
                 self.add_item(to_eq)
 
-                forge_btn = disnake.ui.Button(label="Lò Rèn", style=disnake.ButtonStyle.success, row=1)
+                forge_btn = disnake.ui.Button(
+                    label="Lò Rèn", style=disnake.ButtonStyle.success, row=1
+                )
                 forge_btn.callback = self._on_open_forge_selected
                 self.add_item(forge_btn)
 
-                close_btn = disnake.ui.Button(label="Đóng", style=disnake.ButtonStyle.danger, row=1)
+                close_btn = disnake.ui.Button(
+                    label="Đóng", style=disnake.ButtonStyle.danger, row=1
+                )
                 close_btn.callback = self._on_close
                 self.add_item(close_btn)
                 return
@@ -623,7 +728,11 @@ class PhapBaoInventoryView(disnake.ui.View):
             for sid in gd.items_base["slot_order"]:
                 s_name = gd.slots[sid]["name"]
                 it = eq_map.get(sid)
-                bag_cnt = sum(1 for x in self.all_items if x["slot"] == sid and not x.get("equipped"))
+                bag_cnt = sum(
+                    1
+                    for x in self.all_items
+                    if x["slot"] == sid and not x.get("equipped")
+                )
                 if sid == "offhand" and stats.two_handed:
                     lbl = f"{s_name} — (Khóa: Vũ khí Song Thủ)"
                     desc = "Đổi Vũ Khí Chính 1 tay để dùng Vũ Khí Phụ"
@@ -633,7 +742,9 @@ class PhapBaoInventoryView(disnake.ui.View):
                 else:
                     rcfg = gd.rarities[it["rarity"]]
                     enh = f" +{it['enhance']}" if int(it.get("enhance", 0)) > 0 else ""
-                    lbl = f"{s_name} — [{rcfg['name']}] {get_item_display_name(it)}{enh}"
+                    lbl = (
+                        f"{s_name} — [{rcfg['name']}] {get_item_display_name(it)}{enh}"
+                    )
                     desc = f"iLv {it['ilv']} • {_format_main_stats_short(it, self.char_state.get('school_id'))} • {bag_cnt} món thay thế"
                 slot_opts.append(
                     disnake.SelectOption(
@@ -653,7 +764,11 @@ class PhapBaoInventoryView(disnake.ui.View):
             self.add_item(slot_sel)
 
             cur_slot_name = gd.slots[self.selected_slot]["name"]
-            candidates = [it for it in self.all_items if it["slot"] == self.selected_slot and not it.get("equipped")]
+            candidates = [
+                it
+                for it in self.all_items
+                if it["slot"] == self.selected_slot and not it.get("equipped")
+            ]
             offhand_locked = self.selected_slot == "offhand" and stats.two_handed
 
             if offhand_locked:
@@ -682,7 +797,9 @@ class PhapBaoInventoryView(disnake.ui.View):
                     lbl = f"[{rcfg['name']}] {get_item_display_name(it)}{enh} (iLv {it['ilv']})"
                     desc = f"{_format_main_stats_short(it, self.char_state.get('school_id'))} • ID {str(it['id'])[:6]}"
                     cand_opts.append(
-                        disnake.SelectOption(label=lbl[:100], value=str(it["id"]), description=desc[:100])
+                        disnake.SelectOption(
+                            label=lbl[:100], value=str(it["id"]), description=desc[:100]
+                        )
                     )
                 cand_disabled = False
                 cand_ph = f"Chọn {cur_slot_name} từ kho để mặc ngay ({len(candidates)} món)..."
@@ -729,11 +846,15 @@ class PhapBaoInventoryView(disnake.ui.View):
             enh_btn.callback = self._on_enhance_equipped_slot
             self.add_item(enh_btn)
 
-            kho_btn = disnake.ui.Button(label="Mở Kho Pháp Bảo", style=disnake.ButtonStyle.primary, row=2)
+            kho_btn = disnake.ui.Button(
+                label="Mở Kho Pháp Bảo", style=disnake.ButtonStyle.primary, row=2
+            )
             kho_btn.callback = self._on_mode_kho
             self.add_item(kho_btn)
 
-            close_btn = disnake.ui.Button(label="Đóng", style=disnake.ButtonStyle.danger, row=2)
+            close_btn = disnake.ui.Button(
+                label="Đóng", style=disnake.ButtonStyle.danger, row=2
+            )
             close_btn.callback = self._on_close
             self.add_item(close_btn)
 
@@ -749,7 +870,9 @@ class PhapBaoInventoryView(disnake.ui.View):
             auto_on = (self.char_state.get("settings") or {}).get("auto_equip") == "on"
             toggle_auto_btn = disnake.ui.Button(
                 label=f"Tự mặc khi nhặt: {'BẬT' if auto_on else 'TẮT'}",
-                style=disnake.ButtonStyle.success if auto_on else disnake.ButtonStyle.secondary,
+                style=disnake.ButtonStyle.success
+                if auto_on
+                else disnake.ButtonStyle.secondary,
                 row=3,
             )
             toggle_auto_btn.callback = self._on_toggle_auto_equip_setting
@@ -788,7 +911,9 @@ class PhapBaoInventoryView(disnake.ui.View):
                     default=(self.slot_filter == sid),
                 )
             )
-        sf_sel = disnake.ui.StringSelect(placeholder="Lọc theo vị trí trang bị...", options=slot_filter_opts, row=0)
+        sf_sel = disnake.ui.StringSelect(
+            placeholder="Lọc theo vị trí trang bị...", options=slot_filter_opts, row=0
+        )
         sf_sel.callback = self._on_slot_filter
         self.add_item(sf_sel)
 
@@ -808,7 +933,9 @@ class PhapBaoInventoryView(disnake.ui.View):
                     default=(self.rarity_filter == rid),
                 )
             )
-        rf_sel = disnake.ui.StringSelect(placeholder="Lọc theo phẩm màu...", options=rar_filter_opts, row=1)
+        rf_sel = disnake.ui.StringSelect(
+            placeholder="Lọc theo phẩm màu...", options=rar_filter_opts, row=1
+        )
         rf_sel.callback = self._on_rarity_filter
         self.add_item(rf_sel)
 
@@ -819,7 +946,11 @@ class PhapBaoInventoryView(disnake.ui.View):
         chunk = filtered[start : start + self.PAGE_SIZE]
 
         if not chunk:
-            pick_opts = [disnake.SelectOption(label="(Không có Pháp Bảo khớp bộ lọc)", value="__none__")]
+            pick_opts = [
+                disnake.SelectOption(
+                    label="(Không có Pháp Bảo khớp bộ lọc)", value="__none__"
+                )
+            ]
             pick_disabled = True
         else:
             pick_opts = []
@@ -832,7 +963,9 @@ class PhapBaoInventoryView(disnake.ui.View):
                 lbl = f"{idx}. {eq_tag}[{rcfg['name']}] {get_item_display_name(it)}{enh}{lock_tag}"
                 desc = f"{s_name} • iLv {it['ilv']} • {_format_main_stats_short(it, self.char_state.get('school_id'))}"
                 pick_opts.append(
-                    disnake.SelectOption(label=lbl[:100], value=str(it["id"]), description=desc[:100])
+                    disnake.SelectOption(
+                        label=lbl[:100], value=str(it["id"]), description=desc[:100]
+                    )
                 )
             pick_disabled = False
 
@@ -845,11 +978,21 @@ class PhapBaoInventoryView(disnake.ui.View):
         pick_sel.callback = self._on_item_pick
         self.add_item(pick_sel)
 
-        first_btn = disnake.ui.Button(label="<<", style=disnake.ButtonStyle.secondary, disabled=(self.page <= 0), row=3)
+        first_btn = disnake.ui.Button(
+            label="<<",
+            style=disnake.ButtonStyle.secondary,
+            disabled=(self.page <= 0),
+            row=3,
+        )
         first_btn.callback = self._on_first_page
         self.add_item(first_btn)
 
-        prev_btn = disnake.ui.Button(label="<", style=disnake.ButtonStyle.primary, disabled=(self.page <= 0), row=3)
+        prev_btn = disnake.ui.Button(
+            label="<",
+            style=disnake.ButtonStyle.primary,
+            disabled=(self.page <= 0),
+            row=3,
+        )
         prev_btn.callback = self._on_prev_page
         self.add_item(prev_btn)
 
@@ -906,11 +1049,15 @@ class PhapBaoInventoryView(disnake.ui.View):
         clear_btn.callback = self._on_clear_filters
         self.add_item(clear_btn)
 
-        refresh_btn = disnake.ui.Button(label="Làm Mới", style=disnake.ButtonStyle.secondary, row=4)
+        refresh_btn = disnake.ui.Button(
+            label="Làm Mới", style=disnake.ButtonStyle.secondary, row=4
+        )
         refresh_btn.callback = self._on_refresh
         self.add_item(refresh_btn)
 
-        close_btn = disnake.ui.Button(label="Đóng", style=disnake.ButtonStyle.danger, row=4)
+        close_btn = disnake.ui.Button(
+            label="Đóng", style=disnake.ButtonStyle.danger, row=4
+        )
         close_btn.callback = self._on_close
         self.add_item(close_btn)
 
@@ -919,23 +1066,33 @@ class PhapBaoInventoryView(disnake.ui.View):
         embed = self.build_embed()
         await interaction.response.edit_message(embed=embed, view=self)
 
-    async def _open_enhance_for_item(self, interaction: disnake.MessageInteraction, item_id: str) -> None:
+    async def _open_enhance_for_item(
+        self, interaction: disnake.MessageInteraction, item_id: str
+    ) -> None:
         if not await ensure_pve_access(interaction):
             return
         if not await record_and_gate_captcha(interaction, self.bot):
             return
         pve_db = self._db()
         try:
-            item = await asyncio.to_thread(pve_db.get_item, self.guild_id, self.author.id, item_id)
-            char_state = await asyncio.to_thread(pve_db.get_character_state, self.guild_id, self.author.id)
+            item = await asyncio.to_thread(
+                pve_db.get_item, self.guild_id, self.author.id, item_id
+            )
+            char_state = await asyncio.to_thread(
+                pve_db.get_character_state, self.guild_id, self.author.id
+            )
             raw_mult = config.get_nested("PVE_CONFIG.forge_cost_multiplier", 1.0)
             cost_mult = 1.0 if raw_mult is None else float(raw_mult)
             preview_enhance(item, cost_mult=cost_mult)
         except (EconomyError, ForgeError) as exc:
-            await interaction.send(embed=warning_embed("Không thể Cường Hóa", str(exc)), ephemeral=True)
+            await interaction.send(
+                embed=warning_embed("Không thể Cường Hóa", str(exc)), ephemeral=True
+            )
             return
 
-        enh_view = EnhanceConfirmView(self.bot, self.guild_id, self.author, item["id"], False, False)
+        enh_view = EnhanceConfirmView(
+            self.bot, self.guild_id, self.author, item["id"], False, False
+        )
         embed = enh_view.build_preview_embed(item, char_state)
         await interaction.send(embed=embed, view=enh_view)
 
@@ -1033,28 +1190,35 @@ class PhapBaoInventoryView(disnake.ui.View):
         lock = get_pve_user_lock(self.guild_id, self.author.id)
         async with lock:
             try:
-                res = await asyncio.to_thread(pve_db.auto_equip_best, self.guild_id, self.author.id)
+                res = await asyncio.to_thread(
+                    pve_db.auto_equip_best, self.guild_id, self.author.id
+                )
             except EconomyError as exc:
-                await interaction.response.send_message(embed=warning_embed("Không thể tự động mặc", str(exc)), ephemeral=True)
+                await interaction.response.send_message(
+                    embed=warning_embed("Không thể tự động mặc", str(exc)),
+                    ephemeral=True,
+                )
                 return
             await self._reload_state()
 
         if res["changed"]:
             delta = int(res["combat_power_delta"])
             delta_txt = f" (`{delta:+,}`)" if delta != 0 else ""
-            change_lines = format_auto_equip_change_lines(res["changes"], include_short_id=False)
+            change_lines = format_auto_equip_change_lines(
+                res["changes"], include_short_id=False
+            )
             self.status_note = (
                 f"**Tự Động Mặc Thành Công!** Đã cập nhật **{len(res['changes'])} ô** trang bị • "
                 f"Chiến Lực: **{res['old_stats'].combat_power:,} → {res['stats'].combat_power:,}**{delta_txt}\n"
                 + "\n".join(change_lines)
             )
         else:
-            self.status_note = (
-                f"Bạn đã đang mặc bộ Pháp Bảo mạnh nhất rồi! *(Chiến Lực: **{res['stats'].combat_power:,}**)*"
-            )
+            self.status_note = f"Bạn đã đang mặc bộ Pháp Bảo mạnh nhất rồi! *(Chiến Lực: **{res['stats'].combat_power:,}**)*"
         await self._render_update(interaction)
 
-    async def _on_toggle_auto_equip_setting(self, interaction: disnake.MessageInteraction):
+    async def _on_toggle_auto_equip_setting(
+        self, interaction: disnake.MessageInteraction
+    ):
         if not await ensure_pve_access(interaction):
             return
         cur_on = (self.char_state.get("settings") or {}).get("auto_equip") == "on"
@@ -1096,9 +1260,13 @@ class PhapBaoInventoryView(disnake.ui.View):
         lock = get_pve_user_lock(self.guild_id, self.author.id)
         async with lock:
             try:
-                res = await asyncio.to_thread(pve_db.equip_item, self.guild_id, self.author.id, val)
+                res = await asyncio.to_thread(
+                    pve_db.equip_item, self.guild_id, self.author.id, val
+                )
             except EconomyError as exc:
-                await interaction.response.send_message(embed=warning_embed("Không thể trang bị", str(exc)), ephemeral=True)
+                await interaction.response.send_message(
+                    embed=warning_embed("Không thể trang bị", str(exc)), ephemeral=True
+                )
                 return
             await self._reload_state()
 
@@ -1115,7 +1283,10 @@ class PhapBaoInventoryView(disnake.ui.View):
     async def _on_view_equipped_slot(self, interaction: disnake.MessageInteraction):
         cur_eq = self._equipped_by_slot().get(self.selected_slot)
         if cur_eq is None:
-            await interaction.response.send_message(embed=warning_embed("Ô trống", "Ô trang bị này hiện đang trống."), ephemeral=True)
+            await interaction.response.send_message(
+                embed=warning_embed("Ô trống", "Ô trang bị này hiện đang trống."),
+                ephemeral=True,
+            )
             return
         self.prev_mode = "trangbi"
         self.selected_item_id = str(cur_eq["id"])
@@ -1132,9 +1303,16 @@ class PhapBaoInventoryView(disnake.ui.View):
         lock = get_pve_user_lock(self.guild_id, self.author.id)
         async with lock:
             try:
-                res = await asyncio.to_thread(pve_db.unequip_slot, self.guild_id, self.author.id, self.selected_slot)
+                res = await asyncio.to_thread(
+                    pve_db.unequip_slot,
+                    self.guild_id,
+                    self.author.id,
+                    self.selected_slot,
+                )
             except EconomyError as exc:
-                await interaction.response.send_message(embed=warning_embed("Không thể tháo", str(exc)), ephemeral=True)
+                await interaction.response.send_message(
+                    embed=warning_embed("Không thể tháo", str(exc)), ephemeral=True
+                )
                 return
             await self._reload_state()
 
@@ -1145,7 +1323,9 @@ class PhapBaoInventoryView(disnake.ui.View):
         self.status_note = f"Đã tháo {format_item_label(it, include_short_id=True)} về kho • Chiến Lực: **{new_cp:,}**{diff_txt}"
         await self._render_update(interaction)
 
-    async def _open_unified_forge(self, interaction: disnake.MessageInteraction, item_id: str | None) -> None:
+    async def _open_unified_forge(
+        self, interaction: disnake.MessageInteraction, item_id: str | None
+    ) -> None:
         from cogs.PvE.forge_ui import UnifiedForgeView
 
         if not await ensure_pve_access(interaction, check_jail=False):
@@ -1166,20 +1346,29 @@ class PhapBaoInventoryView(disnake.ui.View):
             initial_item_id=item_id,
             pve_db=pve_db,
         )
-        await interaction.response.edit_message(embed=forge_view.build_embed(), view=forge_view)
+        await interaction.response.edit_message(
+            embed=forge_view.build_embed(), view=forge_view
+        )
         self.stop()
 
     async def _on_open_forge_selected(self, interaction: disnake.MessageInteraction):
         await self._open_unified_forge(interaction, self.selected_item_id)
 
-    async def _on_open_forge_equipped_slot(self, interaction: disnake.MessageInteraction):
+    async def _on_open_forge_equipped_slot(
+        self, interaction: disnake.MessageInteraction
+    ):
         cur_eq = self._equipped_by_slot().get(self.selected_slot)
-        await self._open_unified_forge(interaction, str(cur_eq["id"]) if cur_eq is not None else None)
+        await self._open_unified_forge(
+            interaction, str(cur_eq["id"]) if cur_eq is not None else None
+        )
 
     async def _on_enhance_equipped_slot(self, interaction: disnake.MessageInteraction):
         cur_eq = self._equipped_by_slot().get(self.selected_slot)
         if cur_eq is None:
-            await interaction.response.send_message(embed=warning_embed("Ô trống", "Ô trang bị này hiện đang trống."), ephemeral=True)
+            await interaction.response.send_message(
+                embed=warning_embed("Ô trống", "Ô trang bị này hiện đang trống."),
+                ephemeral=True,
+            )
             return
         await self._open_enhance_for_item(interaction, str(cur_eq["id"]))
 
@@ -1201,13 +1390,20 @@ class PhapBaoInventoryView(disnake.ui.View):
         async with lock:
             try:
                 if it.get("equipped"):
-                    res = await asyncio.to_thread(pve_db.unequip_slot, self.guild_id, self.author.id, str(it["slot"]))
+                    res = await asyncio.to_thread(
+                        pve_db.unequip_slot,
+                        self.guild_id,
+                        self.author.id,
+                        str(it["slot"]),
+                    )
                     new_cp = int(res["stats"].combat_power)
                     diff = new_cp - old_cp
                     diff_txt = f" (`{diff:+,}`)" if diff != 0 else ""
                     self.status_note = f"Đã tháo {format_item_label(it)} về kho • Chiến Lực: **{new_cp:,}**{diff_txt}"
                 else:
-                    res = await asyncio.to_thread(pve_db.equip_item, self.guild_id, self.author.id, str(it["id"]))
+                    res = await asyncio.to_thread(
+                        pve_db.equip_item, self.guild_id, self.author.id, str(it["id"])
+                    )
                     new_cp = int(res["stats"].combat_power)
                     diff = new_cp - old_cp
                     diff_txt = f" (`{diff:+,}`)" if diff != 0 else ""
@@ -1216,7 +1412,9 @@ class PhapBaoInventoryView(disnake.ui.View):
                         extra = f" *(đã tự tháo Vũ Khí Phụ {format_item_label(res['unequipped_offhand'])})*"
                     self.status_note = f"Đã mặc {format_item_label(it)} • Chiến Lực: **{new_cp:,}**{diff_txt}{extra}"
             except EconomyError as exc:
-                await interaction.response.send_message(embed=warning_embed("Không thể thực hiện", str(exc)), ephemeral=True)
+                await interaction.response.send_message(
+                    embed=warning_embed("Không thể thực hiện", str(exc)), ephemeral=True
+                )
                 return
             await self._reload_state()
 
@@ -1232,13 +1430,24 @@ class PhapBaoInventoryView(disnake.ui.View):
         lock = get_pve_user_lock(self.guild_id, self.author.id)
         async with lock:
             try:
-                updated = await asyncio.to_thread(pve_db.toggle_lock_item, self.guild_id, self.author.id, self.selected_item_id)
+                updated = await asyncio.to_thread(
+                    pve_db.toggle_lock_item,
+                    self.guild_id,
+                    self.author.id,
+                    self.selected_item_id,
+                )
             except EconomyError as exc:
-                await interaction.response.send_message(embed=warning_embed("Không thể thực hiện", str(exc)), ephemeral=True)
+                await interaction.response.send_message(
+                    embed=warning_embed("Không thể thực hiện", str(exc)), ephemeral=True
+                )
                 return
             await self._reload_state()
 
-        self.status_note = "**Đã khóa bảo vệ** Pháp Bảo." if updated["locked"] else "**Đã mở khóa** Pháp Bảo."
+        self.status_note = (
+            "**Đã khóa bảo vệ** Pháp Bảo."
+            if updated["locked"]
+            else "**Đã mở khóa** Pháp Bảo."
+        )
         await self._render_update(interaction)
 
     async def _on_enhance_selected(self, interaction: disnake.MessageInteraction):
@@ -1251,7 +1460,10 @@ class PhapBaoInventoryView(disnake.ui.View):
         it = self._find_item(self.selected_item_id)
         if it is None or it.get("equipped") or it.get("locked"):
             await interaction.response.send_message(
-                embed=warning_embed("Không thể Luyện Hóa", "Không thể Luyện Hóa Pháp Bảo đang trang bị hoặc đang khóa."),
+                embed=warning_embed(
+                    "Không thể Luyện Hóa",
+                    "Không thể Luyện Hóa Pháp Bảo đang trang bị hoặc đang khóa.",
+                ),
                 ephemeral=True,
             )
             return
@@ -1264,7 +1476,9 @@ class PhapBaoInventoryView(disnake.ui.View):
         self.status_note = "Đã hủy Luyện Hóa."
         await self._render_update(interaction)
 
-    async def _on_confirm_dismantle(self, interaction: disnake.MessageInteraction, *, item_id: str):
+    async def _on_confirm_dismantle(
+        self, interaction: disnake.MessageInteraction, *, item_id: str
+    ):
         if not await ensure_pve_access(interaction):
             return
         pve_db = self._db()
@@ -1281,11 +1495,17 @@ class PhapBaoInventoryView(disnake.ui.View):
                     item_id_or_prefix=item_id,
                 )
             except EconomyError as exc:
-                await interaction.response.send_message(embed=warning_embed("Không thể Luyện Hóa", str(exc)), ephemeral=True)
+                await interaction.response.send_message(
+                    embed=warning_embed("Không thể Luyện Hóa", str(exc)), ephemeral=True
+                )
                 return
             await self._reload_state()
 
-        stone_note = f" + **{res['stones_refunded']:,} Huyền Thiết**" if res["stones_refunded"] > 0 else ""
+        stone_note = (
+            f" + **{res['stones_refunded']:,} Huyền Thiết**"
+            if res["stones_refunded"] > 0
+            else ""
+        )
         self.selected_item_id = None
         self.confirm_dismantle = False
         self.mode = "kho"
@@ -1294,7 +1514,7 @@ class PhapBaoInventoryView(disnake.ui.View):
 
 
 class QuickOpenEquipView(disnake.ui.View):
-    """Nút mở nhanh bảng Kho & Mặc Đồ ngay sau khi chạy lệnh `/phapbao mac` hoặc `/phapbao thao`."""
+    """Nút mở nhanh Kho và Trang Bị sau khi tự mặc đồ."""
 
     def __init__(
         self,
@@ -1314,14 +1534,20 @@ class QuickOpenEquipView(disnake.ui.View):
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.author.id:
             await interaction.response.send_message(
-                embed=warning_embed("Không phải của bạn", "Hãy dùng `/phapbao kho` để mở kho riêng.", use_now=False),
+                embed=warning_embed(
+                    "Không phải của bạn",
+                    "Hãy dùng `/phapbao kho` để mở kho riêng.",
+                    use_now=False,
+                ),
                 ephemeral=True,
             )
             return False
         return True
 
     @disnake.ui.button(label="Mở Bảng Mặc Đồ (7 Ô)", style=disnake.ButtonStyle.primary)
-    async def open_equip_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+    async def open_equip_btn(
+        self, button: disnake.ui.Button, interaction: disnake.MessageInteraction
+    ):
         pve_db = self.pve_db or get_pve_db()
         char_state, all_items = await asyncio.to_thread(
             lambda: (
@@ -1343,7 +1569,9 @@ class QuickOpenEquipView(disnake.ui.View):
         self.stop()
 
     @disnake.ui.button(label="Mở Kho Pháp Bảo", style=disnake.ButtonStyle.secondary)
-    async def open_kho_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+    async def open_kho_btn(
+        self, button: disnake.ui.Button, interaction: disnake.MessageInteraction
+    ):
         pve_db = self.pve_db or get_pve_db()
         char_state, all_items = await asyncio.to_thread(
             lambda: (
@@ -1364,16 +1592,23 @@ class QuickOpenEquipView(disnake.ui.View):
         self.stop()
 
     @disnake.ui.button(label="Tự Động Mặc Mạnh Nhất", style=disnake.ButtonStyle.success)
-    async def auto_equip_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+    async def auto_equip_btn(
+        self, button: disnake.ui.Button, interaction: disnake.MessageInteraction
+    ):
         if not await ensure_pve_access(interaction):
             return
         pve_db = self.pve_db or get_pve_db()
         lock = get_pve_user_lock(self.guild_id, self.author.id)
         async with lock:
             try:
-                res = await asyncio.to_thread(pve_db.auto_equip_best, self.guild_id, self.author.id)
+                res = await asyncio.to_thread(
+                    pve_db.auto_equip_best, self.guild_id, self.author.id
+                )
             except EconomyError as exc:
-                await interaction.response.send_message(embed=warning_embed("Không thể tự động mặc", str(exc)), ephemeral=True)
+                await interaction.response.send_message(
+                    embed=warning_embed("Không thể tự động mặc", str(exc)),
+                    ephemeral=True,
+                )
                 return
             char_state, all_items = await asyncio.to_thread(
                 lambda: (
@@ -1394,7 +1629,9 @@ class QuickOpenEquipView(disnake.ui.View):
         if res["changed"]:
             delta = int(res["combat_power_delta"])
             delta_txt = f" (`{delta:+,}`)" if delta != 0 else ""
-            change_lines = format_auto_equip_change_lines(res["changes"], include_short_id=False)
+            change_lines = format_auto_equip_change_lines(
+                res["changes"], include_short_id=False
+            )
             view.status_note = (
                 f"**Tự Động Mặc Thành Công!** Đã cập nhật **{len(res['changes'])} ô** • "
                 f"Chiến Lực: **{res['old_stats'].combat_power:,} → {res['stats'].combat_power:,}**{delta_txt}\n"
@@ -1406,19 +1643,29 @@ class QuickOpenEquipView(disnake.ui.View):
         self.stop()
 
 
-async def _ac_all_items(inter: disnake.ApplicationCommandInteraction, user_input: str) -> dict[str, str]:
+async def _ac_all_items(
+    inter: disnake.ApplicationCommandInteraction, user_input: str
+) -> dict[str, str]:
     return await autocomplete_user_items(inter, user_input)
 
 
-async def _ac_unequipped_items(inter: disnake.ApplicationCommandInteraction, user_input: str) -> dict[str, str]:
+async def _ac_unequipped_items(
+    inter: disnake.ApplicationCommandInteraction, user_input: str
+) -> dict[str, str]:
     return await autocomplete_user_items(inter, user_input, only_unequipped=True)
 
 
-async def _ac_weapon_offhand_items(inter: disnake.ApplicationCommandInteraction, user_input: str) -> dict[str, str]:
-    return await autocomplete_user_items(inter, user_input, allowed_slots={"weapon", "offhand"})
+async def _ac_weapon_offhand_items(
+    inter: disnake.ApplicationCommandInteraction, user_input: str
+) -> dict[str, str]:
+    return await autocomplete_user_items(
+        inter, user_input, allowed_slots={"weapon", "offhand"}
+    )
 
 
-async def _ac_hoanhinh_types(inter: disnake.ApplicationCommandInteraction, user_input: str) -> dict[str, str]:
+async def _ac_hoanhinh_types(
+    inter: disnake.ApplicationCommandInteraction, user_input: str
+) -> dict[str, str]:
     gd = get_game_data()
     q = (user_input or "").strip().lower()
     out: dict[str, str] = {}
@@ -1441,16 +1688,25 @@ class PvePhapBao(commands.Cog):
         self.bot = bot
         self.pve_db = get_pve_db()
 
-    @commands.slash_command(name="phapbao", description="Kho Pháp Bảo, trang bị và Lò Rèn Trấn Yêu Tháp")
+    @commands.slash_command(
+        name="phapbao", description="Kho Pháp Bảo, trang bị và Lò Rèn Trấn Yêu Tháp"
+    )
     async def phapbao(self, inter: disnake.ApplicationCommandInteraction):
         pass
 
-    @phapbao.sub_command(name="kho", description="Mở giao diện Kho Pháp Bảo & Trang Bị (lọc, xem, mặc/tháo, cường hóa, luyện hóa)")
+    @phapbao.sub_command(
+        name="kho",
+        description="Mở giao diện Kho Pháp Bảo & Trang Bị (lọc, xem, mặc/tháo, cường hóa, luyện hóa)",
+    )
     async def kho(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        o: str = commands.Param(default=None, choices=SLOT_CHOICES, description="Lọc theo vị trí trang bị"),
-        pham: str = commands.Param(default=None, choices=RARITY_CHOICES, description="Lọc theo phẩm màu"),
+        o: str = commands.Param(
+            default=None, choices=SLOT_CHOICES, description="Lọc theo vị trí trang bị"
+        ),
+        pham: str = commands.Param(
+            default=None, choices=RARITY_CHOICES, description="Lọc theo phẩm màu"
+        ),
     ):
         if not await ensure_pve_access(inter, check_jail=False):
             return
@@ -1484,18 +1740,29 @@ class PvePhapBao(commands.Cog):
         )
         await inter.response.send_message(embed=view.build_embed(), view=view)
 
-    @phapbao.sub_command(name="xem", description="Xem thông tin chi tiết, dòng Affix, so sánh & thao tác nhanh cho 1 Pháp Bảo")
+    @phapbao.sub_command(
+        name="xem",
+        description="Xem thông tin chi tiết, dòng Affix, so sánh & thao tác nhanh cho 1 Pháp Bảo",
+    )
     async def xem(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        id: str = commands.Param(autocomplete=_ac_all_items, description="Mã ID ngắn (6 ký tự) của Pháp Bảo"),
+        id: str = commands.Param(
+            autocomplete=_ac_all_items, description="Mã ID ngắn (6 ký tự) của Pháp Bảo"
+        ),
     ):
         if not await ensure_pve_access(inter, check_jail=False):
             return
         try:
-            char_state = await asyncio.to_thread(self.pve_db.get_character_state, inter.guild.id, inter.author.id)
-            item = await asyncio.to_thread(self.pve_db.get_item, inter.guild.id, inter.author.id, id)
-            all_items = await asyncio.to_thread(self.pve_db.list_items, inter.guild.id, inter.author.id)
+            char_state = await asyncio.to_thread(
+                self.pve_db.get_character_state, inter.guild.id, inter.author.id
+            )
+            item = await asyncio.to_thread(
+                self.pve_db.get_item, inter.guild.id, inter.author.id, id
+            )
+            all_items = await asyncio.to_thread(
+                self.pve_db.list_items, inter.guild.id, inter.author.id
+            )
         except EconomyError as exc:
             await send_error(inter, str(exc))
             return
@@ -1513,105 +1780,45 @@ class PvePhapBao(commands.Cog):
         )
         await inter.response.send_message(embed=view.build_embed(), view=view)
 
-    @phapbao.sub_command(name="mac", description="Mở bảng Mặc Đồ (bỏ trống ID) hoặc trang bị nhanh Pháp Bảo theo ID")
-    async def mac(
+    @phapbao.sub_command(
+        name="chebo", description="Chế tạo một món theo bộ bằng Linh Văn Thạch"
+    )
+    async def chebo(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        id: str = commands.Param(default=None, autocomplete=_ac_unequipped_items, description="Mã ID ngắn của Pháp Bảo cần mặc (bỏ trống để mở bảng UI)"),
+        bo: str = commands.Param(
+            choices={
+                "Sương Mai • 3 đá": "suong_mai",
+                "Nhật Quang • 10 đá": "nhat_quang",
+                "Thiên Hà • 25 đá": "thien_ha",
+            }
+        ),
+        o: str = commands.Param(
+            choices={
+                "Mũ": "helmet",
+                "Áo": "armor",
+                "Giày": "boots",
+                "Dây chuyền": "necklace",
+            }
+        ),
     ):
         if not await ensure_pve_access(inter):
             return
-        if not id:
-            char_state, all_items = await asyncio.to_thread(
-                lambda: (
-                    self.pve_db.get_character_state(inter.guild.id, inter.author.id),
-                    self.pve_db.list_items(inter.guild.id, inter.author.id),
-                )
+        try:
+            item = await asyncio.to_thread(
+                self.pve_db.craft_set_piece, inter.guild.id, inter.author.id, bo, o
             )
-            view = PhapBaoInventoryView(
-                self.bot,
-                inter.guild.id,
-                inter.author,
-                char_state,
-                all_items,
-                mode="trangbi",
-                pve_db=self.pve_db,
-            )
-            await inter.response.send_message(embed=view.build_embed(), view=view)
+        except EconomyError as exc:
+            await send_error(inter, str(exc))
             return
-
-        lock = get_pve_user_lock(inter.guild.id, inter.author.id)
-        async with lock:
-            try:
-                res = await asyncio.to_thread(self.pve_db.equip_item, inter.guild.id, inter.author.id, id)
-            except EconomyError as exc:
-                await send_error(inter, str(exc))
-                return
-
-        it = res["equipped_item"]
-        off_un = res["unequipped_offhand"]
-        stats = res["stats"]
-        extra = ""
-        if off_un is not None:
-            extra = f"\nLưu ý: Vũ khí **Song Thủ** đã tự động tháo Vũ Khí Phụ {format_item_label(off_un, include_short_id=True)} về kho."
-        view = QuickOpenEquipView(self.bot, inter.guild.id, inter.author, initial_slot=str(it["slot"]), pve_db=self.pve_db)
         await inter.response.send_message(
-            embed=success_embed(
-                "Đã Trang Bị Pháp Bảo",
-                f"Đã mặc {format_item_label(it, include_short_id=True)}!\n"
-                f"Chiến Lực hiện tại: **{stats.combat_power:,}** (SL **{stats.hp:,}** • Công **{stats.atk:,}** • Thủ **{stats.def_:,}** • Tốc **{stats.spd}**).{extra}",
-                requester=inter.author,
-            ),
-            view=view,
+            f"Đã chế tạo **{get_item_display_name(item)}**. Xem trong `/phapbao kho`."
         )
 
-    @phapbao.sub_command(name="thao", description="Mở bảng Trang Bị (bỏ trống ô) hoặc tháo nhanh Pháp Bảo ở 1 ô về kho")
-    async def thao(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        o: str = commands.Param(default=None, choices=SLOT_CHOICES, description="Vị trí trang bị muốn tháo (bỏ trống để mở bảng UI)"),
-    ):
-        if not await ensure_pve_access(inter):
-            return
-        if not o:
-            char_state, all_items = await asyncio.to_thread(
-                lambda: (
-                    self.pve_db.get_character_state(inter.guild.id, inter.author.id),
-                    self.pve_db.list_items(inter.guild.id, inter.author.id),
-                )
-            )
-            view = PhapBaoInventoryView(
-                self.bot,
-                inter.guild.id,
-                inter.author,
-                char_state,
-                all_items,
-                mode="trangbi",
-                pve_db=self.pve_db,
-            )
-            await inter.response.send_message(embed=view.build_embed(), view=view)
-            return
-
-        lock = get_pve_user_lock(inter.guild.id, inter.author.id)
-        async with lock:
-            try:
-                res = await asyncio.to_thread(self.pve_db.unequip_slot, inter.guild.id, inter.author.id, o)
-            except EconomyError as exc:
-                await send_error(inter, str(exc))
-                return
-
-        it = res["unequipped_item"]
-        view = QuickOpenEquipView(self.bot, inter.guild.id, inter.author, initial_slot=o, pve_db=self.pve_db)
-        await inter.response.send_message(
-            embed=success_embed(
-                "Đã Tháo Pháp Bảo",
-                f"Đã cất {format_item_label(it, include_short_id=True)} vào kho. Chiến Lực: **{res['stats'].combat_power:,}**.",
-                requester=inter.author,
-            ),
-            view=view,
-        )
-
-    @phapbao.sub_command(name="tumac", description="Tự động chọn và mặc bộ Pháp Bảo mạnh nhất trong kho (hỗ trợ Song Thủ & Bộ Set)")
+    @phapbao.sub_command(
+        name="tumac",
+        description="Tự động chọn và mặc bộ Pháp Bảo mạnh nhất trong kho (hỗ trợ Song Thủ & Bộ Set)",
+    )
     async def tumac(
         self,
         inter: disnake.ApplicationCommandInteraction,
@@ -1627,7 +1834,10 @@ class PvePhapBao(commands.Cog):
         async with lock:
             try:
                 res = await asyncio.to_thread(
-                    self.pve_db.auto_equip_best, inter.guild.id, inter.author.id, priority=uu_tien
+                    self.pve_db.auto_equip_best,
+                    inter.guild.id,
+                    inter.author.id,
+                    priority=uu_tien,
                 )
             except EconomyError as exc:
                 await send_error(inter, str(exc))
@@ -1641,7 +1851,9 @@ class PvePhapBao(commands.Cog):
         delta_txt = f" (`{delta:+,}`)" if delta != 0 else ""
 
         if not res["changed"]:
-            view = QuickOpenEquipView(self.bot, inter.guild.id, inter.author, pve_db=self.pve_db)
+            view = QuickOpenEquipView(
+                self.bot, inter.guild.id, inter.author, pve_db=self.pve_db
+            )
             await inter.response.send_message(
                 embed=info_embed(
                     "Đang Mặc Bộ Trang Bị Tối Ưu",
@@ -1655,51 +1867,69 @@ class PvePhapBao(commands.Cog):
             )
             return
 
-        change_lines = format_auto_equip_change_lines(res["changes"], include_short_id=True)
+        change_lines = format_auto_equip_change_lines(
+            res["changes"], include_short_id=True
+        )
 
         set_parts = [
             f"{gd.sets[sid]['name']} ({cnt}/4)"
             for sid, cnt in (stats.set_counts or {}).items()
             if cnt >= 2 and sid in gd.sets
         ]
-        set_note = f"\nHiệu ứng Bộ kích hoạt: **{', '.join(set_parts)}**" if set_parts else ""
+        set_note = (
+            f"\nHiệu ứng Bộ kích hoạt: **{', '.join(set_parts)}**" if set_parts else ""
+        )
 
-        view = QuickOpenEquipView(self.bot, inter.guild.id, inter.author, pve_db=self.pve_db)
+        view = QuickOpenEquipView(
+            self.bot, inter.guild.id, inter.author, pve_db=self.pve_db
+        )
         await inter.response.send_message(
             embed=success_embed(
                 f"Tự Động Mặc Thành Công ({len(res['changes'])} ô)",
                 f"Tiêu chí: **{prio_lbl}**\n"
                 f"Chiến Lực: **{old_stats.combat_power:,} → {stats.combat_power:,}**{delta_txt}\n"
                 f"Chỉ số: SL **{stats.hp:,}** • Công **{stats.atk:,}** • Thủ **{stats.def_:,}** • Tốc **{stats.spd}**"
-                f"{set_note}\n\n"
-                + "\n".join(change_lines),
+                f"{set_note}\n\n" + "\n".join(change_lines),
                 requester=inter.author,
             ),
             view=view,
         )
 
-    @phapbao.sub_command(name="khoa", description="Khóa hoặc mở khóa Pháp Bảo để tránh Luyện Hóa nhầm")
+    @phapbao.sub_command(
+        name="khoa", description="Khóa hoặc mở khóa Pháp Bảo để tránh Luyện Hóa nhầm"
+    )
     async def khoa(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        id: str = commands.Param(autocomplete=_ac_all_items, description="Mã ID ngắn của Pháp Bảo"),
+        id: str = commands.Param(
+            autocomplete=_ac_all_items, description="Mã ID ngắn của Pháp Bảo"
+        ),
     ):
         if not await ensure_pve_access(inter):
             return
         lock = get_pve_user_lock(inter.guild.id, inter.author.id)
         async with lock:
             try:
-                item = await asyncio.to_thread(self.pve_db.toggle_lock_item, inter.guild.id, inter.author.id, id)
+                item = await asyncio.to_thread(
+                    self.pve_db.toggle_lock_item, inter.guild.id, inter.author.id, id
+                )
             except EconomyError as exc:
                 await send_error(inter, str(exc))
                 return
 
         state_txt = "**Đã khóa** bảo vệ" if item["locked"] else "**Đã mở khóa**"
         await inter.response.send_message(
-            embed=success_embed("Cập nhật khóa Pháp Bảo", f"{format_item_label(item, include_short_id=True)} → {state_txt}.", requester=inter.author)
+            embed=success_embed(
+                "Cập nhật khóa Pháp Bảo",
+                f"{format_item_label(item, include_short_id=True)} → {state_txt}.",
+                requester=inter.author,
+            )
         )
 
-    @phapbao.sub_command(name="loren", description="Mở Lò Rèn để Cường Hóa, Tẩy Luyện, Tế Luyện, Khắc Linh Văn, Tinh Luyện Đỏ, Kế Thừa và Hoán Hình")
+    @phapbao.sub_command(
+        name="loren",
+        description="Mở Lò Rèn để Cường Hóa, Tẩy Luyện, Tế Luyện, Khắc Linh Văn, Tinh Luyện Đỏ, Kế Thừa và Hoán Hình",
+    )
     async def loren(
         self,
         inter: disnake.ApplicationCommandInteraction,
@@ -1716,7 +1946,9 @@ class PvePhapBao(commands.Cog):
         initial_item_id: str | None = None
         if id:
             try:
-                picked = await asyncio.to_thread(self.pve_db.get_item, inter.guild.id, inter.author.id, id)
+                picked = await asyncio.to_thread(
+                    self.pve_db.get_item, inter.guild.id, inter.author.id, id
+                )
                 initial_item_id = str(picked["id"])
             except EconomyError as exc:
                 await send_error(inter, str(exc))
@@ -1739,43 +1971,24 @@ class PvePhapBao(commands.Cog):
         )
         await inter.response.send_message(embed=view.build_embed(), view=view)
 
-    @phapbao.sub_command(name="cuonghoa", description="Mở Lò Rèn Cường Hóa Pháp Bảo (+1 đến +15, có Thiên Công Tích Lũy)")
-    async def cuonghoa(
-        self,
-        inter: disnake.ApplicationCommandInteraction,
-        id: str = commands.Param(autocomplete=_ac_all_items, description="Mã ID ngắn của Pháp Bảo cần Cường Hóa"),
-        thien_cong_phu: bool = commands.Param(default=False, description="Gắn sẵn Thiên Công Phù (+5% tỉ lệ)"),
-        ho_phu: bool = commands.Param(default=False, description="Gắn sẵn Hộ Phù (chống tụt cấp từ +13)"),
-    ):
-        if not await ensure_pve_access(inter):
-            return
-        if not await record_and_gate_captcha(inter, self.bot):
-            return
-        try:
-            item = await asyncio.to_thread(self.pve_db.get_item, inter.guild.id, inter.author.id, id)
-            char_state = await asyncio.to_thread(self.pve_db.get_character_state, inter.guild.id, inter.author.id)
-            raw_mult = config.get_nested("PVE_CONFIG.forge_cost_multiplier", 1.0)
-            cost_mult = 1.0 if raw_mult is None else float(raw_mult)
-            preview_enhance(item, use_thien_cong_phu=thien_cong_phu, use_ho_phu=ho_phu, cost_mult=cost_mult)
-        except (EconomyError, ForgeError) as exc:
-            await send_error(inter, str(exc))
-            return
-
-        view = EnhanceConfirmView(self.bot, inter.guild.id, inter.author, item["id"], thien_cong_phu, ho_phu)
-        embed = view.build_preview_embed(item, char_state)
-        if inter.response.is_done():
-            await inter.followup.send(embed=embed, view=view)
-        else:
-            await inter.response.send_message(embed=embed, view=view)
-
-    @phapbao.sub_command(name="tayluyen", description="Mài Giũa (đổi giá trị) hoặc Tẩy Luyện (đổi loại + giá trị) 1 dòng Affix")
+    @phapbao.sub_command(
+        name="tayluyen",
+        description="Mài Giũa (đổi giá trị) hoặc Tẩy Luyện (đổi loại + giá trị) 1 dòng Affix",
+    )
     async def tayluyen(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        id: str = commands.Param(autocomplete=_ac_all_items, description="Mã ID ngắn của Pháp Bảo"),
-        dong: int = commands.Param(ge=1, le=4, description="Số thứ tự dòng chỉ số cần tẩy (1..4)"),
+        id: str = commands.Param(
+            autocomplete=_ac_all_items, description="Mã ID ngắn của Pháp Bảo"
+        ),
+        dong: int = commands.Param(
+            ge=1, le=4, description="Số thứ tự dòng chỉ số cần tẩy (1..4)"
+        ),
         kieu: str = commands.Param(
-            choices={"Mài Giũa (giữ loại, roll lại số)": "mai_giua", "Tẩy Luyện (đổi cả loại + số)": "tay_luyen"},
+            choices={
+                "Mài Giũa (giữ loại, roll lại số)": "mai_giua",
+                "Tẩy Luyện (đổi cả loại + số)": "tay_luyen",
+            },
             description="Chọn Mài Giũa hoặc Tẩy Luyện",
         ),
     ):
@@ -1786,7 +1999,14 @@ class PvePhapBao(commands.Cog):
         lock = get_pve_user_lock(inter.guild.id, inter.author.id)
         async with lock:
             try:
-                res = await asyncio.to_thread(self.pve_db.reroll_item, inter.guild.id, inter.author.id, id, dong, kieu)
+                res = await asyncio.to_thread(
+                    self.pve_db.reroll_item,
+                    inter.guild.id,
+                    inter.author.id,
+                    id,
+                    dong,
+                    kieu,
+                )
             except (EconomyError, ForgeError) as exc:
                 await send_error(inter, str(exc))
                 return
@@ -1814,19 +2034,34 @@ class PvePhapBao(commands.Cog):
         else:
             await inter.response.send_message(embed=embed)
 
-    @phapbao.sub_command(name="kethua", description="Chuyển toàn bộ cấp Cường Hóa sang Pháp Bảo mới cùng vị trí (món cũ bị Luyện Hóa)")
+    @phapbao.sub_command(
+        name="kethua",
+        description="Chuyển toàn bộ cấp Cường Hóa sang Pháp Bảo mới cùng vị trí (món cũ bị Luyện Hóa)",
+    )
     async def kethua(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        tu_id: str = commands.Param(autocomplete=_ac_unequipped_items, description="Mã ID Pháp Bảo nguồn (sẽ bị Luyện Hóa)"),
-        den_id: str = commands.Param(autocomplete=_ac_all_items, description="Mã ID Pháp Bảo đích nhận cấp Cường Hóa"),
+        tu_id: str = commands.Param(
+            autocomplete=_ac_unequipped_items,
+            description="Mã ID Pháp Bảo nguồn (sẽ bị Luyện Hóa)",
+        ),
+        den_id: str = commands.Param(
+            autocomplete=_ac_all_items,
+            description="Mã ID Pháp Bảo đích nhận cấp Cường Hóa",
+        ),
     ):
         if not await ensure_pve_access(inter):
             return
         lock = get_pve_user_lock(inter.guild.id, inter.author.id)
         async with lock:
             try:
-                res = await asyncio.to_thread(self.pve_db.transfer_item, inter.guild.id, inter.author.id, tu_id, den_id)
+                res = await asyncio.to_thread(
+                    self.pve_db.transfer_item,
+                    inter.guild.id,
+                    inter.author.id,
+                    tu_id,
+                    den_id,
+                )
             except (EconomyError, ForgeError) as exc:
                 await send_error(inter, str(exc))
                 return
@@ -1842,11 +2077,18 @@ class PvePhapBao(commands.Cog):
             )
         )
 
-    @phapbao.sub_command(name="luyenhoa", description="Phân giải Pháp Bảo lấy Linh Trần và hoàn 50% Huyền Thiết đã Cường Hóa")
+    @phapbao.sub_command(
+        name="luyenhoa",
+        description="Phân giải Pháp Bảo lấy Linh Trần và hoàn 50% Huyền Thiết đã Cường Hóa",
+    )
     async def luyenhoa(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        id: str = commands.Param(default=None, autocomplete=_ac_unequipped_items, description="Mã ID Pháp Bảo cần Luyện Hóa lẻ"),
+        id: str = commands.Param(
+            default=None,
+            autocomplete=_ac_unequipped_items,
+            description="Mã ID Pháp Bảo cần Luyện Hóa lẻ",
+        ),
         pham: str = commands.Param(
             default=None,
             choices=DISMANTLE_RARITY_CHOICES,
@@ -1856,20 +2098,29 @@ class PvePhapBao(commands.Cog):
         if not await ensure_pve_access(inter):
             return
         if not id and not pham:
-            await send_error(inter, "Hãy chọn `id` để Luyện Hóa 1 món hoặc chọn `pham` để Luyện Hóa hàng loạt.")
+            await send_error(
+                inter,
+                "Hãy chọn `id` để Luyện Hóa 1 món hoặc chọn `pham` để Luyện Hóa hàng loạt.",
+            )
             return
         if id and pham:
-            await send_error(inter, "Chỉ chọn một trong hai: `id` (1 món) hoặc `pham` (hàng loạt).")
+            await send_error(
+                inter, "Chỉ chọn một trong hai: `id` (1 món) hoặc `pham` (hàng loạt)."
+            )
             return
 
         if id:
             try:
-                it = await asyncio.to_thread(self.pve_db.get_item, inter.guild.id, inter.author.id, id)
+                it = await asyncio.to_thread(
+                    self.pve_db.get_item, inter.guild.id, inter.author.id, id
+                )
             except EconomyError as exc:
                 await send_error(inter, str(exc))
                 return
             if it["equipped"] or it["locked"]:
-                await send_error(inter, "Không thể Luyện Hóa Pháp Bảo đang trang bị hoặc đang khóa.")
+                await send_error(
+                    inter, "Không thể Luyện Hóa Pháp Bảo đang trang bị hoặc đang khóa."
+                )
                 return
             prompt = f"Bạn có chắc chắn muốn Luyện Hóa {format_item_label(it, include_short_id=True)} không?"
             view = DismantleConfirmView(inter.guild.id, inter.author, item_id=it["id"])
@@ -1883,23 +2134,35 @@ class PvePhapBao(commands.Cog):
             view = DismantleConfirmView(inter.guild.id, inter.author, max_rarity=pham)
 
         await inter.response.send_message(
-            embed=warning_embed("Xác nhận Luyện Hóa Pháp Bảo", prompt, requester=inter.author),
+            embed=warning_embed(
+                "Xác nhận Luyện Hóa Pháp Bảo", prompt, requester=inter.author
+            ),
             view=view,
         )
 
-    @phapbao.sub_command(name="hoanhinh", description="Đổi loại Vũ Khí Chính / Vũ Khí Phụ sang loại khác cùng ô (giữ phẩm, iLv, Cường Hóa)")
+    @phapbao.sub_command(
+        name="hoanhinh",
+        description="Đổi loại Vũ Khí Chính / Vũ Khí Phụ sang loại khác cùng ô (giữ phẩm, iLv, Cường Hóa)",
+    )
     async def hoanhinh(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        id: str = commands.Param(autocomplete=_ac_weapon_offhand_items, description="Mã ID của Vũ Khí Chính hoặc Vũ Khí Phụ"),
-        loai: str = commands.Param(autocomplete=_ac_hoanhinh_types, description="Loại binh khí muốn đổi sang"),
+        id: str = commands.Param(
+            autocomplete=_ac_weapon_offhand_items,
+            description="Mã ID của Vũ Khí Chính hoặc Vũ Khí Phụ",
+        ),
+        loai: str = commands.Param(
+            autocomplete=_ac_hoanhinh_types, description="Loại binh khí muốn đổi sang"
+        ),
     ):
         if not await ensure_pve_access(inter):
             return
         lock = get_pve_user_lock(inter.guild.id, inter.author.id)
         async with lock:
             try:
-                res = await asyncio.to_thread(self.pve_db.hoanhinh_item, inter.guild.id, inter.author.id, id, loai)
+                res = await asyncio.to_thread(
+                    self.pve_db.hoanhinh_item, inter.guild.id, inter.author.id, id, loai
+                )
             except (EconomyError, ForgeError) as exc:
                 await send_error(inter, str(exc))
                 return
@@ -1919,14 +2182,18 @@ class PvePhapBao(commands.Cog):
             )
         )
 
-    @phapbao.sub_command(name="morong", description="Mở rộng sức chứa Kho Pháp Bảo thêm +20 ô")
+    @phapbao.sub_command(
+        name="morong", description="Mở rộng sức chứa Kho Pháp Bảo thêm +20 ô"
+    )
     async def morong(self, inter: disnake.ApplicationCommandInteraction):
         if not await ensure_pve_access(inter):
             return
         lock = get_pve_user_lock(inter.guild.id, inter.author.id)
         async with lock:
             try:
-                res = await asyncio.to_thread(self.pve_db.expand_inventory, inter.guild.id, inter.author.id)
+                res = await asyncio.to_thread(
+                    self.pve_db.expand_inventory, inter.guild.id, inter.author.id
+                )
             except (EconomyError, ForgeError) as exc:
                 await send_error(inter, str(exc))
                 return

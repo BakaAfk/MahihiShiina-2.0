@@ -19,7 +19,7 @@ from utils.pve_ui import (
     format_auto_equip_drop_tag,
     get_pve_user_lock,
 )
-from utils.ui import Theme, make_embed, success_embed, warning_embed
+from utils.ui import Theme, make_embed, warning_embed
 
 CHEST_BADGE_MAP: dict[str, str] = {
     "thien_dao": "🟥",
@@ -85,7 +85,7 @@ def _short_main_stats(item: dict[str, Any]) -> str:
         if k in ("crit", "cdmg"):
             parts.append(f"+{v:.1f}% {lbl}")
         else:
-            parts.append(f"+{int(round(v)):,} {lbl}")
+            parts.append(f"+{round(v):,} {lbl}")
     return " • ".join(parts)
 
 
@@ -115,7 +115,9 @@ def build_pve_inventory_embed(
         title=f"Túi Đồ PvE — {target.display_name}",
         description=header,
         color=Theme.GOLD if total_chests > 0 else Theme.PRIMARY,
-        thumbnail=target.display_avatar.url if hasattr(target, "display_avatar") else None,
+        thumbnail=target.display_avatar.url
+        if hasattr(target, "display_avatar")
+        else None,
         footer="Túi PvE riêng biệt với /inv • Chọn rương bên dưới để khai ấn Gacha • Trang bị xem tại /phapbao kho",
         requester=requester or target,
     )
@@ -135,7 +137,11 @@ def build_pve_inventory_embed(
                 if c["min_level"] == c["max_level"]
                 else f" *(Cấp {c['min_level']}–{c['max_level']})*"
             )
-        mult_txt = f" **[×{c['max_mult']:.1f}]**" if float(c.get("max_mult", 1.0)) > 1.0 else ""
+        mult_txt = (
+            f" **[×{c['max_mult']:.1f}]**"
+            if float(c.get("max_mult", 1.0)) > 1.0
+            else ""
+        )
         slot_txt = ""
         if cid == "cam_ruong_chon_o" and c.get("chosen_slots"):
             parts = [
@@ -145,7 +151,9 @@ def build_pve_inventory_embed(
             ]
             if parts:
                 slot_txt = f" — {', '.join(parts)}"
-        chest_lines.append(f"{marker}{badge} **{c['name']}** `x{cnt}`{lv_txt}{mult_txt}{slot_txt}")
+        chest_lines.append(
+            f"{marker}{badge} **{c['name']}** `x{cnt}`{lv_txt}{mult_txt}{slot_txt}"
+        )
 
     if chest_lines:
         embed.add_field(
@@ -174,7 +182,7 @@ def build_pve_inventory_embed(
         name="3. Đan Dược & Phù Chú PvE (Shop)",
         value=(
             f"• **Đại Hoàn Đan:** `{shop['pve_dai_hoan_dan']}` *(dùng trong `/pve khieuchien`)*\n"
-            f"• **Thiên Công Phù:** `{shop['pve_thien_cong_phu']}` *(+5% tỉ lệ `/phapbao cuonghoa`)*\n"
+            f"• **Thiên Công Phù:** `{shop['pve_thien_cong_phu']}` *(+5% tỉ lệ `/phapbao kho`)*\n"
             f"• **Hồi Linh Đan (Shop):** `{shop['pve_hoi_linh_dan']}` *(`/use`)* • **Chuyển Tu Đan:** `{shop['pve_chuyen_tu_dan']}` *(`/use`)*"
         ),
         inline=False,
@@ -188,7 +196,9 @@ def _collect_ordered_reveal_entries(res: dict[str, Any]) -> list[dict[str, Any]]
     for it in res.get("kept_items") or []:
         entries.append({"item": it, "dismantled": False, "dust": 0, "reason": ""})
     for it, dust, reason in res.get("auto_dismantled") or []:
-        entries.append({"item": it, "dismantled": True, "dust": int(dust), "reason": str(reason)})
+        entries.append(
+            {"item": it, "dismantled": True, "dust": int(dust), "reason": str(reason)}
+        )
 
     def _excitement_key(entry: dict[str, Any]) -> tuple[int, int, int, int]:
         it = entry["item"]
@@ -201,7 +211,9 @@ def _collect_ordered_reveal_entries(res: dict[str, Any]) -> list[dict[str, Any]]
     return entries
 
 
-def _format_reveal_entry_line(entry: dict[str, Any], *, include_short_id: bool = True) -> str:
+def _format_reveal_entry_line(
+    entry: dict[str, Any], *, include_short_id: bool = True
+) -> str:
     it = entry["item"]
     if entry["dismantled"]:
         why = "kho đầy" if entry["reason"] == "inventory_full" else "tự Luyện Hóa"
@@ -288,20 +300,28 @@ def build_gacha_animation_frames(
             key=lambda r_id: RARITY_INDEX.get(r_id, 0),
         )
         b_style = GACHA_RARITY_STYLE.get(batch_rar, GACHA_RARITY_STYLE["lam"])
-        shown_lines = [_format_reveal_entry_line(e, include_short_id=False) for e in first_batch[:8]]
+        shown_lines = [
+            _format_reveal_entry_line(e, include_short_id=False)
+            for e in first_batch[:8]
+        ]
         if len(first_batch) > 8:
             shown_lines.append(f"*...và {len(first_batch) - 8} Pháp Bảo khác.*")
         frames.append(
             make_embed(
                 title=f"✦ Lộ Diện ({len(first_batch)}/{total_items}) — {chest_name}",
-                description="\n".join(shown_lines) + "\n\n*Còn 1 luồng linh quang mạnh nhất đang hiện hình...*",
+                description="\n".join(shown_lines)
+                + "\n\n*Còn 1 luồng linh quang mạnh nhất đang hiện hình...*",
                 color=int(b_style["color"]),
                 footer=f"Đang hiện dần chiến lợi phẩm ({len(first_batch)}/{total_items})",
                 requester=author,
             )
         )
         # Nhịp 2 (Cao trào): Spotlight riêng món hiếm nhất / xịn nhất!
-        frames.append(_build_spotlight_embed(author, chest_name, ordered[-1], total_items, total_items, gd))
+        frames.append(
+            _build_spotlight_embed(
+                author, chest_name, ordered[-1], total_items, total_items, gd
+            )
+        )
 
     return frames
 
@@ -330,7 +350,9 @@ def _build_spotlight_embed(
     ]
     if it.get("unique_id") and it["unique_id"] in gd.uniques:
         u = gd.uniques[it["unique_id"]]
-        lines.append(f"• *Truyền Thuyết — {u['legendary_name']}:* {u['legendary_description']}")
+        lines.append(
+            f"• *Truyền Thuyết — {u['legendary_name']}:* {u['legendary_description']}"
+        )
     elif it.get("set_id") and it["set_id"] in gd.sets:
         lines.append(f"• *Thuộc Bộ Trang Phục:* **Bộ {gd.sets[it['set_id']]['name']}**")
 
@@ -369,7 +391,9 @@ def build_chest_result_embed(
     if res.get("auto_dust", 0) > 0:
         reward_parts.append(f"**+{res['auto_dust']:,} Linh Trần** *(tự Luyện Hóa)*")
 
-    pity_banner = " • **[Bảo Hiểm Cam kích hoạt!]**" if res.get("pity_triggered") else ""
+    pity_banner = (
+        " • **[Bảo Hiểm Cam kích hoạt!]**" if res.get("pity_triggered") else ""
+    )
     header_lines = [
         f"{style['stars']} **{style['banner']}**{pity_banner}",
         f"Đã khai ấn **{opened_cnt}× {chest_name}** • Còn lại: **{res['remaining_of_type']}** rương cùng loại *(tổng Túi PvE: {res['total_chests_after']})*",
@@ -389,9 +413,13 @@ def build_chest_result_embed(
     )
 
     ordered_desc = list(reversed(_collect_ordered_reveal_entries(res)))
-    drop_lines = [_format_reveal_entry_line(e, include_short_id=True) for e in ordered_desc[:12]]
+    drop_lines = [
+        _format_reveal_entry_line(e, include_short_id=True) for e in ordered_desc[:12]
+    ]
     if len(ordered_desc) > 12:
-        drop_lines.append(f"*...và {len(ordered_desc) - 12} Pháp Bảo khác đã chuyển vào `/phapbao kho`.*")
+        drop_lines.append(
+            f"*...và {len(ordered_desc) - 12} Pháp Bảo khác đã chuyển vào `/phapbao kho`.*"
+        )
 
     embed.add_field(
         name=f"Pháp Bảo nhận được ({len(ordered_desc)} món)",
@@ -454,7 +482,9 @@ async def play_chest_gacha_open(
     frames = build_gacha_animation_frames(author, res)
     for idx, frame in enumerate(frames):
         try:
-            await _edit_interaction_frame(interaction, embed=frame, view=None, is_first=(idx == 0))
+            await _edit_interaction_frame(
+                interaction, embed=frame, view=None, is_first=(idx == 0)
+            )
         except disnake.HTTPException:
             break
         if delay_sec > 0:
@@ -543,18 +573,26 @@ class ChestResultView(disnake.ui.View):
             bm.callback = self._on_open_multi
             self.add_item(bm)
 
-        back_btn = disnake.ui.Button(label="Quay lại Túi PvE", style=disnake.ButtonStyle.secondary, row=0)
+        back_btn = disnake.ui.Button(
+            label="Quay lại Túi PvE", style=disnake.ButtonStyle.secondary, row=0
+        )
         back_btn.callback = self._on_back_to_tui
         self.add_item(back_btn)
 
-        equip_btn = disnake.ui.Button(label="Kho & Mặc Đồ", style=disnake.ButtonStyle.secondary, row=0)
+        equip_btn = disnake.ui.Button(
+            label="Kho & Mặc Đồ", style=disnake.ButtonStyle.secondary, row=0
+        )
         equip_btn.callback = self._on_open_phapbao
         self.add_item(equip_btn)
 
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.author.id:
             await interaction.response.send_message(
-                embed=warning_embed("Không phải của bạn", "Hãy gõ `/pve tui` để mở Túi Đồ PvE của riêng mình.", use_now=False),
+                embed=warning_embed(
+                    "Không phải của bạn",
+                    "Hãy gõ `/pve tui` để mở Túi Đồ PvE của riêng mình.",
+                    use_now=False,
+                ),
                 ephemeral=True,
             )
             return False
@@ -595,7 +633,9 @@ class ChestResultView(disnake.ui.View):
 
     async def _on_back_to_tui(self, interaction: disnake.MessageInteraction):
         db = self.pve_db or get_pve_db()
-        inv_state = await asyncio.to_thread(db.get_pve_inventory, self.guild_id, self.author.id)
+        inv_state = await asyncio.to_thread(
+            db.get_pve_inventory, self.guild_id, self.author.id
+        )
         view = PveInventoryView(
             self.bot,
             self.guild_id,
@@ -627,7 +667,9 @@ class ChestResultView(disnake.ui.View):
             mode="trangbi",
             pve_db=db,
         )
-        await interaction.response.edit_message(embed=inv_view.build_embed(), view=inv_view)
+        await interaction.response.edit_message(
+            embed=inv_view.build_embed(), view=inv_view
+        )
         self.stop()
 
 
@@ -667,7 +709,9 @@ class PveInventoryView(disnake.ui.View):
         owned = [c for c in self.inv_state.get("chests") or [] if int(c["count"]) > 0]
         if not owned:
             return None
-        if self.selected_chest_id and any(c["chest_id"] == self.selected_chest_id for c in owned):
+        if self.selected_chest_id and any(
+            c["chest_id"] == self.selected_chest_id for c in owned
+        ):
             return self.selected_chest_id
         return str(owned[0]["chest_id"])
 
@@ -762,7 +806,11 @@ class PveInventoryView(disnake.ui.View):
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.viewer_id:
             await interaction.response.send_message(
-                embed=warning_embed("Không phải bảng của bạn", "Hãy gõ `/pve tui` để mở Túi Đồ PvE riêng.", use_now=False),
+                embed=warning_embed(
+                    "Không phải bảng của bạn",
+                    "Hãy gõ `/pve tui` để mở Túi Đồ PvE riêng.",
+                    use_now=False,
+                ),
                 ephemeral=True,
             )
             return False
@@ -821,15 +869,21 @@ class PveInventoryView(disnake.ui.View):
         lock = get_pve_user_lock(self.guild_id, interaction.author.id)
         async with lock:
             try:
-                await asyncio.to_thread(db.use_pve_resource_hoi_linh_dan, self.guild_id, interaction.author.id)
-                self.inv_state = await asyncio.to_thread(db.get_pve_inventory, self.guild_id, interaction.author.id)
+                await asyncio.to_thread(
+                    db.use_pve_resource_hoi_linh_dan,
+                    self.guild_id,
+                    interaction.author.id,
+                )
+                self.inv_state = await asyncio.to_thread(
+                    db.get_pve_inventory, self.guild_id, interaction.author.id
+                )
             except EconomyError as exc:
-                await interaction.response.send_message(embed=warning_embed("Không thể sử dụng", str(exc)), ephemeral=True)
+                await interaction.response.send_message(
+                    embed=warning_embed("Không thể sử dụng", str(exc)), ephemeral=True
+                )
                 return
 
-        self.status_note = (
-            f"**Đã dùng Hồi Linh Đan!** Linh Lực hiện tại: **{self.inv_state['stamina']}/{self.inv_state['stamina_max']}**."
-        )
+        self.status_note = f"**Đã dùng Hồi Linh Đan!** Linh Lực hiện tại: **{self.inv_state['stamina']}/{self.inv_state['stamina_max']}**."
         self._rebuild_components()
         await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
@@ -852,5 +906,7 @@ class PveInventoryView(disnake.ui.View):
             mode="trangbi",
             pve_db=db,
         )
-        await interaction.response.edit_message(embed=inv_view.build_embed(), view=inv_view)
+        await interaction.response.edit_message(
+            embed=inv_view.build_embed(), view=inv_view
+        )
         self.stop()

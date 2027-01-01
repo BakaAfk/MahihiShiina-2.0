@@ -2,6 +2,96 @@
   "set_drop_chance_on_tim": 0.35,
   "set_slots": ["helmet", "armor", "boots", "necklace"],
   "sets": {
+    "suong_mai": {
+      "id": "suong_mai",
+      "name": "Sương Mai",
+      "rarity": "tim",
+      "emoji": "",
+      "zone": 0,
+      "boss_floor": 0,
+      "piece_names": {
+        "helmet": "Mũ Sương Mai",
+        "armor": "Áo Sương Mai",
+        "boots": "Giày Sương Mai",
+        "necklace": "Dây Chuyền Sương Mai"
+      },
+      "fixed_affixes": [
+        "hp_pct",
+        "def_pct"
+      ],
+      "bonus_2": {
+        "stats": {
+          "def_pct": 8
+        },
+        "description": "+8% Thủ"
+      },
+      "bonus_4": {
+        "stats": {
+          "hp_pct": 12
+        },
+        "description": "+12% Sinh Lực"
+      }
+    },
+    "nhat_quang": {
+      "id": "nhat_quang",
+      "name": "Nhật Quang",
+      "rarity": "cam",
+      "emoji": "",
+      "zone": 0,
+      "boss_floor": 0,
+      "piece_names": {
+        "helmet": "Mũ Nhật Quang",
+        "armor": "Áo Nhật Quang",
+        "boots": "Giày Nhật Quang",
+        "necklace": "Dây Chuyền Nhật Quang"
+      },
+      "fixed_affixes": [
+        "atk_pct",
+        "crit"
+      ],
+      "bonus_2": {
+        "stats": {
+          "atk_pct": 8
+        },
+        "description": "+8% Công"
+      },
+      "bonus_4": {
+        "stats": {
+          "cdmg": 20
+        },
+        "description": "+20% STBK"
+      }
+    },
+    "thien_ha": {
+      "id": "thien_ha",
+      "name": "Thiên Hà",
+      "rarity": "do",
+      "emoji": "",
+      "zone": 0,
+      "boss_floor": 0,
+      "piece_names": {
+        "helmet": "Mũ Thiên Hà",
+        "armor": "Áo Thiên Hà",
+        "boots": "Giày Thiên Hà",
+        "necklace": "Dây Chuyền Thiên Hà"
+      },
+      "fixed_affixes": [
+        "atk_pct",
+        "hp_pct"
+      ],
+      "bonus_2": {
+        "stats": {
+          "hp_pct": 12
+        },
+        "description": "+12% Sinh Lực"
+      },
+      "bonus_4": {
+        "stats": {
+          "boss_dmg": 16
+        },
+        "description": "+16% sát thương lên boss"
+      }
+    },
     "thu_linh": {
       "id": "thu_linh",
       "name": "Thụ Linh",

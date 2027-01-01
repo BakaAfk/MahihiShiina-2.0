@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import asyncio
-from collections import defaultdict
 import random
 import time
+from collections import defaultdict
 from typing import Any
 
 import disnake
 
 import config
-from pve.captcha import CaptchaChallenge, create_captcha_challenge, should_trigger_captcha
+from pve.captcha import (
+    CaptchaChallenge,
+    create_captcha_challenge,
+    should_trigger_captcha,
+)
 from pve.data import get_game_data
 from pve.forge import (
     format_engraving_description,
@@ -24,10 +28,10 @@ from utils.audit_logger import emit_log
 from utils.economy_db import fmt_coins
 from utils.pve_db import get_pve_db
 from utils.ui import (
+    InteractionLike,
     Theme,
     disable_all_buttons,
     format_duration,
-    info_embed,
     make_embed,
     progress_bar,
     send_error,
@@ -98,6 +102,20 @@ def get_pve_user_lock(guild_id: int, user_id: int) -> asyncio.Lock:
     return lock
 
 
+async def announce_session_raid(
+    bot: Any, inter: InteractionLike, session: dict[str, Any]
+) -> None:
+    raid = session.get("spawned_raid")
+    if not raid or inter.guild is None:
+        return
+    cog = bot.get_cog("PveRaid")
+    channel = inter.guild.get_channel(int(raid.get("channel_id") or 0)) or inter.channel
+    if cog and channel:
+        await cog.announce_spawned_raid(
+            inter.guild, channel, raid["id"], triggered_by=inter.author
+        )
+
+
 def hp_bar(cur: int, maximum: int, length: int = 14) -> str:
     pct = (max(0, int(cur)) / max(1, int(maximum))) * 100.0
     return f"`{progress_bar(pct, length)}`"
@@ -134,8 +152,14 @@ async def ensure_pve_access(
     if inter.guild is None:
         await send_error(inter, "Lệnh Trấn Yêu Tháp chỉ hoạt động trong server.")
         return False
-    if not config.is_feature_enabled("economy", True) or not config.is_feature_enabled("pve_tower", True):
-        await send_error(inter, "Hệ thống **Trấn Yêu Tháp** hiện đang tạm đóng để bảo trì.", title="Tính năng đang tắt")
+    if not config.is_feature_enabled("economy", True) or not config.is_feature_enabled(
+        "pve_tower", True
+    ):
+        await send_error(
+            inter,
+            "Hệ thống **Trấn Yêu Tháp** hiện đang tạm đóng để bảo trì.",
+            title="Tính năng đang tắt",
+        )
         return False
     if check_channel:
         ch_err = check_pve_channel_access(getattr(inter, "channel", None))
@@ -154,7 +178,9 @@ async def ensure_pve_access(
             return False
 
         pve_db = get_pve_db()
-        jail_until = await asyncio.to_thread(pve_db.get_jail_until, inter.guild.id, inter.author.id)
+        jail_until = await asyncio.to_thread(
+            pve_db.get_jail_until, inter.guild.id, inter.author.id
+        )
         now = int(time.time())
         if jail_until > now:
             rem = format_duration(jail_until - now)
@@ -193,7 +219,11 @@ class TamMaCaptchaView(disnake.ui.View):
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.author_id:
             await interaction.response.send_message(
-                embed=warning_embed("Không phải khảo nghiệm của bạn", "Tâm ma của ai người nấy tự độ!", use_now=False),
+                embed=warning_embed(
+                    "Không phải khảo nghiệm của bạn",
+                    "Tâm ma của ai người nấy tự độ!",
+                    use_now=False,
+                ),
                 ephemeral=True,
             )
             return False
@@ -233,7 +263,11 @@ class TamMaCaptchaView(disnake.ui.View):
             else:
                 left = 3 - self.attempts
                 await interaction.response.send_message(
-                    embed=warning_embed("Chưa chính xác", f"Đạo tâm dao động! Bạn còn **{left}** lần chọn.", use_now=False),
+                    embed=warning_embed(
+                        "Chưa chính xác",
+                        f"Đạo tâm dao động! Bạn còn **{left}** lần chọn.",
+                        use_now=False,
+                    ),
                     ephemeral=True,
                 )
 
@@ -296,14 +330,20 @@ async def record_and_gate_captcha(
     view = TamMaCaptchaView(uid, challenge)
     _ACTIVE_CAPTCHAS.add(key)
     try:
-        embed = warning_embed("Tâm Ma Khảo Nghiệm", challenge.prompt, requester=inter.author)
+        embed = warning_embed(
+            "Tâm Ma Khảo Nghiệm", challenge.prompt, requester=inter.author
+        )
         if inter.response.is_done():
             try:
-                view.message = await inter.followup.send(embed=embed, view=view, ephemeral=ephemeral, wait=True)
+                view.message = await inter.followup.send(
+                    embed=embed, view=view, ephemeral=ephemeral, wait=True
+                )
             except TypeError:
                 await inter.followup.send(embed=embed, view=view, ephemeral=ephemeral)
         else:
-            await inter.response.send_message(embed=embed, view=view, ephemeral=ephemeral)
+            await inter.response.send_message(
+                embed=embed, view=view, ephemeral=ephemeral
+            )
             try:
                 view.message = await inter.original_response()
             except (disnake.HTTPException, AttributeError):
@@ -315,7 +355,9 @@ async def record_and_gate_captcha(
             await asyncio.to_thread(pve_db.record_captcha_pass, gid, uid)
             return True
 
-        jail_until, strikes, alert_admin = await asyncio.to_thread(pve_db.record_captcha_fail, gid, uid)
+        jail_until, strikes, alert_admin = await asyncio.to_thread(
+            pve_db.record_captcha_fail, gid, uid
+        )
         await emit_log(
             bot,
             guild_id=gid,
@@ -351,7 +393,9 @@ def format_item_detail_embed(
     slot_cfg = gd.slots[slot]
     base_type = str(item.get("base_type") or slot)
 
-    mains = compute_item_main_stats(item, school_id=school_id, apply_weapon_bonuses=True)
+    mains = compute_item_main_stats(
+        item, school_id=school_id, apply_weapon_bonuses=True
+    )
     main_parts: list[str] = []
     for sk, sv in mains.items():
         unit = "%" if sk in ("crit", "cdmg") else ""
@@ -374,7 +418,9 @@ def format_item_detail_embed(
         type_line = f"Vũ Khí Chính — {w['name']} ({fam_sch['name']}){two_txt}{aff_txt}"
         sk_cfg = w["skill"]
         eff_cd = max(1, int(sk_cfg["cd"]) - (1 if w.get("two_handed") else 0))
-        skill_block = f"**{sk_cfg['name']}** *(Hồi {eff_cd} lượt)* — {sk_cfg['description']}"
+        skill_block = (
+            f"**{sk_cfg['name']}** *(Hồi {eff_cd} lượt)* — {sk_cfg['description']}"
+        )
     elif slot == "offhand" and base_type in gd.offhands:
         o = gd.offhands[base_type]
         type_line = f"Vũ Khí Phụ — {o['name']}"
@@ -392,15 +438,23 @@ def format_item_detail_embed(
     ]
 
     embed = make_embed(
-        title=f"{rcfg['emoji']} [{rcfg['name']}] {get_item_display_name(item)}" + (f" +{enh}" if enh > 0 else "") + ref_badge,
+        title=f"{rcfg['emoji']} [{rcfg['name']}] {get_item_display_name(item)}"
+        + (f" +{enh}" if enh > 0 else "")
+        + ref_badge,
         description="\n".join(desc_lines),
         color=int(rcfg["color"]),
         requester=requester,
     )
-    embed.add_field(name="Chỉ số chính", value=" • ".join(main_parts) or "—", inline=False)
+    embed.add_field(
+        name="Chỉ số chính", value=" • ".join(main_parts) or "—", inline=False
+    )
 
-    if equipped_in_slot is not None and str(equipped_in_slot.get("id")) != str(item.get("id")):
-        eq_mains = compute_item_main_stats(equipped_in_slot, school_id=school_id, apply_weapon_bonuses=True)
+    if equipped_in_slot is not None and str(equipped_in_slot.get("id")) != str(
+        item.get("id")
+    ):
+        eq_mains = compute_item_main_stats(
+            equipped_in_slot, school_id=school_id, apply_weapon_bonuses=True
+        )
         all_keys = list(dict.fromkeys([*mains.keys(), *eq_mains.keys()]))
         diff_parts: list[str] = []
         for sk in all_keys:
@@ -410,11 +464,19 @@ def format_item_detail_embed(
             lbl = STAT_LABELS.get(sk, sk)
             if sk in ("crit", "cdmg"):
                 sign = "+" if delta > 0 else ""
-                diff_parts.append(f"**{lbl}:** `{sign}{delta:.1f}%`" if abs(delta) >= 0.05 else f"**{lbl}:** `=0`")
+                diff_parts.append(
+                    f"**{lbl}:** `{sign}{delta:.1f}%`"
+                    if abs(delta) >= 0.05
+                    else f"**{lbl}:** `=0`"
+                )
             else:
                 d_int = round(cur_v) - round(eq_v)
                 sign = "+" if d_int > 0 else ""
-                diff_parts.append(f"**{lbl}:** `{sign}{d_int:,}`" if d_int != 0 else f"**{lbl}:** `=0`")
+                diff_parts.append(
+                    f"**{lbl}:** `{sign}{d_int:,}`"
+                    if d_int != 0
+                    else f"**{lbl}:** `=0`"
+                )
         embed.add_field(
             name="So sánh với món đang mặc cùng ô",
             value=f"Đang mặc: {format_item_label(equipped_in_slot, include_short_id=True)} *(iLv {equipped_in_slot['ilv']})*\n"
@@ -434,7 +496,9 @@ def format_item_detail_embed(
             aff_lines.append(
                 f"`#{idx}` **{acfg.get('name', aid)}:** `+{aff['val']}{unit}` *(khoảng {bounds[0]}–{bounds[1]}{unit})*{fixed_tag}"
             )
-        embed.add_field(name="Dòng chỉ số (Affix)", value="\n".join(aff_lines), inline=False)
+        embed.add_field(
+            name="Dòng chỉ số (Affix)", value="\n".join(aff_lines), inline=False
+        )
 
     if skill_block:
         embed.add_field(name="Kỹ năng Binh Khí", value=skill_block, inline=False)
@@ -505,12 +569,22 @@ def build_character_profile_embed(
 
     stamina = char_state["stamina"]
     st_max = char_state["stamina_max"]
-    full_note = "đã đầy" if char_state["seconds_to_full"] <= 0 else f"đầy sau {format_duration(char_state['seconds_to_full'])}"
+    full_note = (
+        "đã đầy"
+        if char_state["seconds_to_full"] <= 0
+        else f"đầy sau {format_duration(char_state['seconds_to_full'])}"
+    )
 
-    cap_note = f"(trần {realm['name']})" if prog.is_realm_capped else f"(trần {realm['name']}: {prog.realm_cap})"
+    cap_note = (
+        f"(trần {realm['name']})"
+        if prog.is_realm_capped
+        else f"(trần {realm['name']}: {prog.realm_cap})"
+    )
     bar = f"`{progress_bar(prog.progress_pct, 14)}` {prog.progress_pct:.1f}%"
-    next_note = "Đạt trần Cảnh Giới — dùng `/dotpha`" if prog.is_realm_capped else (
-        "Cấp tối đa" if prog.level >= 50 else f"→ Cấp {prog.level + 1}"
+    next_note = (
+        "Đạt trần Cảnh Giới — dùng `/dotpha`"
+        if prog.is_realm_capped
+        else ("Cấp tối đa" if prog.level >= 50 else f"→ Cấp {prog.level + 1}")
     )
 
     # Danh hiệu đang hiệu lực
@@ -578,7 +652,9 @@ def build_character_profile_embed(
                     eng_tags.append(f"{ec['name']} (+{v_str}{ec.get('unit', '')})")
             if eng_tags:
                 stat_lines.append("Linh Văn: " + ", ".join(eng_tags))
-    embed.add_field(name="1. Chỉ số chiến đấu", value="\n".join(stat_lines), inline=False)
+    embed.add_field(
+        name="1. Chỉ số chiến đấu", value="\n".join(stat_lines), inline=False
+    )
 
     by_slot = {str(it["slot"]): it for it in char_state["equipped"]}
     eq_lines: list[str] = []
@@ -593,8 +669,14 @@ def build_character_profile_embed(
             set_note = ""
             if it.get("set_id") and it["set_id"] in stats.set_counts:
                 set_note = f" *(Set {stats.set_counts[it['set_id']]}/4)*"
-            eq_lines.append(f"`{slot_name:<12}` {format_item_label(it, include_short_id=True)}{set_note}")
-    embed.add_field(name=f"2. Pháp Bảo ({char_state['inv_count']}/{char_state['inv_cap']} kho)", value="\n".join(eq_lines), inline=False)
+            eq_lines.append(
+                f"`{slot_name:<12}` {format_item_label(it, include_short_id=True)}{set_note}"
+            )
+    embed.add_field(
+        name=f"2. Pháp Bảo ({char_state['inv_count']}/{char_state['inv_cap']} kho)",
+        value="\n".join(eq_lines),
+        inline=False,
+    )
 
     z_id = ((char_state["tower_floor"] - 1) // 10) + 1
     z_cfg = gd.zones[z_id]
@@ -602,13 +684,18 @@ def build_character_profile_embed(
     res_lines = [
         f"**{z_cfg['name']}** — Tầng **{char_state['tower_floor']}/50** (Thắng tầng: {char_state['floor_wins']}/3)",
         f"Huyền Thiết: **{char_state['huyen_thiet']:,}** • Linh Trần: **{char_state['linh_tran']:,}** • Cống Hiến: **{char_state['cong_hien']:,}**",
-        f"Linh Văn Thạch: **{linh_van_thach:,}** • Mảnh Thiên Đạo: **{char_state['manh_thien_dao']}/15**",
+        f"Thức ăn nhỏ: **{char_state.get('pet_food_small', 0)}** • Linh quả lớn: **{char_state.get('pet_food_large', 0)}**",
+        f"Hạt Giống Ký Ức: **{char_state.get('hat_giong_ky_uc', 0):,}** • Linh Văn Thạch: **{linh_van_thach:,}** • Mảnh Thiên Đạo: **{char_state['manh_thien_dao']}/15**",
         f"Hồi Linh Đan: **{char_state['hoi_linh_dan']}** • Hộ Phù: **{char_state['ho_phu']}**",
     ]
     chests_total = int(char_state.get("chests_total", 0) or 0)
     if chests_total > 0:
-        res_lines.append(f"Bảo Rương chưa mở: **{chests_total}** *(dùng `/pve tui` để khai ấn)*")
-    embed.add_field(name="3. Trấn Yêu Tháp & Tài nguyên", value="\n".join(res_lines), inline=False)
+        res_lines.append(
+            f"Bảo Rương chưa mở: **{chests_total}** *(dùng `/pve tui` để khai ấn)*"
+        )
+    embed.add_field(
+        name="3. Trấn Yêu Tháp & Tài nguyên", value="\n".join(res_lines), inline=False
+    )
     return embed
 
 
@@ -684,7 +771,9 @@ async def autocomplete_user_items(
         ref = max(0, int(it.get("refine_level", 0) or 0))
         ref_tag = f" [R{ref + 1}]" if ref > 0 else ""
         eq_tag = "[Mặc] " if it.get("equipped") else ""
-        label = f"{eq_tag}[{short_id}] [{rcfg['name']}] {name}{enh}{ref_tag} (iLv{it['ilv']})"[:100]
+        label = f"{eq_tag}[{short_id}] [{rcfg['name']}] {name}{enh}{ref_tag} (iLv{it['ilv']})"[
+            :100
+        ]
         if q and (q not in short_id.lower()) and (q not in label.lower()):
             continue
         choices[label] = short_id

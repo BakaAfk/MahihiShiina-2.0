@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import copy
 import random
-from typing import Any
 import uuid
+from typing import Any
 
 from pve.constants import SET_SLOT_IDS, SLOT_IDS, TWO_HANDED_WEAPON_IDS
 from pve.data import get_game_data
@@ -28,7 +28,9 @@ def roll_affix_value(affix_id: str, rarity: str, rng: random.Random) -> int | fl
     acfg = gd.affixes[affix_id]
     bounds = acfg["ranges"].get(rarity)
     if not bounds:
-        raise ValueError(f"Phẩm '{rarity}' không có khoảng giá trị cho affix '{affix_id}'")
+        raise ValueError(
+            f"Phẩm '{rarity}' không có khoảng giá trị cho affix '{affix_id}'"
+        )
     lo, hi = bounds[0], bounds[1]
     if acfg.get("is_float"):
         return round(rng.uniform(float(lo), float(hi)), 2)
@@ -152,7 +154,9 @@ def get_item_display_name(item: dict[str, Any]) -> str:
         if piece_name:
             return str(piece_name)
 
-    base_name = get_item_base_name(slot, str(item.get("base_type") or slot), int(item["ilv"]))
+    base_name = get_item_base_name(
+        slot, str(item.get("base_type") or slot), int(item["ilv"])
+    )
     affixes = item.get("affixes") or []
     suffix = get_best_affix_suffix(affixes, str(item["rarity"]))
     return f"{base_name} {suffix}".strip()
@@ -170,7 +174,9 @@ def format_item_label(item: dict[str, Any], *, include_short_id: bool = False) -
     eng = item.get("engraving")
     eng_txt = " [Văn]" if (isinstance(eng, dict) and eng.get("id")) else ""
     lock_txt = " [Khóa]" if item.get("locked") else ""
-    sid_txt = f" (`{str(item['id'])[:6]}`)" if include_short_id and item.get("id") else ""
+    sid_txt = (
+        f" (`{str(item['id'])[:6]}`)" if include_short_id and item.get("id") else ""
+    )
     return f"{rcfg['emoji']} **[{rcfg['name']}] {name}{enh_txt}{ref_txt}**{eng_txt}{lock_txt}{sid_txt}"
 
 
@@ -182,7 +188,9 @@ def choose_weapon_base_type(rng: random.Random, school_id: str | None = None) ->
         return rng.choice(all_ids)
 
     same_family = [wid for wid, w in gd.weapons.items() if w.get("family") == school_id]
-    other_family = [wid for wid, w in gd.weapons.items() if w.get("family") != school_id]
+    other_family = [
+        wid for wid, w in gd.weapons.items() if w.get("family") != school_id
+    ]
     fam_chance = float(gd.weapons_cfg.get("school_family_drop_chance", 0.35))
     if same_family and (not other_family or rng.random() < fam_chance):
         return rng.choice(same_family)
@@ -214,8 +222,8 @@ def generate_item(
         eff_base_type = str(ucfg["base_type"])
         set_id = None
     elif set_id:
-        scfg = gd.sets[set_id]
-        eff_rarity = "tim"
+        # Validate the set before slot selection consumes any random draws.
+        eff_rarity = gd.sets[set_id].get("rarity", "tim")
         if slot in SET_SLOT_IDS:
             eff_slot = str(slot)
         else:
@@ -224,9 +232,17 @@ def generate_item(
     else:
         eff_slot = str(slot) if slot in SLOT_IDS else rng.choice(list(SLOT_IDS))
         if eff_slot == "weapon":
-            eff_base_type = str(base_type) if (base_type and base_type in gd.weapons) else choose_weapon_base_type(rng, school_id)
+            eff_base_type = (
+                str(base_type)
+                if (base_type and base_type in gd.weapons)
+                else choose_weapon_base_type(rng, school_id)
+            )
         elif eff_slot == "offhand":
-            eff_base_type = str(base_type) if (base_type and base_type in gd.offhands) else rng.choice(list(gd.offhands.keys()))
+            eff_base_type = (
+                str(base_type)
+                if (base_type and base_type in gd.offhands)
+                else rng.choice(list(gd.offhands.keys()))
+            )
         else:
             eff_base_type = eff_slot
 
@@ -238,14 +254,28 @@ def generate_item(
     rcfg = gd.rarities[eff_rarity]
 
     if set_id:
-        # Mảnh set = khung Tím, 2 affix cố định (bỏ qua pool ô) + 1 affix ngẫu nhiên
+        # Hai dòng cố định của bộ và một dòng theo ô trang bị.
         fixed_ids = list(gd.sets[set_id]["fixed_affixes"])
         for aid in fixed_ids:
-            affixes.append({"id": aid, "val": roll_affix_value(aid, "tim", rng), "fixed": True})
-        remaining_pool = [aid for aid in slot_affix_pool(eff_slot) if aid not in fixed_ids]
+            affixes.append(
+                {
+                    "id": aid,
+                    "val": roll_affix_value(aid, eff_rarity, rng),
+                    "fixed": True,
+                }
+            )
+        remaining_pool = [
+            aid for aid in slot_affix_pool(eff_slot) if aid not in fixed_ids
+        ]
         if remaining_pool:
             rnd_aid = weighted_pick_affix(remaining_pool, rng)
-            affixes.append({"id": rnd_aid, "val": roll_affix_value(rnd_aid, "tim", rng), "fixed": False})
+            affixes.append(
+                {
+                    "id": rnd_aid,
+                    "val": roll_affix_value(rnd_aid, eff_rarity, rng),
+                    "fixed": False,
+                }
+            )
     else:
         if unique_id and eff_rarity == "cam":
             target_count = int(rcfg.get("named_affix_count", 3))
@@ -256,7 +286,13 @@ def generate_item(
         for _ in range(min(target_count, len(pool))):
             picked = weighted_pick_affix(pool, rng)
             pool.remove(picked)
-            affixes.append({"id": picked, "val": roll_affix_value(picked, eff_rarity, rng), "fixed": False})
+            affixes.append(
+                {
+                    "id": picked,
+                    "val": roll_affix_value(picked, eff_rarity, rng),
+                    "fixed": False,
+                }
+            )
 
     return {
         "id": item_id or uuid.uuid4().hex,

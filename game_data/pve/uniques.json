@@ -7,7 +7,7 @@
     "boss_30": ["liep_sat_quan", "huyet_ma_dao", "xuan_thu_gioi_xich"],
     "boss_40": ["hon_don_hoa_gioi", "ba_vuong_thuong", "phan_thien_phu_hap"],
     "boss_45": ["thien_co_no"],
-    "boss_50": ["suong_hoa_dao_bao", "lang_ba_bang_hai", "huyet_nguyet_ngoc_boi"],
+    "boss_50": ["van_tinh_gioi","suong_hoa_dao_bao", "lang_ba_bang_hai", "huyet_nguyet_ngoc_boi"],
     "raid_chest": ["tu_bao_gioi_chi"]
   },
   "mythic_pool": [
@@ -21,6 +21,19 @@
     "niet_ban_ngoc_boi"
   ],
   "uniques": {
+    "van_tinh_gioi": {
+      "id": "van_tinh_gioi",
+      "name": "Vân Tinh Giới",
+      "rarity": "cam",
+      "slot": "ring",
+      "base_type": "ring",
+      "stats": {
+        "atk_pct": 6,
+        "hp_pct": 6
+      },
+      "effect_name": "Song Tinh",
+      "description": "+6% Công và Sinh Lực."
+    },
     "truy_phong_hai": {
       "id": "truy_phong_hai",
       "name": "Giày Truy Phong",
