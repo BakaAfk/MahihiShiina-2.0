@@ -15,9 +15,9 @@ from pathlib import Path
 from PIL import Image
 
 import config
-from cogs.Economy.pet import bag_page
+from cogs.Economy.pet import bag_page, filter_and_sort_pets
 from utils.economy_db import EconomyDB, EconomyError, InsufficientFundsError
-from utils.pet_card_ui import render_companion_card, render_roll_grid
+from utils.pet_card_ui import BUNDLED_FONT_DIR, render_companion_card, render_roll_grid
 from utils.story_data import STORY_DEFS, STORY_ORDER
 from utils.story_pet_data import (
     MYTHIC_PET_IDS,
@@ -408,3 +408,98 @@ class TestCompanionPetsAndStoryV1Migration(unittest.TestCase):
         self.assertEqual(grid_im.format, "PNG")
         self.assertGreater(grid_im.width, 1000)
         self.assertGreater(grid_im.height, 600)
+        self.assertTrue((BUNDLED_FONT_DIR / "DejaVuSans.ttf").is_file())
+        self.assertTrue((BUNDLED_FONT_DIR / "DejaVuSans-Bold.ttf").is_file())
+
+    def test_bag_filters_sorting_and_party_summary(self):
+        c1 = self.db.grant_companion(self.gid, self.uid, "ararycan")
+        c2 = self.db.grant_companion(self.gid, self.uid, "ararycan")
+        r1 = self.db.grant_companion(self.gid, self.uid, "catcake")
+        m1 = self.db.grant_companion(self.gid, self.uid, "acid")
+        self.db.companion_action(self.gid, self.uid, m1, "equip")
+        self.db.companion_action(self.gid, self.uid, r1, "lock")
+        with self.db._lock, self.db._connect(write=True) as conn:
+            conn.execute(
+                "UPDATE user_companion_instances SET level=20 WHERE id=?", (c1,)
+            )
+
+        bag = self.db.get_pet_bag(self.gid, self.uid)
+        self.assertEqual(
+            [p["id"] for p in filter_and_sort_pets(bag, filter_key="equipped")], [m1]
+        )
+        self.assertEqual(
+            [p["id"] for p in filter_and_sort_pets(bag, filter_key="locked")], [r1]
+        )
+        self.assertEqual(
+            [p["id"] for p in filter_and_sort_pets(bag, filter_key="ascendable")], [c1]
+        )
+        self.assertEqual(
+            {p["id"] for p in filter_and_sort_pets(bag, filter_key="dupes")}, {c1, c2}
+        )
+        self.assertEqual(
+            filter_and_sort_pets(bag, filter_key="all", sort_key="tier")[0]["id"], m1
+        )
+        self.assertEqual(
+            filter_and_sort_pets(bag, filter_key="all", sort_key="level")[0]["id"], c1
+        )
+        self.assertEqual(
+            filter_and_sort_pets(bag, filter_key="all", sort_key="newest")[0]["id"], m1
+        )
+
+        summary = self.db.get_pet_party_summary(self.gid, self.uid)
+        self.assertEqual(summary["slot_cap"], 3)
+        self.assertEqual([p["id"] for p in summary["equipped"]], [m1])
+        self.assertGreater(summary["stats"]["atk"], 0)
+
+    def test_bulk_dismantle_protections_duplicates_and_concurrency(self):
+        # 3 ararycan (common): #1 equipped, #2 Lv.5 (leveled), #3 Lv.1 (eligible)
+        c1 = self.db.grant_companion(self.gid, self.uid, "ararycan")
+        c2 = self.db.grant_companion(self.gid, self.uid, "ararycan")
+        c3 = self.db.grant_companion(self.gid, self.uid, "ararycan")
+        # 2 bangboo (common): both Lv.1 unlocked -> keep_duplicates=1 should dismantle 1
+        b1 = self.db.grant_companion(self.gid, self.uid, "bangboo")
+        b2 = self.db.grant_companion(self.gid, self.uid, "bangboo")
+        # 1 catcake (rare) locked -> protected
+        r1 = self.db.grant_companion(self.gid, self.uid, "catcake")
+        # 1 ryuk (rare) unlocked Lv.1
+        r2 = self.db.grant_companion(self.gid, self.uid, "ryuk")
+
+        self.db.companion_action(self.gid, self.uid, c1, "equip")
+        self.db.companion_action(self.gid, self.uid, r1, "lock")
+        with self.db._lock, self.db._connect(write=True) as conn:
+            conn.execute(
+                "UPDATE user_companion_instances SET level=5 WHERE id=?", (c2,)
+            )
+
+        # Preview duplicate cleanup for common/rare (keep 1/species, exclude leveled)
+        pv = self.db.preview_bulk_dismantle(
+            self.gid, self.uid, tiers=("common", "rare"), keep_duplicates=1
+        )
+        # c3 (dupe ararycan Lv.1) + b2 (dupe bangboo Lv.1) => 2 commons = 10 essence
+        self.assertEqual(pv["count"], 2)
+        self.assertEqual(pv["essence_gain"], 10)
+        self.assertEqual(set(pv["instance_ids"]), {c3, b2})
+
+        # Concurrent bulk dismantle on same preset -> only 1 succeeds, zero double essence!
+        def run_bulk(_):
+            try:
+                return self.db.bulk_dismantle_companions(
+                    self.gid, self.uid, tiers=("common", "rare"), keep_duplicates=1
+                )["essence_gained"]
+            except EconomyError:
+                return 0
+
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sorted(pool.map(run_bulk, range(2))), [0, 10])
+
+        # Manual instance_ids attempt including equipped c1, locked r1, unlocked b1 & r2
+        res = self.db.bulk_dismantle_companions(
+            self.gid, self.uid, instance_ids=[c1, r1, b1, r2]
+        )
+        self.assertEqual(set(res["removed_ids"]), {b1, r2})
+        self.assertEqual(res["essence_gained"], 5 + 12)
+        bag = self.db.get_pet_bag(self.gid, self.uid)
+        self.assertEqual(bag["essence"], 27)
+        self.assertEqual({p["id"] for p in bag["pets"]}, {c1, c2, r1})
+        # Codex still preserves all 4 species even though bangboo & ryuk were dismantled
+        self.assertEqual(set(bag["codex"]), {"ararycan", "bangboo", "catcake", "ryuk"})

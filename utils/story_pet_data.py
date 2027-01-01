@@ -148,6 +148,12 @@ def costs(tier: str, stage: int) -> tuple[int, int]:
     )[stage][idx]
 
 
+def salvage_value(tier: str, ascension_stage: int = 0) -> int:
+    """Compute Tinh Hoa Linh Thú gained when dismantling a companion instance."""
+    idx = TIERS.index(tier)
+    return SALVAGE[idx] + sum(costs(tier, i)[0] for i in range(ascension_stage)) // 2
+
+
 def grow(level: int, exp: int, stage: int) -> tuple[int, int]:
     while level < (stage + 1) * 20:
         required = round(40 + 4.2 * level)
