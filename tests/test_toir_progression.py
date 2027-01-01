@@ -393,6 +393,52 @@ class Progression(unittest.TestCase):
                 (77, 10, 14),
             )
 
+    def test_pr12_user_pathway_progress_schema_migration(self):
+        with tempfile.TemporaryDirectory() as td:
+            legacy_db = Path(td) / "pr12.db"
+            eco0 = EconomyDB(legacy_db)
+            with eco0._lock, eco0._connect(write=True) as conn:
+                conn.execute("DROP TRIGGER IF EXISTS sync_pathway_INSERT")
+                conn.execute("DROP TRIGGER IF EXISTS sync_pathway_UPDATE")
+                conn.execute("DROP TABLE user_pathway_progress")
+                conn.execute(
+                    """CREATE TABLE user_pathway_progress (
+                        guild_id TEXT NOT NULL,
+                        user_id TEXT NOT NULL,
+                        pathway_id TEXT NOT NULL,
+                        sequence_num INTEGER NOT NULL DEFAULT 9,
+                        digestion INTEGER NOT NULL DEFAULT 0,
+                        materials INTEGER NOT NULL DEFAULT 0,
+                        updated_at INTEGER NOT NULL,
+                        PRIMARY KEY (guild_id, user_id, pathway_id)
+                    )"""
+                )
+                eco0._ensure_pathway_row(conn, "1", "10", 1)
+                conn.execute(
+                    """UPDATE user_pathways
+                       SET pathway_id='phong_phap', sequence_num=4, digestion=50,
+                           materials=2, material_pity=7, stash_json='["thong_tri_vn"]'
+                       WHERE guild_id='1' AND user_id='10'"""
+                )
+                conn.execute(
+                    """INSERT INTO user_pathway_progress
+                       (guild_id, user_id, pathway_id, sequence_num, digestion, materials, updated_at)
+                       VALUES ('1','10','phong_phap',4,50,2,1),
+                              ('1','10','thong_tri_vn',6,30,1,1),
+                              ('1','10','fool',0,100,5,1)"""
+                )
+
+            for _ in range(2):
+                eco = EconomyDB(legacy_db)
+                prof = eco.get_pathway_profile(1, 10)
+                self.assertEqual(prof["pathway_id"], "chung_mat")
+                self.assertEqual(
+                    prof["unlocked"], {"chung_mat": 4, "oldest_dream": 6, "fool": 0}
+                )
+                self.assertIn(
+                    "divine_time", eco.get_user_story_profile(1, 10)["unlocked"]
+                )
+
     def test_spirit_essence_and_ascension_rollback(self):
         self.db.choose_initial_school(1, 2, "kiem_tu")
         iid = self.eco.grant_companion(1, 2, "ararycan")

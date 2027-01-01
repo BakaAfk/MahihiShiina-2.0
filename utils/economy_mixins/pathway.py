@@ -48,6 +48,28 @@ class PathwayMixin(_EconomyMixinBase):
                 materials INTEGER NOT NULL DEFAULT 0, material_pity INTEGER NOT NULL DEFAULT 0,
                 reached_ds4 INTEGER NOT NULL DEFAULT 0, reached_ds0 INTEGER NOT NULL DEFAULT 0,
                 updated_at INTEGER NOT NULL, PRIMARY KEY(guild_id,user_id,pathway_id))""")
+            prog_cols = {
+                str(r[1])
+                for r in conn.execute(
+                    "PRAGMA table_info(user_pathway_progress)"
+                ).fetchall()
+            }
+            for col, ddl in (
+                ("material_pity", "INTEGER NOT NULL DEFAULT 0"),
+                ("reached_ds4", "INTEGER NOT NULL DEFAULT 0"),
+                ("reached_ds0", "INTEGER NOT NULL DEFAULT 0"),
+            ):
+                if col not in prog_cols:
+                    conn.execute(
+                        f"ALTER TABLE user_pathway_progress ADD COLUMN {col} {ddl}"
+                    )
+            conn.execute(
+                """UPDATE user_pathway_progress
+                SET reached_ds4 = CASE WHEN sequence_num <= 4 THEN 1 ELSE reached_ds4 END,
+                    reached_ds0 = CASE WHEN sequence_num = 0 THEN 1 ELSE reached_ds0 END
+                WHERE (sequence_num <= 4 AND reached_ds4 = 0)
+                   OR (sequence_num = 0 AND reached_ds0 = 0)"""
+            )
             for old, new in (
                 ("phong_phap", "chung_mat"),
                 ("thong_tri_vn", "oldest_dream"),
@@ -58,14 +80,52 @@ class PathwayMixin(_EconomyMixinBase):
                     stash_json=replace(stash_json,?,?) WHERE pathway_id=? OR instr(stash_json,?)>0""",
                     (old, new, json.dumps(old), json.dumps(new), old, old),
                 )
+                legacy_rows = conn.execute(
+                    """SELECT guild_id, user_id, sequence_num, digestion, materials,
+                              material_pity, reached_ds4, reached_ds0, updated_at
+                       FROM user_pathway_progress WHERE pathway_id=?""",
+                    (old,),
+                ).fetchall()
+                for lr in legacy_rows:
+                    conn.execute(
+                        """INSERT INTO user_pathway_progress
+                        (guild_id,user_id,pathway_id,sequence_num,digestion,materials,material_pity,reached_ds4,reached_ds0,updated_at)
+                        VALUES(?,?,?,?,?,?,?,?,?,?)
+                        ON CONFLICT(guild_id,user_id,pathway_id) DO UPDATE SET
+                            sequence_num=min(sequence_num,excluded.sequence_num),
+                            digestion=max(digestion,excluded.digestion),
+                            materials=max(materials,excluded.materials),
+                            material_pity=max(material_pity,excluded.material_pity),
+                            reached_ds4=max(reached_ds4,excluded.reached_ds4),
+                            reached_ds0=max(reached_ds0,excluded.reached_ds0),
+                            updated_at=max(updated_at,excluded.updated_at)""",
+                        (
+                            lr["guild_id"],
+                            lr["user_id"],
+                            new,
+                            lr["sequence_num"],
+                            lr["digestion"],
+                            lr["materials"],
+                            lr["material_pity"],
+                            lr["reached_ds4"],
+                            lr["reached_ds0"],
+                            lr["updated_at"],
+                        ),
+                    )
+                if legacy_rows:
+                    conn.execute(
+                        "DELETE FROM user_pathway_progress WHERE pathway_id=?",
+                        (old,),
+                    )
             conn.execute("""INSERT OR IGNORE INTO user_pathway_progress
                 (guild_id,user_id,pathway_id,sequence_num,digestion,materials,material_pity,reached_ds4,reached_ds0,updated_at)
                 SELECT guild_id,user_id,pathway_id,sequence_num,digestion,materials,material_pity,
                 sequence_num<=4,sequence_num=0,updated_at FROM user_pathways
                 WHERE pathway_id IS NOT NULL AND sequence_num BETWEEN 0 AND 9""")
-            # All work, breakthrough and switch updates share the same active snapshot.
+            # Recreate triggers safely in case older triggers exist without new columns.
             for action in ("INSERT", "UPDATE"):
-                conn.execute(f"""CREATE TRIGGER IF NOT EXISTS sync_pathway_{action}
+                conn.execute(f"DROP TRIGGER IF EXISTS sync_pathway_{action}")
+                conn.execute(f"""CREATE TRIGGER sync_pathway_{action}
                     AFTER {action} ON user_pathways
                     WHEN NEW.pathway_id IS NOT NULL AND NEW.sequence_num BETWEEN 0 AND 9
                     BEGIN
