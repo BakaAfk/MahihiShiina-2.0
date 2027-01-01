@@ -17,9 +17,9 @@ SALVAGE: tuple[int, ...] = (5, 12, 30, 100, 350)
 
 PET_TIER_META: dict[str, dict[str, Any]] = {
     "common": {
-        "name": "Phổ Thông",
-        "tag": "[Lục]",
-        "color_name": "Lục",
+        "name": "Common",
+        "tag": "[Common]",
+        "color_name": "Common",
         "stars": "★",
         "order": 1,
         "default_rate": 58.9,
@@ -29,9 +29,9 @@ PET_TIER_META: dict[str, dict[str, Any]] = {
         "dark_rgb": (10, 36, 20),
     },
     "rare": {
-        "name": "Hiếm",
-        "tag": "[Lam]",
-        "color_name": "Lam",
+        "name": "Rare",
+        "tag": "[Rare]",
+        "color_name": "Rare",
         "stars": "★★",
         "order": 2,
         "default_rate": 30.0,
@@ -41,9 +41,9 @@ PET_TIER_META: dict[str, dict[str, Any]] = {
         "dark_rgb": (12, 24, 52),
     },
     "epic": {
-        "name": "Sử Thi",
-        "tag": "[Tím]",
-        "color_name": "Tím",
+        "name": "Epic",
+        "tag": "[Epic]",
+        "color_name": "Epic",
         "stars": "★★★",
         "order": 3,
         "default_rate": 10.0,
@@ -53,9 +53,9 @@ PET_TIER_META: dict[str, dict[str, Any]] = {
         "dark_rgb": (34, 14, 56),
     },
     "legendary": {
-        "name": "Huyền Thoại",
-        "tag": "[Vàng]",
-        "color_name": "Vàng",
+        "name": "Legendary",
+        "tag": "[Legendary]",
+        "color_name": "Legendary",
         "stars": "★★★★",
         "order": 4,
         "default_rate": 1.0,
@@ -65,9 +65,9 @@ PET_TIER_META: dict[str, dict[str, Any]] = {
         "dark_rgb": (54, 36, 8),
     },
     "mythic": {
-        "name": "Thần Thoại",
-        "tag": "[Đỏ]",
-        "color_name": "Đỏ",
+        "name": "Mythic",
+        "tag": "[Mythic]",
+        "color_name": "Mythic",
         "stars": "★★★★★",
         "order": 5,
         "default_rate": 0.1,
@@ -110,7 +110,7 @@ MYTHIC_UNIQUE_DESCRIPTIONS: dict[str, str] = {
         "Mỗi đòn chí mạng trong PvE tăng +1.5% TLBK và +3% STBK (tối đa 12 tầng)."
     ),
     "acid": (
-        "Khi đang trang bị, mỗi lượt quay thứ 10 nhân ×5 tỉ lệ Huyền Thoại & Thần Thoại "
+        "Khi đang trang bị, mỗi lượt quay thứ 10 nhân ×5 tỉ lệ Legendary & Mythic "
         "(tôn trọng trần cứng 5% / 1%)."
     ),
     "final_dragon_apocalypse": (
