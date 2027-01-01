@@ -8,7 +8,8 @@ Discord Bot đa năng viết bằng Python & `disnake`, chạy nhúng chung **Pu
 
 | Tài liệu | Mục đích |
 |---|---|
-| [`CONTRIBUTING.md`](./CONTRIBUTING.md) | Quy tắc bắt buộc khi đóng góp, kiểm thử và duyệt PR |
+| [`CONTRIBUTING.md`](./CONTRIBUTING.md) | Quy tắc bắt buộc khi đóng góp, chuẩn code sạch, kiểm thử và duyệt PR |
+| [`AGENTS.md`](./AGENTS.md) | Quy ước bắt buộc cho collaborator & AI coding agents (Clean-Code Gate) |
 | [`CONTEXT.md`](./CONTEXT.md) | Ngữ cảnh tổng thể, cây thư mục, quy ước code & ràng buộc vận hành |
 | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | Kiến trúc chi tiết, sơ đồ hệ thống, danh sách HTTP API & lưu trữ |
 | [`CHANGELOG.md`](./CHANGELOG.md) | Lịch sử các phiên bản & thay đổi |

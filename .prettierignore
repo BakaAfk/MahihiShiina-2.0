@@ -1,0 +1,6 @@
+.venv/
+data/
+KarutaRecord/
+private_ext/
+node_modules/
+__pycache__/

@@ -1,0 +1,62 @@
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+extend-exclude = [
+    ".venv",
+    "data",
+    "KarutaRecord",
+    "private_ext",
+]
+
+[tool.ruff.lint]
+# Enforced strict rule set across all protected clean modules and PR-modified files.
+select = [
+    "E",
+    "F",
+    "W",
+    "B",
+    "UP",
+    "SIM",
+    "C4",
+    "I",
+    "PIE",
+    "RUF",
+    "PLR1730",
+    "PYI041",
+]
+ignore = [
+    "E501",   # Line length is handled by `ruff format`
+    "B007",   # Loop control variable intentionally unused in some simulations
+    "B008",   # `commands.Param(...)` defaults are required by Disnake
+    "B904",   # Existing HTTP/command error re-raise conventions
+    "B905",   # `zip()` strictness not required for legacy parallel tables
+    "C420",   # Dict comprehension style
+    "RUF001", # Vietnamese / Japanese unicode literals in strings
+    "RUF002", # Vietnamese / Japanese unicode literals in docstrings
+    "RUF003", # Vietnamese / Japanese unicode literals in comments
+    "RUF005", # Explicit list/tuple concatenation readability
+    "RUF006", # Detached asyncio task scheduling where lifecycle is managed
+    "RUF012", # Mutable class attributes in legacy cogs/models
+    "RUF059", # Unpacked unused tuple elements
+    "SIM105", # Explicit try/except/pass preferred over contextlib.suppress in hot paths
+    "SIM108", # Multi-line if/else preferred over dense ternaries
+    "SIM109", # Explicit equality comparisons
+    "SIM117", # Nested context managers for readability
+    "UP015",  # Explicit file open mode ("r")
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "auto"
+
+[tool.ty.environment]
+python-version = "3.13"
+
+[tool.ty.src]
+exclude = [
+    ".venv",
+    "data",
+    "KarutaRecord",
+    "private_ext",
+]
