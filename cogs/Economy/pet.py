@@ -132,9 +132,9 @@ def build_roll_result_embed(
         description="\n".join(lines),
         color=int(best_meta["color"]),
         footer=(
-            f"Pity: Sử Thi {pity['epic']}/{pity['epic_max']} · "
-            f"Huyền Thoại {pity['legendary']}/{pity['legendary_max']} · "
-            f"Thần Thoại {pity['mythic']}/{pity['mythic_max']} · "
+            f"Pity: Epic {pity['epic']}/{pity['epic_max']} · "
+            f"Legendary {pity['legendary']}/{pity['legendary_max']} · "
+            f"Mythic {pity['mythic']}/{pity['mythic_max']} · "
             f"Tổng {pity['total_rolls']:,} lượt"
         ),
         requester=author,
@@ -164,7 +164,7 @@ def build_companion_detail_embed(
     flag_txt = " • ".join(flags) if flags else "Đang trong túi"
 
     desc_lines = [
-        f"**{t_meta['stars']} {t_meta['name']}** {t_meta['tag']} • {flag_txt}",
+        f"**{t_meta['stars']} {t_meta['name']}** • {flag_txt}",
         f"Cấp độ: **Lv.{pet['level']}/{cap_lv}** • EXP hiện tại: **{pet['exp']:,}** • Đột phá: **{stage}/4**",
         f"Chỉ số hiện tại: {_format_pet_stats_lines(pet)}",
     ]
@@ -202,7 +202,7 @@ class _PullInspectSelect(disnake.ui.StringSelect):
                 disnake.SelectOption(
                     label=f"#{p['id']} {p['name']}{tag}"[:100],
                     value=str(idx - 1),
-                    description=f"{t_meta['name']} ({t_meta['color_name']}) • {t_meta['stars']}",
+                    description=f"{t_meta['name']} • {t_meta['stars']}",
                 )
             )
         super().__init__(
@@ -489,7 +489,7 @@ class _BagInspectSelect(disnake.ui.StringSelect):
                 disnake.SelectOption(
                     label=f"#{p['id']} {info['name']}{mark}"[:100],
                     value=str(p["id"]),
-                    description=f"{t_meta['name']} ({t_meta['color_name']}) • Lv.{p['level']}",
+                    description=f"{t_meta['name']} • Lv.{p['level']}",
                 )
             )
         super().__init__(
@@ -718,7 +718,7 @@ class PetCommands(commands.Cog):
             choices={
                 "Quay x1 (1,500 mmb)": "x1",
                 "Quay x10 (15,000 mmb)": "x10",
-                "Dùng Vé Epic+ (đảm bảo Sử Thi+)": "ticket",
+                "Dùng Vé Epic+ (đảm bảo Epic+)": "ticket",
             },
         ),
     ):
@@ -744,14 +744,14 @@ class PetCommands(commands.Cog):
         )
         rates = pv["effective_rates"]
         rate_lines = "\n".join(
-            f"{PET_TIER_META[t]['tag']} **{PET_TIER_META[t]['name']}** ({PET_TIER_META[t]['stars']}): `{rates[t]:.2f}%`"
+            f"**{PET_TIER_META[t]['name']}** ({PET_TIER_META[t]['stars']}): `{rates[t]:.2f}%`"
             for t in reversed(TIERS)
         )
         buffs: list[str] = []
         if pv["error_pct"] > 0:
             buffs.append(f"Con Đường Sai Lầm: `+{pv['error_pct']:.0f}%` rate Epic+")
         if pv["rally_banner_active"]:
-            buffs.append("Story Ngọn cờ quy tụ: `×1.5` rate Huyền Thoại / Thần Thoại")
+            buffs.append("Story Ngọn cờ quy tụ: `×1.5` rate Legendary / Mythic")
         if pv["unbroken_vow_tier"] > 0:
             buffs.append(
                 f"Story Lời thề không phai: giảm `{fmt_coins(pv['roll_1_discount'])}`/lượt"
@@ -760,7 +760,7 @@ class PetCommands(commands.Cog):
             a_rates = pv["acid_rates"]
             buffs.append(
                 f"Acid đang trang bị (mỗi lượt thứ {pv['acid_every_n']}): "
-                f"Huyền Thoại `{a_rates['legendary']:.2f}%` • Thần Thoại `{a_rates['mythic']:.2f}%`"
+                f"Legendary `{a_rates['legendary']:.2f}%` • Mythic `{a_rates['mythic']:.2f}%`"
             )
         if pv["oldest_dream_pct"] > 0:
             buffs.append(
@@ -774,9 +774,9 @@ class PetCommands(commands.Cog):
                 f"x10 = **{fmt_coins(pv['roll_10_cost'])}**\n"
                 f"**Tài sản:** Ví `{fmt_coins(pv['balance'])}` • "
                 f"Tinh Hoa `{pv['essence']:,}` • Vé Epic+ `{pv['epic_tickets']}`\n"
-                f"**Bảo hiểm (Pity):** Sử Thi `{pv['pity_epic']}/{pv['pity_epic_max']}` • "
-                f"Huyền Thoại `{pv['pity_legendary']}/{pv['pity_legendary_max']}` • "
-                f"Thần Thoại `{pv['pity_mythic']}/{pv['pity_mythic_max']}`"
+                f"**Bảo hiểm (Pity):** Epic `{pv['pity_epic']}/{pv['pity_epic_max']}` • "
+                f"Legendary `{pv['pity_legendary']}/{pv['pity_legendary_max']}` • "
+                f"Mythic `{pv['pity_mythic']}/{pv['pity_mythic_max']}`"
             ),
             color=Theme.GOLD,
             requester=inter.author,
@@ -797,7 +797,7 @@ class PetCommands(commands.Cog):
 
     @pet_group.sub_command(
         name="exchange",
-        description="Đổi 500 Tinh Hoa Linh Thú lấy 1 Vé Epic+ (đảm bảo Sử Thi trở lên)",
+        description="Đổi 500 Tinh Hoa Linh Thú lấy 1 Vé Epic+ (đảm bảo Epic trở lên)",
     )
     async def pet_exchange(
         self,
@@ -921,7 +921,7 @@ class PetCommands(commands.Cog):
             if len(val) > 1000:
                 val = val[:997] + "..."
             embed.add_field(
-                name=f"{t_meta['tag']} {t_meta['name']} ({len(have)}/{len(all_tier)})",
+                name=f"{t_meta['stars']} {t_meta['name']} ({len(have)}/{len(all_tier)})",
                 value=val,
                 inline=False,
             )
