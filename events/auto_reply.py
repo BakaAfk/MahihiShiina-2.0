@@ -19,6 +19,13 @@ from utils.auto_reply import (
 )
 
 
+def _is_enabled_rule(rule: Any, action_type: str) -> bool:
+    """Rules saved without an action type apply only to messages."""
+    if not isinstance(rule, dict) or not rule.get("enabled", True):
+        return False
+    return str(rule.get("action_type") or "message") == action_type
+
+
 class AutoReplyListener(commands.Cog):
     """Automatically respond to member actions (messages, reactions, joins, voice joins) based on dashboard rules."""
 
@@ -31,17 +38,19 @@ class AutoReplyListener(commands.Cog):
         cfg = config.get_setting("AUTO_REPLY_CONFIG", {}) or {}
         return cfg if isinstance(cfg, dict) else {}
 
-    def _is_channel_ignored(self, channel_id: int | None, parent_id: int | None, cfg: dict[str, Any]) -> bool:
+    def _is_channel_ignored(
+        self, channel_id: int | None, parent_id: int | None, cfg: dict[str, Any]
+    ) -> bool:
         ignored = {int(x) for x in (cfg.get("ignored_channel_ids") or []) if x}
         if not ignored:
             return False
         if channel_id and int(channel_id) in ignored:
             return True
-        if parent_id and int(parent_id) in ignored:
-            return True
-        return False
+        return bool(parent_id and int(parent_id) in ignored)
 
-    def _check_and_mark_cooldown(self, rule: dict[str, Any], scope_id: int, default_cd: int, now: float) -> bool:
+    def _check_and_mark_cooldown(
+        self, rule: dict[str, Any], scope_id: int, default_cd: int, now: float
+    ) -> bool:
         raw_cd = rule.get("cooldown_sec")
         cooldown_sec = int(default_cd) if raw_cd is None else max(0, int(raw_cd))
         if cooldown_sec <= 0:
@@ -71,6 +80,25 @@ class AutoReplyListener(commands.Cog):
             replied_user=bool(rule.get("mention_author", True)),
         )
 
+    @staticmethod
+    async def _deliver_channel_or_dm(
+        *,
+        member: disnake.Member,
+        target_channel: Any,
+        reply_mode: str,
+        rendered: str,
+        allowed_mentions: disnake.AllowedMentions,
+    ) -> None:
+        """Send rendered auto-reply via DM or a target guild channel, ignoring HTTP errors."""
+        try:
+            send_fn = getattr(target_channel, "send", None)
+            if reply_mode == "dm":
+                await member.send(rendered, allowed_mentions=allowed_mentions)
+            elif target_channel is not None and callable(send_fn):
+                await send_fn(rendered, allowed_mentions=allowed_mentions)
+        except disnake.HTTPException:
+            pass
+
     @commands.Cog.listener()
     async def on_message(self, message: disnake.Message) -> None:
         if not config.is_feature_enabled("auto_reply", True):
@@ -93,13 +121,15 @@ class AutoReplyListener(commands.Cog):
         now = time.monotonic()
 
         for rule in rules:
-            if not isinstance(rule, dict) or not rule.get("enabled", True):
+            if not _is_enabled_rule(rule, "message"):
                 continue
-            if str(rule.get("action_type") or "message") != "message":
+            if not matches_channel_scope(
+                channel_id=ch_id, parent_channel_id=parent_id, rule=rule
+            ):
                 continue
-            if not matches_channel_scope(channel_id=ch_id, parent_channel_id=parent_id, rule=rule):
-                continue
-            if not matches_member_scope(user_id=message.author.id, role_ids=member_roles, rule=rule):
+            if not matches_member_scope(
+                user_id=message.author.id, role_ids=member_roles, rule=rule
+            ):
                 continue
             if not match_message_trigger(message.content, rule):
                 continue
@@ -126,9 +156,13 @@ class AutoReplyListener(commands.Cog):
                 if reply_mode == "react":
                     await message.add_reaction(rendered.strip())
                 elif reply_mode == "dm":
-                    await message.author.send(rendered, allowed_mentions=allowed_mentions)
+                    await message.author.send(
+                        rendered, allowed_mentions=allowed_mentions
+                    )
                 elif reply_mode == "send":
-                    await message.channel.send(rendered, allowed_mentions=allowed_mentions)
+                    await message.channel.send(
+                        rendered, allowed_mentions=allowed_mentions
+                    )
                 else:
                     await message.reply(
                         rendered,
@@ -140,7 +174,9 @@ class AutoReplyListener(commands.Cog):
             return
 
     @commands.Cog.listener()
-    async def on_raw_reaction_add(self, payload: disnake.RawReactionActionEvent) -> None:
+    async def on_raw_reaction_add(
+        self, payload: disnake.RawReactionActionEvent
+    ) -> None:
         if not config.is_feature_enabled("auto_reply", True):
             return
         if payload.guild_id is None:
@@ -174,19 +210,23 @@ class AutoReplyListener(commands.Cog):
         now = time.monotonic()
 
         for rule in rules:
-            if not isinstance(rule, dict) or not rule.get("enabled", True):
+            if not _is_enabled_rule(rule, "reaction"):
                 continue
-            if str(rule.get("action_type") or "") != "reaction":
+            if not matches_channel_scope(
+                channel_id=payload.channel_id, parent_channel_id=parent_id, rule=rule
+            ):
                 continue
-            if not matches_channel_scope(channel_id=payload.channel_id, parent_channel_id=parent_id, rule=rule):
-                continue
-            if not matches_member_scope(user_id=member.id, role_ids=member_roles, rule=rule):
+            if not matches_member_scope(
+                user_id=member.id, role_ids=member_roles, rule=rule
+            ):
                 continue
             if not match_reaction_trigger(emoji_str, emoji_name, rule):
                 continue
             if not self._roll_chance(rule):
                 continue
-            if not self._check_and_mark_cooldown(rule, payload.channel_id, default_cd, now):
+            if not self._check_and_mark_cooldown(
+                rule, payload.channel_id, default_cd, now
+            ):
                 continue
 
             rendered = render_response_template(
@@ -204,21 +244,25 @@ class AutoReplyListener(commands.Cog):
             reply_mode = str(rule.get("reply_mode") or "send").lower()
             allowed_mentions = self._allowed_mentions(rule)
             try:
+                get_partial = getattr(channel, "get_partial_message", None)
+                send_fn = getattr(channel, "send", None)
                 if reply_mode == "dm":
                     await member.send(rendered, allowed_mentions=allowed_mentions)
-                elif reply_mode == "react" and hasattr(channel, "get_partial_message"):
-                    partial_msg = channel.get_partial_message(payload.message_id)
+                elif reply_mode == "react" and callable(get_partial):
+                    partial_msg: Any = get_partial(payload.message_id)
                     await partial_msg.add_reaction(rendered.strip())
-                elif reply_mode == "reply" and hasattr(channel, "send"):
+                elif reply_mode == "reply" and callable(send_fn):
                     ref = disnake.MessageReference(
                         message_id=payload.message_id,
                         channel_id=payload.channel_id,
                         guild_id=payload.guild_id,
                         fail_if_not_exists=False,
                     )
-                    await channel.send(rendered, reference=ref, allowed_mentions=allowed_mentions)
-                elif hasattr(channel, "send"):
-                    await channel.send(rendered, allowed_mentions=allowed_mentions)
+                    await send_fn(
+                        rendered, reference=ref, allowed_mentions=allowed_mentions
+                    )
+                elif callable(send_fn):
+                    await send_fn(rendered, allowed_mentions=allowed_mentions)
             except disnake.HTTPException:
                 pass
             return
@@ -240,11 +284,11 @@ class AutoReplyListener(commands.Cog):
         now = time.monotonic()
 
         for rule in rules:
-            if not isinstance(rule, dict) or not rule.get("enabled", True):
+            if not _is_enabled_rule(rule, "member_join"):
                 continue
-            if str(rule.get("action_type") or "") != "member_join":
-                continue
-            if not matches_member_scope(user_id=member.id, role_ids=member_roles, rule=rule):
+            if not matches_member_scope(
+                user_id=member.id, role_ids=member_roles, rule=rule
+            ):
                 continue
 
             target_channel = None
@@ -265,7 +309,11 @@ class AutoReplyListener(commands.Cog):
                 continue
             if not self._roll_chance(rule):
                 continue
-            scope_id = int(target_channel.id) if target_channel is not None else int(member.guild.id)
+            scope_id = (
+                int(target_channel.id)
+                if target_channel is not None
+                else int(member.guild.id)
+            )
             if not self._check_and_mark_cooldown(rule, scope_id, default_cd, now):
                 continue
 
@@ -275,20 +323,22 @@ class AutoReplyListener(commands.Cog):
                 username=member.name,
                 display_name=member.display_name,
                 channel_id=target_channel.id if target_channel else None,
-                channel_name=getattr(target_channel, "name", "") if target_channel else "",
+                channel_name=getattr(target_channel, "name", "")
+                if target_channel
+                else "",
                 trigger="member_join",
             )
             if not rendered:
                 return
 
             allowed_mentions = self._allowed_mentions(rule)
-            try:
-                if reply_mode == "dm":
-                    await member.send(rendered, allowed_mentions=allowed_mentions)
-                elif target_channel is not None:
-                    await target_channel.send(rendered, allowed_mentions=allowed_mentions)
-            except disnake.HTTPException:
-                pass
+            await self._deliver_channel_or_dm(
+                member=member,
+                target_channel=target_channel,
+                reply_mode=reply_mode,
+                rendered=rendered,
+                allowed_mentions=allowed_mentions,
+            )
             return
 
     @commands.Cog.listener()
@@ -319,11 +369,11 @@ class AutoReplyListener(commands.Cog):
         now = time.monotonic()
 
         for rule in rules:
-            if not isinstance(rule, dict) or not rule.get("enabled", True):
+            if not _is_enabled_rule(rule, "voice_join"):
                 continue
-            if str(rule.get("action_type") or "") != "voice_join":
-                continue
-            if not matches_member_scope(user_id=member.id, role_ids=member_roles, rule=rule):
+            if not matches_member_scope(
+                user_id=member.id, role_ids=member_roles, rule=rule
+            ):
                 continue
 
             configured_ids = [int(x) for x in (rule.get("channel_ids") or []) if x]
@@ -340,11 +390,15 @@ class AutoReplyListener(commands.Cog):
                 continue
 
             target_channel = text_target if text_target is not None else voice_ch
-            if self._is_channel_ignored(target_channel.id, getattr(target_channel, "parent_id", None), cfg):
+            if self._is_channel_ignored(
+                target_channel.id, getattr(target_channel, "parent_id", None), cfg
+            ):
                 continue
             if not self._roll_chance(rule):
                 continue
-            if not self._check_and_mark_cooldown(rule, target_channel.id, default_cd, now):
+            if not self._check_and_mark_cooldown(
+                rule, target_channel.id, default_cd, now
+            ):
                 continue
 
             rendered = render_response_template(
@@ -361,13 +415,13 @@ class AutoReplyListener(commands.Cog):
 
             reply_mode = str(rule.get("reply_mode") or "send").lower()
             allowed_mentions = self._allowed_mentions(rule)
-            try:
-                if reply_mode == "dm":
-                    await member.send(rendered, allowed_mentions=allowed_mentions)
-                elif hasattr(target_channel, "send"):
-                    await target_channel.send(rendered, allowed_mentions=allowed_mentions)
-            except disnake.HTTPException:
-                pass
+            await self._deliver_channel_or_dm(
+                member=member,
+                target_channel=target_channel,
+                reply_mode=reply_mode,
+                rendered=rendered,
+                allowed_mentions=allowed_mentions,
+            )
             return
 
 

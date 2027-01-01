@@ -31,7 +31,11 @@ class Communication(commands.Cog):
         )
         embed.add_field(name="Nội dung", value=truncate(message, 900), inline=False)
         if attachment:
-            embed.add_field(name="Tệp đính kèm", value=f"[{attachment.filename}]({attachment.url})", inline=False)
+            embed.add_field(
+                name="Tệp đính kèm",
+                value=f"[{attachment.filename}]({attachment.url})",
+                inline=False,
+            )
 
         await inter.edit_original_message(embed=embed)
         if inter.guild is not None:
@@ -50,7 +54,9 @@ class Communication(commands.Cog):
                 respect_ignore_user=False,
             )
 
-    @commands.slash_command(name="comm", description="Gửi tin nhắn riêng (DM) tới người dùng qua bot")
+    @commands.slash_command(
+        name="comm", description="Gửi tin nhắn riêng (DM) tới người dùng qua bot"
+    )
     @commands.has_permissions(administrator=True)
     async def comm(
         self,
@@ -58,14 +64,20 @@ class Communication(commands.Cog):
         user: disnake.User = commands.Param(description="Người nhận DM"),
         *,
         message: str = commands.Param(description="Nội dung tin nhắn"),
-        attachment: disnake.Attachment = commands.Param(default=None, description="Tệp đính kèm (tùy chọn)"),
+        attachment: disnake.Attachment = commands.Param(
+            default=None, description="Tệp đính kèm (tùy chọn)"
+        ),
     ):
         await self._run_comm(inter, user, message, attachment)
 
     @comm.error
     async def comm_error(self, inter: disnake.ApplicationCommandInteraction, error):
         if isinstance(error, commands.MissingPermissions):
-            await send_error(inter, "Bạn cần quyền `Administrator` để sử dụng lệnh này.", title="Thiếu quyền hạn")
+            await send_error(
+                inter,
+                "Bạn cần quyền `Administrator` để sử dụng lệnh này.",
+                title="Thiếu quyền hạn",
+            )
         else:
             await send_error(inter, f"Không thể gửi DM: `{error}`")
 

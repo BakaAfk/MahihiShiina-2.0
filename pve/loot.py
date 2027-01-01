@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import random
+from dataclasses import dataclass, field
 from typing import Any
 
 from pve.constants import RARITY_IDS, RARITY_INDEX, STAT_CAPS
@@ -38,7 +38,9 @@ def resolve_drop_table_name(
     if table_key == "zone_boss" and boss_floor == 50:
         return "zone_boss_50"
     if table_key == "chest_kim":
-        return "chest_kim_high" if int(player_level) >= mythic_min_lv else "chest_kim_low"
+        return (
+            "chest_kim_high" if int(player_level) >= mythic_min_lv else "chest_kim_low"
+        )
     return table_key
 
 
@@ -67,11 +69,13 @@ def roll_rarity(
     if count_pity and cur_pity >= threshold:
         return "cam", 0, True
 
-    resolved = resolve_drop_table_name(table_name, boss_floor=boss_floor, player_level=player_level)
+    resolved = resolve_drop_table_name(
+        table_name, boss_floor=boss_floor, player_level=player_level
+    )
     raw_weights = gd.drop_tables["tables"][resolved]
     eff_mf = max(0.0, min(STAT_CAPS["mf"], float(mf_pct))) / 100.0
     mf_set = set(gd.drop_tables["mf_eligible_rarities"])
-    min_idx = RARITY_INDEX[min_rarity] if min_rarity in RARITY_INDEX else 0
+    min_idx = RARITY_INDEX.get(min_rarity, 0)
 
     weights: list[tuple[str, float]] = []
     for rid in RARITY_IDS:
@@ -86,7 +90,11 @@ def roll_rarity(
 
     if not weights:
         fallback_r = min_rarity if min_rarity in RARITY_INDEX else "lam"
-        new_pity = 0 if fallback_r in ("cam", "do") else (cur_pity + 1 if count_pity else cur_pity)
+        new_pity = (
+            0
+            if fallback_r in ("cam", "do")
+            else (cur_pity + 1 if count_pity else cur_pity)
+        )
         return fallback_r, new_pity, False
 
     total = sum(w for _, w in weights)
@@ -124,26 +132,36 @@ def generate_dropped_item(
     if rarity == "do":
         mythic_pool: list[str] = list(gd.uniques_cfg["mythic_pool"])
         if forced_slot:
-            filtered = [uid for uid in mythic_pool if gd.uniques[uid]["slot"] == forced_slot]
+            filtered = [
+                uid for uid in mythic_pool if gd.uniques[uid]["slot"] == forced_slot
+            ]
             if filtered:
                 mythic_pool = filtered
         uid = rng.choice(mythic_pool)
-        return generate_item(ilv, "do", rng, unique_id=uid, school_id=school_id, now_ts=now_ts)
+        return generate_item(
+            ilv, "do", rng, unique_id=uid, school_id=school_id, now_ts=now_ts
+        )
 
     # 2. Phẩm Cam từ nguồn có bảng riêng: 40% ra món Cam có tên của nguồn đó
     if rarity == "cam" and unique_source_key:
-        pool = list((gd.uniques_cfg.get("source_pools") or {}).get(unique_source_key) or [])
+        pool = list(
+            (gd.uniques_cfg.get("source_pools") or {}).get(unique_source_key) or []
+        )
         if forced_slot:
             pool = [uid for uid in pool if gd.uniques[uid]["slot"] == forced_slot]
         named_chance = float(gd.uniques_cfg.get("named_cam_chance_on_source", 0.40))
         if pool and rng.random() < named_chance:
             uid = rng.choice(pool)
-            return generate_item(ilv, "cam", rng, unique_id=uid, school_id=school_id, now_ts=now_ts)
+            return generate_item(
+                ilv, "cam", rng, unique_id=uid, school_id=school_id, now_ts=now_ts
+            )
 
     # 3. Phẩm Tím ở Yêu Vương tầng 10/20/30/40/50: 35% thành mảnh Set
     if rarity == "tim" and set_source_id and set_source_id in gd.sets:
         set_chance = float(gd.sets_cfg.get("set_drop_chance_on_tim", 0.35))
-        if (forced_slot is None or forced_slot in gd.sets_cfg["set_slots"]) and rng.random() < set_chance:
+        if (
+            forced_slot is None or forced_slot in gd.sets_cfg["set_slots"]
+        ) and rng.random() < set_chance:
             return generate_item(
                 ilv,
                 "tim",
@@ -154,7 +172,9 @@ def generate_dropped_item(
                 now_ts=now_ts,
             )
 
-    return generate_item(ilv, rarity, rng, slot=forced_slot, school_id=school_id, now_ts=now_ts)
+    return generate_item(
+        ilv, rarity, rng, slot=forced_slot, school_id=school_id, now_ts=now_ts
+    )
 
 
 def roll_hunt_loot(
@@ -187,7 +207,11 @@ def roll_hunt_loot(
             count_pity=False,
             player_level=monster_level,
         )
-        items.append(generate_dropped_item(monster_level, rarity, rng, school_id=school_id, now_ts=now_ts))
+        items.append(
+            generate_dropped_item(
+                monster_level, rarity, rng, school_id=school_id, now_ts=now_ts
+            )
+        )
 
     return LootOutcome(
         raw_sc=raw_sc,
@@ -309,7 +333,9 @@ def open_raid_chest(
     ccfg = gd.drop_tables["chests"][chest_id]
     ilv = max(1, min(50, int(player_level)))
 
-    raw_sc = round(sc_hunt_base(raid_level) * float(ccfg["sc_hunt_mult"]) * float(reward_mult))
+    raw_sc = round(
+        sc_hunt_base(raid_level) * float(ccfg["sc_hunt_mult"]) * float(reward_mult)
+    )
     stones = round(int(ccfg["huyen_thiet"]) * float(reward_mult))
     shards = int(ccfg.get("manh_thien_dao", 0))
 

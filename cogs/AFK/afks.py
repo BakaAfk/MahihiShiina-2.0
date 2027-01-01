@@ -71,7 +71,9 @@ class AFK(commands.Cog):
             author=inter.author,
             thumbnail=inter.author.display_avatar.url,
         )
-        embed.add_field(name="Bắt đầu", value=f"<t:{int(now.timestamp())}:R>", inline=True)
+        embed.add_field(
+            name="Bắt đầu", value=f"<t:{int(now.timestamp())}:R>", inline=True
+        )
         await inter.response.send_message(embed=embed, ephemeral=True)
 
     @commands.Cog.listener()
@@ -87,7 +89,11 @@ class AFK(commands.Cog):
             self.save_afk_users()
 
             afk_time = _parse_afk_datetime(afk_data)
-            duration_text = format_duration((datetime.now() - afk_time).total_seconds()) if afk_time else "một lúc"
+            duration_text = (
+                format_duration((datetime.now() - afk_time).total_seconds())
+                if afk_time
+                else "một lúc"
+            )
 
             welcome_embed = make_embed(
                 description=f"Chào mừng {message.author.mention} đã quay trở lại! *(AFK trong **{duration_text}**)*",
@@ -105,7 +111,9 @@ class AFK(commands.Cog):
                 notified.add(mentioned_user_id)
                 afk_data = self.afk_users[mentioned_user_id]
                 afk_time = _parse_afk_datetime(afk_data)
-                ts_text = f"<t:{int(afk_time.timestamp())}:R>" if afk_time else "không rõ"
+                ts_text = (
+                    f"<t:{int(afk_time.timestamp())}:R>" if afk_time else "không rõ"
+                )
 
                 afk_notice = make_embed(
                     description=(
@@ -117,12 +125,16 @@ class AFK(commands.Cog):
                 )
                 await message.channel.send(embed=afk_notice)
 
-    @commands.slash_command(name="afklist", description="Hiển thị tất cả người dùng đang AFK")
+    @commands.slash_command(
+        name="afklist", description="Hiển thị tất cả người dùng đang AFK"
+    )
     async def afklist(self, inter: disnake.ApplicationCommandInteraction):
         """Show list of all AFK users"""
         if not self.afk_users:
             await inter.response.send_message(
-                embed=info_embed("Danh sách AFK trống", "Hiện không có thành viên nào đang AFK."),
+                embed=info_embed(
+                    "Danh sách AFK trống", "Hiện không có thành viên nào đang AFK."
+                ),
                 ephemeral=True,
             )
             return
@@ -149,7 +161,9 @@ class AFK(commands.Cog):
                     fallback=f"User {user_id}",
                 )
                 afk_time = _parse_afk_datetime(afk_data)
-                when_text = f"<t:{int(afk_time.timestamp())}:R>" if afk_time else "Không rõ"
+                when_text = (
+                    f"<t:{int(afk_time.timestamp())}:R>" if afk_time else "Không rõ"
+                )
 
                 reason = truncate(afk_data.get("reason", "AFK"), 200)
                 embed.add_field(
@@ -165,12 +179,14 @@ class AFK(commands.Cog):
             view = EmbedPaginatorView(embeds, author_id=inter.author.id)
             await inter.edit_original_message(embed=embeds[0], view=view)
 
-    async def _run_removeafk(self, inter: disnake.ApplicationCommandInteraction, user: disnake.Member | None):
+    async def _run_removeafk(
+        self, inter: disnake.ApplicationCommandInteraction, user: disnake.Member | None
+    ):
         target_user = user or inter.author
 
         if target_user.id != inter.author.id:
-            perms = inter.author.guild_permissions
-            if not (perms.manage_messages or perms.administrator):
+            perms = getattr(inter.author, "guild_permissions", None)
+            if perms is None or not (perms.manage_messages or perms.administrator):
                 await send_error(
                     inter,
                     "Bạn cần quyền `Manage Messages` để gỡ trạng thái AFK của người khác.",
@@ -181,7 +197,10 @@ class AFK(commands.Cog):
         user_id = str(target_user.id)
         if user_id not in self.afk_users:
             await inter.response.send_message(
-                embed=info_embed("Không ở trạng thái AFK", f"{target_user.mention} hiện không đang AFK."),
+                embed=info_embed(
+                    "Không ở trạng thái AFK",
+                    f"{target_user.mention} hiện không đang AFK.",
+                ),
                 ephemeral=True,
             )
             return
@@ -196,11 +215,16 @@ class AFK(commands.Cog):
             )
         )
 
-    @commands.slash_command(name="removeafk", description="Gỡ bỏ trạng thái AFK cho bản thân hoặc người dùng khác")
+    @commands.slash_command(
+        name="removeafk",
+        description="Gỡ bỏ trạng thái AFK cho bản thân hoặc người dùng khác",
+    )
     async def removeafk(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        user: disnake.Member = commands.Param(default=None, description="Thành viên cần gỡ AFK"),
+        user: disnake.Member = commands.Param(
+            default=None, description="Thành viên cần gỡ AFK"
+        ),
     ):
         await self._run_removeafk(inter, user)
 

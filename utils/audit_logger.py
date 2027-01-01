@@ -17,7 +17,7 @@ from disnake.ext import commands
 
 import config
 from utils.log_db import LogDB, get_log_db
-from utils.ui import Theme, make_embed, truncate
+from utils.ui import Theme, UserLike, make_embed, truncate
 
 CATEGORY_COLORS = {
     "message": Theme.WARNING,
@@ -58,7 +58,9 @@ def _should_ignore_event(
 
     # Config & moderation & system events should still log even if triggered in an ignored chat channel
     if category in ("message", "voice"):
-        ignored_channels = set(int(x) for x in (log_cfg.get("ignored_channel_ids") or []) if x)
+        ignored_channels = {
+            int(x) for x in (log_cfg.get("ignored_channel_ids") or []) if x
+        }
         if channel_id is not None:
             try:
                 if int(channel_id) in ignored_channels:
@@ -67,14 +69,16 @@ def _should_ignore_event(
                 pass
 
     if actor_role_ids and category in ("message", "member", "voice"):
-        ignored_roles = set(int(x) for x in (log_cfg.get("ignored_role_ids") or []) if x)
+        ignored_roles = {int(x) for x in (log_cfg.get("ignored_role_ids") or []) if x}
         if actor_role_ids.intersection(ignored_roles):
             return True
 
     return False
 
 
-def _resolve_discord_log_channel(bot: commands.Bot | None, guild_id: int | str, category: str):
+def _resolve_discord_log_channel(
+    bot: commands.Bot | None, guild_id: int | str, category: str
+):
     if bot is None:
         return None
     log_cfg = config.get_setting("LOGGING_CONFIG", {}) or {}
@@ -125,9 +129,13 @@ def _build_default_embed(
     )
     if actor_id:
         actor_val = f"<@{actor_id}>" + (f" (`{actor_name}`)" if actor_name else "")
-        embed.add_field(name="Thực hiện bởi", value=truncate(actor_val, 512), inline=True)
+        embed.add_field(
+            name="Thực hiện bởi", value=truncate(actor_val, 512), inline=True
+        )
     elif actor_name:
-        embed.add_field(name="Thực hiện bởi", value=truncate(actor_name, 512), inline=True)
+        embed.add_field(
+            name="Thực hiện bởi", value=truncate(actor_name, 512), inline=True
+        )
 
     if target_id:
         target_val = f"<@{target_id}>" + (f" (`{target_name}`)" if target_name else "")
@@ -140,12 +148,26 @@ def _build_default_embed(
 
     if details:
         if "before" in details and "after" in details:
-            embed.add_field(name="Trước", value=truncate(str(details["before"]) or "(Trống)", 1000), inline=False)
-            embed.add_field(name="Sau", value=truncate(str(details["after"]) or "(Trống)", 1000), inline=False)
+            embed.add_field(
+                name="Trước",
+                value=truncate(str(details["before"]) or "(Trống)", 1000),
+                inline=False,
+            )
+            embed.add_field(
+                name="Sau",
+                value=truncate(str(details["after"]) or "(Trống)", 1000),
+                inline=False,
+            )
         if details.get("reason"):
-            embed.add_field(name="Lý do", value=truncate(str(details["reason"]), 1000), inline=False)
+            embed.add_field(
+                name="Lý do", value=truncate(str(details["reason"]), 1000), inline=False
+            )
         if details.get("jump_url"):
-            embed.add_field(name="Liên kết", value=f"[Đi tới tin nhắn]({details['jump_url']})", inline=True)
+            embed.add_field(
+                name="Liên kết",
+                value=f"[Đi tới tin nhắn]({details['jump_url']})",
+                inline=True,
+            )
 
     return embed
 
@@ -160,10 +182,10 @@ async def emit_log(
     summary: str,
     level: str = "info",
     source: str = "discord",
-    actor: disnake.abc.User | None = None,
+    actor: UserLike | None = None,
     actor_id: int | str | None = None,
     actor_name: str | None = None,
-    target: disnake.abc.User | None = None,
+    target: UserLike | None = None,
     target_id: int | str | None = None,
     target_name: str | None = None,
     channel: Any | None = None,
@@ -211,7 +233,10 @@ async def emit_log(
         return None
 
     log_cfg = config.get_setting("LOGGING_CONFIG", {}) or {}
-    db_enabled = bool(config.is_feature_enabled("logging_db", True) and log_cfg.get("db_enabled", True))
+    db_enabled = bool(
+        config.is_feature_enabled("logging_db", True)
+        and log_cfg.get("db_enabled", True)
+    )
     discord_enabled = bool(
         send_to_discord
         and config.is_feature_enabled("logging_discord", True)
@@ -260,7 +285,9 @@ async def emit_log(
             try:
                 await log_channel.send(embed=embed)
             except (disnake.Forbidden, disnake.HTTPException) as exc:
-                print(f"[AuditLogger] Không thể gửi log lên Discord channel {log_channel.id}: {exc}")
+                print(
+                    f"[AuditLogger] Không thể gửi log lên Discord channel {log_channel.id}: {exc}"
+                )
 
     return log_id
 
@@ -296,7 +323,9 @@ class BotLogHandler(logging.Handler):
                 "lineno": record.lineno,
             }
             if record.exc_info:
-                details["exception"] = logging.Formatter().formatException(record.exc_info)[:1800]
+                details["exception"] = logging.Formatter().formatException(
+                    record.exc_info
+                )[:1800]
 
             db = get_log_db()
             loop = getattr(self.bot, "loop", None)

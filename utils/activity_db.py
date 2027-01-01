@@ -9,12 +9,12 @@ Privacy guarantees:
 
 from __future__ import annotations
 
-from contextlib import contextmanager
-from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
+from datetime import UTC, date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 import config
@@ -69,7 +69,9 @@ def classify_chronotype(hourly: list[int]) -> tuple[str, int | None]:
     return label, peak_hour
 
 
-def compute_streaks(sorted_days: list[str], today_str: str, yesterday_str: str) -> tuple[int, int]:
+def compute_streaks(
+    sorted_days: list[str], today_str: str, yesterday_str: str
+) -> tuple[int, int]:
     """Compute (longest_streak, current_streak) from sorted YYYY-MM-DD active date strings."""
     if not sorted_days:
         return 0, 0
@@ -89,8 +91,7 @@ def compute_streaks(sorted_days: list[str], today_str: str, yesterday_str: str) 
         diff = (parsed[i] - parsed[i - 1]).days
         if diff == 1:
             run += 1
-            if run > longest:
-                longest = run
+            longest = max(longest, run)
         elif diff > 1:
             run = 1
 
@@ -103,7 +104,11 @@ def _format_emoji_row(row: dict[str, Any]) -> dict[str, Any]:
     emoji_id = row.get("emoji_id")
     is_animated = bool(row.get("is_animated"))
     ext = "gif" if is_animated else "png"
-    url = f"https://cdn.discordapp.com/emojis/{emoji_id}.{ext}?size=48&quality=lossless" if emoji_id else None
+    url = (
+        f"https://cdn.discordapp.com/emojis/{emoji_id}.{ext}?size=48&quality=lossless"
+        if emoji_id
+        else None
+    )
     return {
         "key": row["emoji_key"],
         "name": row["emoji_name"],
@@ -312,18 +317,37 @@ class ActivityDB:
             )
 
             # Safe migrations for existing databases
-            ms_cols = {row["name"] for row in conn.execute("PRAGMA table_info(member_stats)").fetchall()}
+            ms_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(member_stats)").fetchall()
+            }
             if "first_message_date" not in ms_cols:
-                conn.execute("ALTER TABLE member_stats ADD COLUMN first_message_date TEXT")
+                conn.execute(
+                    "ALTER TABLE member_stats ADD COLUMN first_message_date TEXT"
+                )
 
-            bf_cols = {row["name"] for row in conn.execute("PRAGMA table_info(channel_backfill_state)").fetchall()}
+            bf_cols = {
+                row["name"]
+                for row in conn.execute(
+                    "PRAGMA table_info(channel_backfill_state)"
+                ).fetchall()
+            }
             if "cursor_before_id" not in bf_cols:
-                conn.execute("ALTER TABLE channel_backfill_state ADD COLUMN cursor_before_id INTEGER NOT NULL DEFAULT 0")
+                conn.execute(
+                    "ALTER TABLE channel_backfill_state ADD COLUMN cursor_before_id INTEGER NOT NULL DEFAULT 0"
+                )
 
-            mc_cols = {row["name"] for row in conn.execute("PRAGMA table_info(member_content_stats)").fetchall()}
+            mc_cols = {
+                row["name"]
+                for row in conn.execute(
+                    "PRAGMA table_info(member_content_stats)"
+                ).fetchall()
+            }
             for col in EXTRA_MEMBER_FIELDS:
                 if col not in mc_cols:
-                    conn.execute(f"ALTER TABLE member_content_stats ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
+                    conn.execute(
+                        f"ALTER TABLE member_content_stats ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0"
+                    )
 
             now_iso = datetime.now(VN_TZ).isoformat()
             conn.execute(
@@ -333,7 +357,9 @@ class ActivityDB:
 
     def get_meta(self, key: str, default: str | None = None) -> str | None:
         with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key = ?", (key,)
+            ).fetchone()
             return str(row["value"]) if row else default
 
     def set_meta(self, key: str, value: str) -> None:
@@ -347,7 +373,9 @@ class ActivityDB:
     def get_or_set_live_boundary(self, guild_id: int, default_snowflake: int) -> int:
         key = f"live_boundary_snowflake:{guild_id}"
         with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key = ?", (key,)
+            ).fetchone()
             if row:
                 try:
                     return int(row["value"])
@@ -376,7 +404,14 @@ class ActivityDB:
                     (guild_id, channel_id, channel_name, last_message_id, cursor_before_id, cutoff_message_id, messages_scanned, completed, updated_at)
                 VALUES (?, ?, ?, 0, ?, ?, 0, 0, ?)
                 """,
-                (str(guild_id), str(channel_id), channel_name, initial_cursor, int(cutoff_message_id), now_iso),
+                (
+                    str(guild_id),
+                    str(channel_id),
+                    channel_name,
+                    initial_cursor,
+                    int(cutoff_message_id),
+                    now_iso,
+                ),
             )
             row = conn.execute(
                 "SELECT last_message_id, cursor_before_id, cutoff_message_id, messages_scanned, completed "
@@ -403,7 +438,17 @@ class ActivityDB:
                     (guild_id, channel_id, channel_name, last_message_id, cursor_before_id, cutoff_message_id, messages_scanned, completed, updated_at)
                 VALUES (?, ?, ?, 0, ?, ?, 0, 0, ?)
                 """,
-                [(g_id, str(cid), cname, initial_cursor, int(cutoff_message_id), now_iso) for cid, cname in channels],
+                [
+                    (
+                        g_id,
+                        str(cid),
+                        cname,
+                        initial_cursor,
+                        int(cutoff_message_id),
+                        now_iso,
+                    )
+                    for cid, cname in channels
+                ],
             )
 
     def commit_backfill_batch(
@@ -482,7 +527,10 @@ class ActivityDB:
                     ON CONFLICT(guild_id, user_id, day) DO UPDATE SET
                         message_count = message_count + excluded.message_count
                     """,
-                    [(g_id, u_id, day, cnt) for (u_id, day), cnt in daily_counts.items()],
+                    [
+                        (g_id, u_id, day, cnt)
+                        for (u_id, day), cnt in daily_counts.items()
+                    ],
                 )
 
             if hourly_counts:
@@ -504,7 +552,10 @@ class ActivityDB:
                     ON CONFLICT(guild_id, user_id, year, hour) DO UPDATE SET
                         message_count = message_count + excluded.message_count
                     """,
-                    [(g_id, u_id, year, hour, cnt) for (u_id, year, hour), cnt in member_hourly_counts.items()],
+                    [
+                        (g_id, u_id, year, hour, cnt)
+                        for (u_id, year, hour), cnt in member_hourly_counts.items()
+                    ],
                 )
 
             if member_content_counts:
@@ -554,7 +605,11 @@ class ActivityDB:
                     ],
                 )
 
-            if member_channel_counts and record_channel_id is not None and record_channel_name:
+            if (
+                member_channel_counts
+                and record_channel_id is not None
+                and record_channel_name
+            ):
                 rec_ch_id = str(record_channel_id)
                 conn.executemany(
                     """
@@ -564,7 +619,10 @@ class ActivityDB:
                         channel_name = excluded.channel_name,
                         message_count = message_count + excluded.message_count
                     """,
-                    [(g_id, u_id, year, rec_ch_id, record_channel_name, cnt) for (u_id, year), cnt in member_channel_counts.items()],
+                    [
+                        (g_id, u_id, year, rec_ch_id, record_channel_name, cnt)
+                        for (u_id, year), cnt in member_channel_counts.items()
+                    ],
                 )
 
             if member_emoji_counts:
@@ -602,8 +660,19 @@ class ActivityDB:
                         mention_count = mention_count + excluded.mention_count
                     """,
                     [
-                        (g_id, year, actor_id, target_id, info.get("replies", 0), info.get("mentions", 0))
-                        for (year, actor_id, target_id), info in interaction_counts.items()
+                        (
+                            g_id,
+                            year,
+                            actor_id,
+                            target_id,
+                            info.get("replies", 0),
+                            info.get("mentions", 0),
+                        )
+                        for (
+                            year,
+                            actor_id,
+                            target_id,
+                        ), info in interaction_counts.items()
                     ],
                 )
 
@@ -615,10 +684,17 @@ class ActivityDB:
                     ON CONFLICT(guild_id, year, domain) DO UPDATE SET
                         share_count = share_count + excluded.share_count
                     """,
-                    [(g_id, year, domain, cnt) for (year, domain), cnt in domain_counts.items()],
+                    [
+                        (g_id, year, domain, cnt)
+                        for (year, domain), cnt in domain_counts.items()
+                    ],
                 )
 
-            if channel_msg_delta > 0 and record_channel_id is not None and record_channel_name:
+            if (
+                channel_msg_delta > 0
+                and record_channel_id is not None
+                and record_channel_name
+            ):
                 conn.execute(
                     """
                     INSERT INTO public_channel_stats (guild_id, channel_id, channel_name, message_count)
@@ -627,7 +703,12 @@ class ActivityDB:
                         channel_name = excluded.channel_name,
                         message_count = message_count + excluded.message_count
                     """,
-                    (g_id, str(record_channel_id), record_channel_name, int(channel_msg_delta)),
+                    (
+                        g_id,
+                        str(record_channel_id),
+                        record_channel_name,
+                        int(channel_msg_delta),
+                    ),
                 )
 
             conn.execute(
@@ -656,7 +737,9 @@ class ActivityDB:
                 ),
             )
 
-    def reset_message_history_for_rescan(self, guild_id: int, new_boundary_snowflake: int) -> None:
+    def reset_message_history_for_rescan(
+        self, guild_id: int, new_boundary_snowflake: int
+    ) -> None:
         """Reset message-derived stats & cursors while preserving live-only voice, command, and edit/delete counters."""
         g_id = str(guild_id)
         with self._lock, self._connect() as conn:
@@ -664,8 +747,13 @@ class ActivityDB:
                 "UPDATE member_stats SET message_count = 0, first_message_date = NULL, last_message_date = NULL WHERE guild_id = ?",
                 (g_id,),
             )
-            conn.execute("UPDATE member_daily SET message_count = 0 WHERE guild_id = ?", (g_id,))
-            conn.execute("DELETE FROM member_daily WHERE guild_id = ? AND message_count = 0 AND voice_seconds = 0", (g_id,))
+            conn.execute(
+                "UPDATE member_daily SET message_count = 0 WHERE guild_id = ?", (g_id,)
+            )
+            conn.execute(
+                "DELETE FROM member_daily WHERE guild_id = ? AND message_count = 0 AND voice_seconds = 0",
+                (g_id,),
+            )
             conn.execute("DELETE FROM guild_hourly WHERE guild_id = ?", (g_id,))
             conn.execute("DELETE FROM public_channel_stats WHERE guild_id = ?", (g_id,))
             conn.execute("DELETE FROM member_hourly WHERE guild_id = ?", (g_id,))
@@ -680,11 +768,15 @@ class ActivityDB:
                 """,
                 (g_id,),
             )
-            conn.execute("DELETE FROM member_channel_yearly WHERE guild_id = ?", (g_id,))
+            conn.execute(
+                "DELETE FROM member_channel_yearly WHERE guild_id = ?", (g_id,)
+            )
             conn.execute("DELETE FROM member_emoji_stats WHERE guild_id = ?", (g_id,))
             conn.execute("DELETE FROM member_interactions WHERE guild_id = ?", (g_id,))
             conn.execute("DELETE FROM guild_domain_stats WHERE guild_id = ?", (g_id,))
-            conn.execute("DELETE FROM channel_backfill_state WHERE guild_id = ?", (g_id,))
+            conn.execute(
+                "DELETE FROM channel_backfill_state WHERE guild_id = ?", (g_id,)
+            )
             conn.execute(
                 "INSERT INTO meta (key, value) VALUES (?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -697,7 +789,7 @@ class ActivityDB:
             return None
         try:
             ts_ms = (int(snowflake) >> 22) + 1420070400000
-            dt = datetime.fromtimestamp(ts_ms / 1000.0, tz=timezone.utc).astimezone(VN_TZ)
+            dt = datetime.fromtimestamp(ts_ms / 1000.0, tz=UTC).astimezone(VN_TZ)
             return dt.strftime("%Y-%m-%d")
         except Exception:
             return None
@@ -892,7 +984,10 @@ class ActivityDB:
                         reply_count   = reply_count   + excluded.reply_count,
                         mention_count = mention_count + excluded.mention_count
                     """,
-                    [(g_id, year, u_id, str(tid), r_cnt, m_cnt) for tid, r_cnt, m_cnt in interactions],
+                    [
+                        (g_id, year, u_id, str(tid), r_cnt, m_cnt)
+                        for tid, r_cnt, m_cnt in interactions
+                    ],
                 )
             if domains:
                 conn.executemany(
@@ -1045,7 +1140,9 @@ class ActivityDB:
                     ),
                 )
 
-    def record_member_event_counter(self, guild_id: int, user_id: int, column: str) -> None:
+    def record_member_event_counter(
+        self, guild_id: int, user_id: int, column: str
+    ) -> None:
         if column not in ("edits_count", "deletes_count", "commands_used"):
             return
         year = datetime.now(VN_TZ).year
@@ -1060,7 +1157,9 @@ class ActivityDB:
                 (str(guild_id), str(user_id), year),
             )
 
-    def record_command_usage(self, guild_id: int, user_id: int, command_name: str) -> None:
+    def record_command_usage(
+        self, guild_id: int, user_id: int, command_name: str
+    ) -> None:
         year = datetime.now(VN_TZ).year
         g_id = str(guild_id)
         with self._lock, self._connect() as conn:
@@ -1099,7 +1198,9 @@ class ActivityDB:
 
     # --- Query Helpers ---
 
-    def get_guild_top_emojis(self, guild_id: int, limit: int = 12, year: int | None = None) -> list[dict[str, Any]]:
+    def get_guild_top_emojis(
+        self, guild_id: int, limit: int = 12, year: int | None = None
+    ) -> list[dict[str, Any]]:
         g_id = str(guild_id)
         with self._lock, self._connect() as conn:
             if year is not None:
@@ -1130,7 +1231,9 @@ class ActivityDB:
                 ).fetchall()
         return [_format_emoji_row(dict(r)) for r in rows]
 
-    def get_guild_top_domains(self, guild_id: int, limit: int = 10, year: int | None = None) -> list[dict[str, Any]]:
+    def get_guild_top_domains(
+        self, guild_id: int, limit: int = 10, year: int | None = None
+    ) -> list[dict[str, Any]]:
         g_id = str(guild_id)
         with self._lock, self._connect() as conn:
             if year is not None:
@@ -1159,7 +1262,9 @@ class ActivityDB:
                 ).fetchall()
         return [{"domain": r["domain"], "count": int(r["count"])} for r in rows]
 
-    def get_guild_top_commands(self, guild_id: int, limit: int = 10, year: int | None = None) -> list[dict[str, Any]]:
+    def get_guild_top_commands(
+        self, guild_id: int, limit: int = 10, year: int | None = None
+    ) -> list[dict[str, Any]]:
         g_id = str(guild_id)
         with self._lock, self._connect() as conn:
             if year is not None:
@@ -1188,7 +1293,9 @@ class ActivityDB:
                 ).fetchall()
         return [{"command": r["command_name"], "count": int(r["count"])} for r in rows]
 
-    def get_guild_top_voice_channels(self, guild_id: int, limit: int = 8, year: int | None = None) -> list[dict[str, Any]]:
+    def get_guild_top_voice_channels(
+        self, guild_id: int, limit: int = 8, year: int | None = None
+    ) -> list[dict[str, Any]]:
         g_id = str(guild_id)
         with self._lock, self._connect() as conn:
             if year is not None:
@@ -1216,11 +1323,17 @@ class ActivityDB:
                     (g_id, limit),
                 ).fetchall()
         return [
-            {"channel_id": r["channel_id"], "channel_name": r["channel_name"], "voice_seconds": int(r["voice_seconds"])}
+            {
+                "channel_id": r["channel_id"],
+                "channel_name": r["channel_name"],
+                "voice_seconds": int(r["voice_seconds"]),
+            }
             for r in rows
         ]
 
-    def get_guild_top_pairs(self, guild_id: int, limit: int = 10, year: int | None = None) -> list[dict[str, Any]]:
+    def get_guild_top_pairs(
+        self, guild_id: int, limit: int = 10, year: int | None = None
+    ) -> list[dict[str, Any]]:
         """Top undirected member pairs by combined replies + mentions."""
         g_id = str(guild_id)
         with self._lock, self._connect() as conn:
@@ -1252,7 +1365,9 @@ class ActivityDB:
             entry["mentions"] += mc
             entry["total"] += rc + mc
 
-        ranked = sorted(pairs.items(), key=lambda x: x[1]["total"], reverse=True)[:limit]
+        ranked = sorted(pairs.items(), key=lambda x: x[1]["total"], reverse=True)[
+            :limit
+        ]
         return [
             {
                 "user_a": a,
@@ -1264,7 +1379,9 @@ class ActivityDB:
             for (a, b), info in ranked
         ]
 
-    def get_guild_monthly_series(self, guild_id: int, limit_months: int = 24) -> list[dict[str, Any]]:
+    def get_guild_monthly_series(
+        self, guild_id: int, limit_months: int = 24
+    ) -> list[dict[str, Any]]:
         g_id = str(guild_id)
         with self._lock, self._connect() as conn:
             rows = conn.execute(
@@ -1295,7 +1412,9 @@ class ActivityDB:
             for r in rows_asc
         ]
 
-    def get_guild_member_flow_summary(self, guild_id: int, days: int = 30) -> dict[str, int]:
+    def get_guild_member_flow_summary(
+        self, guild_id: int, days: int = 30
+    ) -> dict[str, int]:
         g_id = str(guild_id)
         cutoff = (datetime.now(VN_TZ).date() - timedelta(days=days - 1)).isoformat()
         with self._lock, self._connect() as conn:
@@ -1345,13 +1464,18 @@ class ActivityDB:
                 pass
 
         active_days_total = len(all_days)
-        avg_daily = round(total_msgs / active_days_total, 1) if active_days_total > 0 else 0.0
+        avg_daily = (
+            round(total_msgs / active_days_total, 1) if active_days_total > 0 else 0.0
+        )
 
         return {
             "peak_day": peak_day,
             "avg_daily_messages": avg_daily,
             "active_days_total": active_days_total,
-            "weekdays": [{"day_index": i, "label": WEEKDAY_LABELS[i], "messages": weekdays[i]} for i in range(7)],
+            "weekdays": [
+                {"day_index": i, "label": WEEKDAY_LABELS[i], "messages": weekdays[i]}
+                for i in range(7)
+            ],
         }
 
     def get_member_stat(self, guild_id: int, user_id: int) -> dict:
@@ -1361,7 +1485,9 @@ class ActivityDB:
         today_str = today_dt.isoformat()
         yesterday_str = (today_dt - timedelta(days=1)).isoformat()
         cutoff_7d = (today_dt - timedelta(days=6)).isoformat()
-        last_14_keys = [(today_dt - timedelta(days=i)).isoformat() for i in range(13, -1, -1)]
+        last_14_keys = [
+            (today_dt - timedelta(days=i)).isoformat() for i in range(13, -1, -1)
+        ]
 
         with self._lock, self._connect() as conn:
             row = conn.execute(
@@ -1473,8 +1599,13 @@ class ActivityDB:
                 if best_day is None or mc > best_day["messages"]:
                     best_day = {"day": d, "messages": mc}
 
-        longest_streak, current_streak = compute_streaks(active_days_list, today_str, yesterday_str)
-        daily_14d = [{"day": d, "label": d[5:], "messages": day_msg_map.get(d, 0)} for d in last_14_keys]
+        longest_streak, current_streak = compute_streaks(
+            active_days_list, today_str, yesterday_str
+        )
+        daily_14d = [
+            {"day": d, "label": d[5:], "messages": day_msg_map.get(d, 0)}
+            for d in last_14_keys
+        ]
 
         hourly = [0] * 24
         for hr in hour_rows:
@@ -1482,7 +1613,9 @@ class ActivityDB:
             if 0 <= h < 24:
                 hourly[h] = int(hr["cnt"])
         chronotype, peak_hour = classify_chronotype(hourly)
-        content = {k: int(content_row[k]) if content_row else 0 for k in ALL_CONTENT_COLUMNS}
+        content = {
+            k: int(content_row[k]) if content_row else 0 for k in ALL_CONTENT_COLUMNS
+        }
         top_emojis = [_format_emoji_row(dict(r)) for r in emoji_rows]
 
         # Top interaction partner (bestie)
@@ -1497,7 +1630,9 @@ class ActivityDB:
             top_partner = {"user_id": best_uid, "count": best_score}
 
         msg_count = int(row["message_count"]) if row else 0
-        avg_words = round(content["word_count"] / msg_count, 1) if msg_count > 0 else 0.0
+        avg_words = (
+            round(content["word_count"] / msg_count, 1) if msg_count > 0 else 0.0
+        )
 
         return {
             "message_count": msg_count,
@@ -1530,7 +1665,9 @@ class ActivityDB:
         today_str = today_dt.isoformat()
         yesterday_str = (today_dt - timedelta(days=1)).isoformat()
         cutoff_7d = (today_dt - timedelta(days=6)).isoformat()
-        last_14_keys = [(today_dt - timedelta(days=i)).isoformat() for i in range(13, -1, -1)]
+        last_14_keys = [
+            (today_dt - timedelta(days=i)).isoformat() for i in range(13, -1, -1)
+        ]
         cutoff_14d = last_14_keys[0]
 
         with self._lock, self._connect() as conn:
@@ -1688,11 +1825,18 @@ class ActivityDB:
             hourly = hourly_map.get(uid, [0] * 24)
             chronotype, peak_hour = classify_chronotype(hourly)
             active_days_list = user_active_days.get(uid, [])
-            longest_streak, current_streak = compute_streaks(active_days_list, today_str, yesterday_str)
+            longest_streak, current_streak = compute_streaks(
+                active_days_list, today_str, yesterday_str
+            )
             u_14d = user_14d_map.get(uid, {})
-            daily_14d = [{"day": d, "label": d[5:], "messages": u_14d.get(d, 0)} for d in last_14_keys]
+            daily_14d = [
+                {"day": d, "label": d[5:], "messages": u_14d.get(d, 0)}
+                for d in last_14_keys
+            ]
             u_content = content_map.get(uid, dict(empty_content))
-            avg_words = round(u_content["word_count"] / msg_count, 1) if msg_count > 0 else 0.0
+            avg_words = (
+                round(u_content["word_count"] / msg_count, 1) if msg_count > 0 else 0.0
+            )
 
             p_map = partner_scores.get(uid)
             top_partner = None
@@ -1726,7 +1870,9 @@ class ActivityDB:
             }
         return result
 
-    def get_guild_content_totals(self, guild_id: int, year: int | None = None) -> dict[str, int]:
+    def get_guild_content_totals(
+        self, guild_id: int, year: int | None = None
+    ) -> dict[str, int]:
         g_id = str(guild_id)
         sql_select = """
             SELECT
@@ -1754,15 +1900,22 @@ class ActivityDB:
         """
         with self._lock, self._connect() as conn:
             if year is not None:
-                row = conn.execute(sql_select + " WHERE guild_id = ? AND year = ?", (g_id, int(year))).fetchone()
+                row = conn.execute(
+                    sql_select + " WHERE guild_id = ? AND year = ?", (g_id, int(year))
+                ).fetchone()
             else:
-                row = conn.execute(sql_select + " WHERE guild_id = ?", (g_id,)).fetchone()
+                row = conn.execute(
+                    sql_select + " WHERE guild_id = ?", (g_id,)
+                ).fetchone()
         return {k: int(row[k]) if row else 0 for k in ALL_CONTENT_COLUMNS}
 
     def get_guild_daily_series(self, guild_id: int, days: int = 14) -> list[dict]:
         g_id = str(guild_id)
         today = datetime.now(VN_TZ).date()
-        date_keys = [(today - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(days - 1, -1, -1)]
+        date_keys = [
+            (today - timedelta(days=i)).strftime("%Y-%m-%d")
+            for i in range(days - 1, -1, -1)
+        ]
         start_day = date_keys[0]
 
         with self._lock, self._connect() as conn:
@@ -1790,12 +1943,16 @@ class ActivityDB:
                     "label": day[5:],
                     "messages": int(row["messages"]) if row else 0,
                     "active_members": int(row["active_members"]) if row else 0,
-                    "voice_minutes": round(int(row["voice_seconds"]) / 60, 1) if row else 0.0,
+                    "voice_minutes": round(int(row["voice_seconds"]) / 60, 1)
+                    if row
+                    else 0.0,
                 }
             )
         return series
 
-    def get_guild_hourly_series(self, guild_id: int, year: int | None = None) -> list[dict]:
+    def get_guild_hourly_series(
+        self, guild_id: int, year: int | None = None
+    ) -> list[dict]:
         g_id = str(guild_id)
         with self._lock, self._connect() as conn:
             if year is not None:
@@ -1810,9 +1967,14 @@ class ActivityDB:
                     (g_id,),
                 ).fetchall()
         by_hour = {int(r["hour"]): int(r["message_count"]) for r in rows}
-        return [{"hour": h, "label": f"{h:02d}h", "messages": by_hour.get(h, 0)} for h in range(24)]
+        return [
+            {"hour": h, "label": f"{h:02d}h", "messages": by_hour.get(h, 0)}
+            for h in range(24)
+        ]
 
-    def get_public_channel_stats(self, guild_id: int, limit: int = 10, year: int | None = None) -> list[dict]:
+    def get_public_channel_stats(
+        self, guild_id: int, limit: int = 10, year: int | None = None
+    ) -> list[dict]:
         g_id = str(guild_id)
         with self._lock, self._connect() as conn:
             if year is not None:
@@ -1965,7 +2127,10 @@ class ActivityDB:
             if 0 <= h < 24:
                 arr[h] = int(r["message_count"])
 
-        user_content = {r["user_id"]: {k: int(r[k]) for k in ALL_CONTENT_COLUMNS} for r in content_rows}
+        user_content = {
+            r["user_id"]: {k: int(r[k]) for k in ALL_CONTENT_COLUMNS}
+            for r in content_rows
+        }
         user_fav_ch: dict[str, str] = {}
         for r in fav_ch_rows:
             if r["user_id"] not in user_fav_ch:
@@ -1978,12 +2143,18 @@ class ActivityDB:
                 lst.append(_format_emoji_row(dict(r)))
 
         members_recap = []
-        for uid, info in sorted(user_totals.items(), key=lambda x: x[1]["messages"], reverse=True):
+        for uid, info in sorted(
+            user_totals.items(), key=lambda x: x[1]["messages"], reverse=True
+        ):
             hourly = user_hours.get(uid, [0] * 24)
             chrono, peak_h = classify_chronotype(hourly)
             longest_streak, _ = compute_streaks(info["days"], today_str, yesterday_str)
             u_c = user_content.get(uid, {k: 0 for k in ALL_CONTENT_COLUMNS})
-            avg_words = round(u_c["word_count"] / info["messages"], 1) if info["messages"] > 0 else 0.0
+            avg_words = (
+                round(u_c["word_count"] / info["messages"], 1)
+                if info["messages"] > 0
+                else 0.0
+            )
             members_recap.append(
                 {
                     "user_id": uid,
@@ -2004,12 +2175,18 @@ class ActivityDB:
             )
 
         monthly_map = {r["month"]: dict(r) for r in monthly_rows}
-        monthly = [
+        monthly: list[dict[str, Any]] = [
             {
                 "month": f"{int(year)}-{m:02d}",
-                "messages": int(monthly_map.get(f"{int(year)}-{m:02d}", {}).get("messages", 0)),
-                "voice_seconds": int(monthly_map.get(f"{int(year)}-{m:02d}", {}).get("voice_seconds", 0)),
-                "active_members": int(monthly_map.get(f"{int(year)}-{m:02d}", {}).get("active_members", 0)),
+                "messages": int(
+                    monthly_map.get(f"{int(year)}-{m:02d}", {}).get("messages", 0)
+                ),
+                "voice_seconds": int(
+                    monthly_map.get(f"{int(year)}-{m:02d}", {}).get("voice_seconds", 0)
+                ),
+                "active_members": int(
+                    monthly_map.get(f"{int(year)}-{m:02d}", {}).get("active_members", 0)
+                ),
             }
             for m in range(1, 13)
         ]
@@ -2024,11 +2201,18 @@ class ActivityDB:
                 "leaves": int(flow_row["leaves"]) if flow_row else 0,
             },
             "monthly": monthly,
-            "weekdays": [{"day_index": i, "label": WEEKDAY_LABELS[i], "messages": weekdays[i]} for i in range(7)],
+            "weekdays": [
+                {"day_index": i, "label": WEEKDAY_LABELS[i], "messages": weekdays[i]}
+                for i in range(7)
+            ],
             "hourly": self.get_guild_hourly_series(guild_id, year=year),
             "content": self.get_guild_content_totals(guild_id, year=year),
-            "top_channels": self.get_public_channel_stats(guild_id, limit=10, year=year),
-            "top_voice_channels": self.get_guild_top_voice_channels(guild_id, limit=8, year=year),
+            "top_channels": self.get_public_channel_stats(
+                guild_id, limit=10, year=year
+            ),
+            "top_voice_channels": self.get_guild_top_voice_channels(
+                guild_id, limit=8, year=year
+            ),
             "top_emojis": self.get_guild_top_emojis(guild_id, limit=15, year=year),
             "top_domains": self.get_guild_top_domains(guild_id, limit=10, year=year),
             "top_commands": self.get_guild_top_commands(guild_id, limit=10, year=year),
@@ -2073,7 +2257,8 @@ class ActivityDB:
             "total_voice_seconds": int(totals["total_voice_seconds"]) if totals else 0,
             "messages_today": int(today_row["messages_today"]) if today_row else 0,
             "active_today": int(today_row["active_today"]) if today_row else 0,
-            "tracking_started_at": backfill["earliest_message_date"] or (meta_row["value"] if meta_row else None),
+            "tracking_started_at": backfill["earliest_message_date"]
+            or (meta_row["value"] if meta_row else None),
             "backfill": backfill,
         }
 

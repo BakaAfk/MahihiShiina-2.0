@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-import sqlite3
-import threading
 from typing import Any
 
 import config
@@ -95,10 +95,18 @@ class ModmailDB:
                 INSERT INTO tickets (guild_id, user_id, thread_id, starter_message_id, status, anonymous, opened_at)
                 VALUES (?, ?, ?, ?, 'open', 0, ?)
                 """,
-                (str(guild_id), str(user_id), str(thread_id), str(starter_message_id) if starter_message_id else None, now),
+                (
+                    str(guild_id),
+                    str(user_id),
+                    str(thread_id),
+                    str(starter_message_id) if starter_message_id else None,
+                    now,
+                ),
             )
             ticket_id = cur.lastrowid
-            row = conn.execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM tickets WHERE id = ?", (ticket_id,)
+            ).fetchone()
             return dict(row)
 
     def get_open_ticket_by_user(self, user_id: int) -> dict[str, Any] | None:
@@ -109,7 +117,9 @@ class ModmailDB:
             ).fetchone()
             return dict(row) if row else None
 
-    def get_ticket_by_thread(self, thread_id: int, open_only: bool = True) -> dict[str, Any] | None:
+    def get_ticket_by_thread(
+        self, thread_id: int, open_only: bool = True
+    ) -> dict[str, Any] | None:
         query = "SELECT * FROM tickets WHERE thread_id = ?"
         if open_only:
             query += " AND status = 'open'"
@@ -119,29 +129,34 @@ class ModmailDB:
 
     def get_ticket_by_id(self, ticket_id: int) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT * FROM tickets WHERE id = ?", (int(ticket_id),)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM tickets WHERE id = ?", (int(ticket_id),)
+            ).fetchone()
             return dict(row) if row else None
 
     def list_open_tickets(self, guild_id: int | None = None) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
+            query = "SELECT * FROM tickets WHERE "
+            params: tuple[str, ...] = ()
             if guild_id is not None:
-                rows = conn.execute(
-                    "SELECT * FROM tickets WHERE guild_id = ? AND status = 'open' ORDER BY id DESC",
-                    (str(guild_id),),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    "SELECT * FROM tickets WHERE status = 'open' ORDER BY id DESC"
-                ).fetchall()
+                query += "guild_id = ? AND "
+                params = (str(guild_id),)
+            query += "status = 'open' ORDER BY id DESC"
+            rows = conn.execute(query, params).fetchall()
             return [dict(r) for r in rows]
 
     def toggle_anonymous(self, ticket_id: int) -> bool:
         with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT anonymous FROM tickets WHERE id = ?", (int(ticket_id),)).fetchone()
+            row = conn.execute(
+                "SELECT anonymous FROM tickets WHERE id = ?", (int(ticket_id),)
+            ).fetchone()
             if not row:
                 return False
             new_val = 0 if int(row["anonymous"]) else 1
-            conn.execute("UPDATE tickets SET anonymous = ? WHERE id = ?", (new_val, int(ticket_id)))
+            conn.execute(
+                "UPDATE tickets SET anonymous = ? WHERE id = ?",
+                (new_val, int(ticket_id)),
+            )
             return bool(new_val)
 
     def close_ticket(self, ticket_id: int, closed_by: str, reason: str) -> None:
@@ -176,12 +191,23 @@ class ModmailDB:
                     (ticket_id, sender_type, author_id, author_name, content, attachments, is_note, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (int(ticket_id), sender_type, str(author_id), author_name, content, att_str, 1 if is_note else 0, now),
+                (
+                    int(ticket_id),
+                    sender_type,
+                    str(author_id),
+                    author_name,
+                    content,
+                    att_str,
+                    1 if is_note else 0,
+                    now,
+                ),
             )
 
     def build_transcript(self, ticket_id: int) -> str:
         with self._lock, self._connect() as conn:
-            ticket = conn.execute("SELECT * FROM tickets WHERE id = ?", (int(ticket_id),)).fetchone()
+            ticket = conn.execute(
+                "SELECT * FROM tickets WHERE id = ?", (int(ticket_id),)
+            ).fetchone()
             msgs = conn.execute(
                 "SELECT * FROM ticket_messages WHERE ticket_id = ? ORDER BY id ASC",
                 (int(ticket_id),),
@@ -204,7 +230,9 @@ class ModmailDB:
         ]
         for m in msgs:
             tag = "NOTE" if m["is_note"] else m["sender_type"].upper()
-            lines.append(f"[{m['created_at']}] [{tag}] {m['author_name']} ({m['author_id']}):")
+            lines.append(
+                f"[{m['created_at']}] [{tag}] {m['author_name']} ({m['author_id']}):"
+            )
             if m["content"]:
                 lines.append(f"  {m['content']}")
             if m["attachments"]:
@@ -216,7 +244,9 @@ class ModmailDB:
     # Blocklist
     def is_blocked(self, user_id: int) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT * FROM blocked_users WHERE user_id = ?", (str(user_id),)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM blocked_users WHERE user_id = ?", (str(user_id),)
+            ).fetchone()
             return dict(row) if row else None
 
     def block_user(self, user_id: int, reason: str, blocked_by: str) -> None:
@@ -236,7 +266,9 @@ class ModmailDB:
 
     def unblock_user(self, user_id: int) -> bool:
         with self._lock, self._connect() as conn:
-            cur = conn.execute("DELETE FROM blocked_users WHERE user_id = ?", (str(user_id),))
+            cur = conn.execute(
+                "DELETE FROM blocked_users WHERE user_id = ?", (str(user_id),)
+            )
             return cur.rowcount > 0
 
     # Snippets
@@ -258,12 +290,16 @@ class ModmailDB:
 
     def get_snippet(self, name: str) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT * FROM snippets WHERE name = ?", (name.strip().lower(),)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM snippets WHERE name = ?", (name.strip().lower(),)
+            ).fetchone()
             return dict(row) if row else None
 
     def delete_snippet(self, name: str) -> bool:
         with self._lock, self._connect() as conn:
-            cur = conn.execute("DELETE FROM snippets WHERE name = ?", (name.strip().lower(),))
+            cur = conn.execute(
+                "DELETE FROM snippets WHERE name = ?", (name.strip().lower(),)
+            )
             return cur.rowcount > 0
 
     def list_snippets(self) -> list[dict[str, Any]]:

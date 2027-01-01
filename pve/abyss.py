@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
 import hashlib
 import random
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from pve.constants import ABYSS_AFFIX_IDS, RARITY_IDS, RARITY_INDEX, STAT_CAPS
@@ -20,33 +20,75 @@ ABYSS_BOSS_FLOOR_ROTATION: tuple[int, ...] = (5, 10, 15, 20, 25, 30, 35, 40, 45,
 
 # Chuẩn hóa hình mẫu chỉ số từng Boss gốc khi mang vào Tâm Ma Vực
 _BOSS_ARCHETYPE_PROFILES: dict[int, dict[str, float]] = {
-    5: {"hp": 0.92, "atk": 1.00, "def": 0.85, "spd": 1.05},   # Phong Lang Vương (nhanh)
-    10: {"hp": 1.06, "atk": 0.94, "def": 1.00, "spd": 0.88},  # Thụ Yêu Ngàn Năm (hồi máu)
+    5: {"hp": 0.92, "atk": 1.00, "def": 0.85, "spd": 1.05},  # Phong Lang Vương (nhanh)
+    10: {
+        "hp": 1.06,
+        "atk": 0.94,
+        "def": 1.00,
+        "spd": 0.88,
+    },  # Thụ Yêu Ngàn Năm (hồi máu)
     15: {"hp": 0.95, "atk": 1.02, "def": 0.92, "spd": 1.00},  # Địa Tinh Đầu Lĩnh (bom)
-    20: {"hp": 0.96, "atk": 1.02, "def": 1.45, "spd": 0.82},  # Cổ Thạch Khôi Lỗi (giáp dày)
-    25: {"hp": 1.00, "atk": 0.96, "def": 0.98, "spd": 1.08},  # Vạn Độc Chu Hậu (độc + chậm)
-    30: {"hp": 1.08, "atk": 0.98, "def": 1.00, "spd": 0.94},  # Tam Đầu Độc Giao (mọc đầu)
-    35: {"hp": 1.00, "atk": 1.04, "def": 1.02, "spd": 1.03},  # Dung Nham Tích Vương (bỏng + giáp)
-    40: {"hp": 1.04, "atk": 1.02, "def": 1.02, "spd": 1.00},  # Viêm Ma Vương (viêm thuẫn)
-    45: {"hp": 0.96, "atk": 1.08, "def": 1.08, "spd": 0.98},  # Băng Hồn Kiếm Khách (phản đòn)
-    50: {"hp": 1.10, "atk": 1.05, "def": 1.08, "spd": 1.02},  # Hàn Băng Long Vương (3 phase)
+    20: {
+        "hp": 0.96,
+        "atk": 1.02,
+        "def": 1.45,
+        "spd": 0.82,
+    },  # Cổ Thạch Khôi Lỗi (giáp dày)
+    25: {
+        "hp": 1.00,
+        "atk": 0.96,
+        "def": 0.98,
+        "spd": 1.08,
+    },  # Vạn Độc Chu Hậu (độc + chậm)
+    30: {
+        "hp": 1.08,
+        "atk": 0.98,
+        "def": 1.00,
+        "spd": 0.94,
+    },  # Tam Đầu Độc Giao (mọc đầu)
+    35: {
+        "hp": 1.00,
+        "atk": 1.04,
+        "def": 1.02,
+        "spd": 1.03,
+    },  # Dung Nham Tích Vương (bỏng + giáp)
+    40: {
+        "hp": 1.04,
+        "atk": 1.02,
+        "def": 1.02,
+        "spd": 1.00,
+    },  # Viêm Ma Vương (viêm thuẫn)
+    45: {
+        "hp": 0.96,
+        "atk": 1.08,
+        "def": 1.08,
+        "spd": 0.98,
+    },  # Băng Hồn Kiếm Khách (phản đòn)
+    50: {
+        "hp": 1.10,
+        "atk": 1.05,
+        "def": 1.08,
+        "spd": 1.02,
+    },  # Hàn Băng Long Vương (3 phase)
 }
 
 
-def get_abyss_season_id(now_ts: int | float | None = None) -> str:
+def get_abyss_season_id(now_ts: float | None = None) -> str:
     """Trả về mã mùa Tâm Ma Vực dạng `YYYY-MM` theo múi giờ Việt Nam (UTC+7)."""
     ts = int(now_ts if now_ts is not None else time.time())
     return datetime.fromtimestamp(ts, tz=VN_TZ).strftime("%Y-%m")
 
 
-def get_abyss_iso_week(now_ts: int | float | None = None) -> str:
+def get_abyss_iso_week(now_ts: float | None = None) -> str:
     """Trả về mã tuần ISO dạng `YYYY-Www` theo múi giờ Việt Nam (UTC+7)."""
     ts = int(now_ts if now_ts is not None else time.time())
     iso = datetime.fromtimestamp(ts, tz=VN_TZ).isocalendar()
     return f"{iso[0]}-W{iso[1]:02d}"
 
 
-def is_abyss_unlocked(cleared_boss_floors: set[int] | list[int] | tuple[int, ...]) -> bool:
+def is_abyss_unlocked(
+    cleared_boss_floors: set[int] | list[int] | tuple[int, ...],
+) -> bool:
     """Tâm Ma Vực mở khóa sau khi hạ gục Yêu Vương Tầng 50 (`50 in cleared_boss_floors`)."""
     req = int(get_game_data().abyss.get("unlock_cleared_floor", 50))
     return req in {int(x) for x in cleared_boss_floors}
@@ -93,7 +135,7 @@ def get_weekly_abyss_affixes(iso_week: str, floor: int = 51) -> list[dict[str, A
     count = count_deep if int(floor) >= deep_floor else count_base
     pick_pool_n = min(len(ordered_ids), max(count_base, count_deep))
 
-    digest = hashlib.sha256(f"abyss_week:{iso_week}".encode("utf-8")).digest()
+    digest = hashlib.sha256(f"abyss_week:{iso_week}".encode()).digest()
     rng = random.Random(int.from_bytes(digest[:8], "big"))
     picked_ids = rng.sample(ordered_ids, pick_pool_n)[:count]
     return [dict(affix_map[aid]) for aid in picked_ids]
@@ -121,18 +163,37 @@ def _scale_boss_mechanic_for_abyss(mech: dict[str, Any], depth: int) -> dict[str
     code = str(out.get("code") or "")
     tier_bump = min(1.0, depth / 40.0)
     if code == "hut_linh_moc":
-        out["regen_hp_pct"] = round(max(float(out.get("regen_hp_pct", 0.004)), 0.015 + 0.010 * tier_bump), 4)
-        out["root_chance"] = round(min(0.45, max(float(out.get("root_chance", 0.15)), 0.25 + 0.10 * tier_bump)), 3)
+        out["regen_hp_pct"] = round(
+            max(float(out.get("regen_hp_pct", 0.004)), 0.015 + 0.010 * tier_bump), 4
+        )
+        out["root_chance"] = round(
+            min(
+                0.45, max(float(out.get("root_chance", 0.15)), 0.25 + 0.10 * tier_bump)
+            ),
+            3,
+        )
     elif code == "thuoc_no_hen_gio":
-        out["explode_player_hp_pct"] = round(min(0.40, float(out.get("explode_player_hp_pct", 0.15)) + 0.10), 3)
+        out["explode_player_hp_pct"] = round(
+            min(0.40, float(out.get("explode_player_hp_pct", 0.15)) + 0.10), 3
+        )
     elif code == "tam_dau":
-        out["extra_head_mult"] = round(max(float(out.get("extra_head_mult", 0.03)), 0.14 + 0.08 * tier_bump), 3)
+        out["extra_head_mult"] = round(
+            max(float(out.get("extra_head_mult", 0.03)), 0.14 + 0.08 * tier_bump), 3
+        )
     elif code == "viem_thuan":
-        out["shield_hp_pct"] = round(max(float(out.get("shield_hp_pct", 0.04)), 0.10 + 0.04 * tier_bump), 3)
-        out["explode_player_hp_pct"] = round(min(0.45, float(out.get("explode_player_hp_pct", 0.20)) + 0.12), 3)
+        out["shield_hp_pct"] = round(
+            max(float(out.get("shield_hp_pct", 0.04)), 0.10 + 0.04 * tier_bump), 3
+        )
+        out["explode_player_hp_pct"] = round(
+            min(0.45, float(out.get("explode_player_hp_pct", 0.20)) + 0.12), 3
+        )
     elif code == "han_bang_3_phase":
-        out["p2_freeze_chance"] = round(min(0.40, float(out.get("p2_freeze_chance", 0.12)) + 0.12), 3)
-        out["p3_atk_bonus_pct"] = round(max(float(out.get("p3_atk_bonus_pct", 0.08)), 0.18 + 0.08 * tier_bump), 3)
+        out["p2_freeze_chance"] = round(
+            min(0.40, float(out.get("p2_freeze_chance", 0.12)) + 0.12), 3
+        )
+        out["p3_atk_bonus_pct"] = round(
+            max(float(out.get("p3_atk_bonus_pct", 0.08)), 0.18 + 0.08 * tier_bump), 3
+        )
     return out
 
 
@@ -166,7 +227,10 @@ def compute_abyss_wave_configs(floor: int, rng: random.Random) -> list[dict[str,
     hp_scale = _abyss_hp_scale(f, sc)
     atk_scale = float(sc["atk_growth_per_depth"]) ** depth
     def_scale = float(sc["def_growth_per_depth"]) ** depth
-    spd_bonus = min(int(sc.get("spd_bonus_cap", 55)), round(float(sc.get("spd_per_depth", 0.8)) * depth))
+    spd_bonus = min(
+        int(sc.get("spd_bonus_cap", 55)),
+        round(float(sc.get("spd_per_depth", 0.8)) * depth),
+    )
     crit_bonus = float(sc.get("crit_per_depth", 0.25)) * depth
     crit_cap = float(sc.get("crit_cap", 35.0))
 
@@ -241,7 +305,9 @@ def compute_abyss_wave_configs(floor: int, rng: random.Random) -> list[dict[str,
         ab = sc["abyss_boss_base"]
         base_boss_floor = get_rotated_boss_floor(f)
         bcfg = gd.bosses_by_floor[base_boss_floor]
-        prof = _BOSS_ARCHETYPE_PROFILES.get(base_boss_floor, {"hp": 1.0, "atk": 1.0, "def": 1.0, "spd": 1.0})
+        prof = _BOSS_ARCHETYPE_PROFILES.get(
+            base_boss_floor, {"hp": 1.0, "atk": 1.0, "def": 1.0, "spd": 1.0}
+        )
 
         hp_val = max(1, round(float(ab["hp"]) * prof["hp"] * hp_scale))
         atk_val = max(1, round(float(ab["atk"]) * prof["atk"] * atk_scale))
@@ -305,7 +371,9 @@ def _roll_abyss_rarity(
     if cur_pity >= threshold:
         return "cam", 0, True
 
-    base_table = dict(rw_cfg["boss_drop_table"] if is_boss else rw_cfg["normal_drop_table"])
+    base_table = dict(
+        rw_cfg["boss_drop_table"] if is_boss else rw_cfg["normal_drop_table"]
+    )
     depth_tiers = max(0, depth // 5)
     cam_bonus = float(rw_cfg.get("cam_depth_bonus_per_5", 0.6)) * depth_tiers
     do_bonus = float(rw_cfg.get("do_depth_bonus_per_5", 0.2)) * depth_tiers
@@ -314,7 +382,9 @@ def _roll_abyss_rarity(
 
     eff_mf = max(0.0, min(STAT_CAPS["mf"], float(mf_pct))) / 100.0
     mf_set = set(gd.drop_tables["mf_eligible_rarities"])
-    min_idx = RARITY_INDEX[min_rarity] if min_rarity in RARITY_INDEX else RARITY_INDEX["lam"]
+    min_idx = (
+        RARITY_INDEX[min_rarity] if min_rarity in RARITY_INDEX else RARITY_INDEX["lam"]
+    )
 
     weights: list[tuple[str, float]] = []
     for rid in RARITY_IDS:
@@ -364,8 +434,14 @@ def roll_abyss_rewards(
     is_boss = is_abyss_boss_floor(f)
     rw_cfg = gd.abyss["rewards"]
 
-    sc_units = float(rw_cfg["normal_sc_mult_base"]) + float(rw_cfg["normal_sc_mult_per_depth"]) * depth
-    tuvi_units = float(rw_cfg["normal_tuvi_mult_base"]) + float(rw_cfg["normal_tuvi_mult_per_depth"]) * depth
+    sc_units = (
+        float(rw_cfg["normal_sc_mult_base"])
+        + float(rw_cfg["normal_sc_mult_per_depth"]) * depth
+    )
+    tuvi_units = (
+        float(rw_cfg["normal_tuvi_mult_base"])
+        + float(rw_cfg["normal_tuvi_mult_per_depth"]) * depth
+    )
     if is_boss:
         boss_m = float(rw_cfg.get("boss_floor_reward_mult", 1.35))
         sc_units *= boss_m
@@ -377,8 +453,12 @@ def roll_abyss_rewards(
 
     raw_sc = max(1, round(sc_hunt_base(50) * sc_units))
     raw_tuvi = max(1, round(tuvi_hunt_base(50) * tuvi_units))
-    huyen_thiet = 2 + (depth // 5) + (2 if is_boss else 0) + (2 if first_season_clear else 0)
-    linh_van_thach = 1 + (depth // 5) + (1 if is_boss else 0) + (1 if first_season_clear else 0)
+    huyen_thiet = (
+        2 + (depth // 5) + (2 if is_boss else 0) + (2 if first_season_clear else 0)
+    )
+    linh_van_thach = (
+        1 + (depth // 5) + (1 if is_boss else 0) + (1 if first_season_clear else 0)
+    )
 
     manh_thien_dao = 0
     if is_boss:
@@ -389,9 +469,10 @@ def roll_abyss_rewards(
         )
         if rng.random() < shard_chance:
             manh_thien_dao = 1
-    elif depth >= int(rw_cfg.get("deep_normal_shard_min_depth", 15)):
-        if rng.random() < float(rw_cfg.get("deep_normal_shard_chance", 0.02)):
-            manh_thien_dao = 1
+    elif depth >= int(
+        rw_cfg.get("deep_normal_shard_min_depth", 15)
+    ) and rng.random() < float(rw_cfg.get("deep_normal_shard_chance", 0.02)):
+        manh_thien_dao = 1
 
     # Xác định nguồn Set/Unique nếu là tầng Boss Tâm Ma
     set_source_id: str | None = None
@@ -408,7 +489,11 @@ def roll_abyss_rewards(
     any_pity = False
 
     for idx in range(item_count):
-        min_r = "tim" if (first_season_clear and is_boss and idx == item_count - 1) else "lam"
+        min_r = (
+            "tim"
+            if (first_season_clear and is_boss and idx == item_count - 1)
+            else "lam"
+        )
         rarity, pity, trig = _roll_abyss_rarity(
             is_boss,
             depth,

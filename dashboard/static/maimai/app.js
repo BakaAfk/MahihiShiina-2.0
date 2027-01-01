@@ -34,15 +34,15 @@ function saveTrainerDoneSet(setObj) {
 
 const state = {
   meta: null,
-  activeView: "recommender",   // recommender | roulette | tournament | trainer
-  rouletteSubView: "random",   // random | dan
+  activeView: "recommender", // recommender | roulette | tournament | trainer
+  rouletteSubView: "random", // random | dan
   rawB50: null,
   playedHistory: null,
   segaProfile: null,
   segaSessionId: null,
   segaCacheKey: null,
   segaServer: "intl",
-  segaModalTarget: "main",     // main | tournamentA | tournamentB
+  segaModalTarget: "main", // main | tournamentA | tournamentB
   cachedProfiles: [],
   lastResponse: null,
   b50DrawerTab: "b15",
@@ -88,17 +88,33 @@ const state = {
   },
   tournament: {
     poolSize: 8,
-    matchFormat: "credit4",    // credit4 | bo3 | bo5 | bo7
+    matchFormat: "credit4", // credit4 | bo3 | bo5 | bo7
     firstPlayer: "A",
     difficulties: new Set(["expert", "master", "remaster"]),
-    scoreRule: "sets",         // sets | total_ach
-    playerA: { name: "Player A", b50: null, history: null, sessionId: null, cacheKey: null, server: "intl", label: "Chưa nạp dữ liệu" },
-    playerB: { name: "Player B", b50: null, history: null, sessionId: null, cacheKey: null, server: "intl", label: "Chưa nạp dữ liệu" },
+    scoreRule: "sets", // sets | total_ach
+    playerA: {
+      name: "Player A",
+      b50: null,
+      history: null,
+      sessionId: null,
+      cacheKey: null,
+      server: "intl",
+      label: "Chưa nạp dữ liệu",
+    },
+    playerB: {
+      name: "Player B",
+      b50: null,
+      history: null,
+      sessionId: null,
+      cacheKey: null,
+      server: "intl",
+      label: "Chưa nạp dữ liệu",
+    },
     poolData: null,
     poolGeneratedAtTs: null,
     poolGeneratedAtJst: "",
-    draftActions: [],          // [{turn, player, action, sheetId}]
-    matchScores: {},           // sheetId -> {a: number|null, b: number|null, aMeta: {}, bMeta: {}}
+    draftActions: [], // [{turn, player, action, sheetId}]
+    matchScores: {}, // sheetId -> {a: number|null, b: number|null, aMeta: {}, bMeta: {}}
   },
   trainer: {
     selectedSkill: "",
@@ -143,7 +159,9 @@ function copyTextFeedback(btn, text) {
   navigator.clipboard?.writeText(text).then(() => {
     const prev = btn.textContent;
     btn.textContent = "✓ Đã copy!";
-    setTimeout(() => { btn.textContent = prev; }, 1600);
+    setTimeout(() => {
+      btn.textContent = prev;
+    }, 1600);
   });
 }
 
@@ -159,7 +177,11 @@ function switchMainView(view) {
   $("trainerView").classList.toggle("hidden", view !== "trainer");
 
   updateRouletteHistoryPill();
-  if (view === "roulette" && state.rouletteSubView === "random" && state.roulette.tracks.length === 0) {
+  if (
+    view === "roulette" &&
+    state.rouletteSubView === "random" &&
+    state.roulette.tracks.length === 0
+  ) {
     spinRoulette(false);
   }
   if (view === "trainer") {
@@ -208,7 +230,8 @@ async function fetchMeta() {
     state.meta = await res.json();
     state.cachedProfiles = state.meta.cachedSegaProfiles || [];
     const rep = state.meta.modelReport || {};
-    $("modelStatusText").textContent = `V2 Ready · ${(rep.catalogCharts || 0).toLocaleString()} charts`;
+    $("modelStatusText").textContent =
+      `V2 Ready · ${(rep.catalogCharts || 0).toLocaleString()} charts`;
 
     populateRouletteMeta();
     renderTagFilterChips();
@@ -224,12 +247,18 @@ async function fetchMeta() {
 function populateRouletteMeta() {
   if (!state.meta) return;
   const verSel = $("rVersion");
-  verSel.innerHTML = `<option value="">Mọi version</option>` +
-    (state.meta.allVersions || []).map((v) => `<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`).join("");
+  verSel.innerHTML =
+    `<option value="">Mọi version</option>` +
+    (state.meta.allVersions || [])
+      .map((v) => `<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`)
+      .join("");
 
   const catSel = $("rCategory");
-  catSel.innerHTML = `<option value="">Mọi thể loại</option>` +
-    (state.meta.categories || []).map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+  catSel.innerHTML =
+    `<option value="">Mọi thể loại</option>` +
+    (state.meta.categories || [])
+      .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`)
+      .join("");
 
   const themeSel = $("danThemeSelect");
   themeSel.innerHTML = (state.meta.danThemes || [])
@@ -331,7 +360,11 @@ async function applyImportedJson(parsed) {
   await runRecommend(true);
   updateRouletteHistoryPill();
   if (state.segaProfile || state.playedHistory) {
-    renderSegaBanner(state.segaProfile, state.playedHistory?.length || 0, state.rawB50?.length || 0);
+    renderSegaBanner(
+      state.segaProfile,
+      state.playedHistory?.length || 0,
+      state.rawB50?.length || 0
+    );
   } else {
     $("segaSyncBanner").classList.add("hidden");
   }
@@ -340,9 +373,10 @@ async function applyImportedJson(parsed) {
 function renderSegaBanner(profile, allCount, b50Count) {
   const banner = $("segaSyncBanner");
   $("segaPlayerName").textContent = profile?.playerName || "maimai Player";
-  $("segaHistorySummary").textContent = allCount > b50Count
-    ? `· B50: ${b50Count} chart · Toàn bộ lịch sử: ${allCount.toLocaleString()} chart đã chơi`
-    : `· Đã nạp ${b50Count} chart B50 từ SEGA DX NET`;
+  $("segaHistorySummary").textContent =
+    allCount > b50Count
+      ? `· B50: ${b50Count} chart · Toàn bộ lịch sử: ${allCount.toLocaleString()} chart đã chơi`
+      : `· Đã nạp ${b50Count} chart B50 từ SEGA DX NET`;
   banner.classList.remove("hidden");
 }
 
@@ -428,7 +462,8 @@ function renderPlayerProfile(data) {
   $("covHistLabel").textContent = `${p.historicalCount} chart trong dataset cũ`;
   $("covNewLabel").textContent = `${p.coldStartBridgedCount} chart mới được V2 Bridge xử lý`;
 
-  $("statLevelRange").textContent = `${p.levelStats.min.toFixed(1)} – ${p.levelStats.max.toFixed(1)}`;
+  $("statLevelRange").textContent =
+    `${p.levelStats.min.toFixed(1)} – ${p.levelStats.max.toFixed(1)}`;
   $("statBpm").textContent = `${Math.round(p.bpmStats.median)} BPM`;
   if (state.filters.pool === "all") {
     $("statB15Gain").textContent = `+${sum.potentialTop5B15Gain}`;
@@ -443,9 +478,11 @@ function renderPlayerProfile(data) {
   const overTag = diffTags.find((t) => t.name === "Overrated");
   const underTag = diffTags.find((t) => t.name === "Underrated");
   if (overTag && overTag.count >= 10) {
-    $("difficultyStyleBadge").textContent = `Overrated-friendly (${overTag.count}/${p.parsedCount})`;
+    $("difficultyStyleBadge").textContent =
+      `Overrated-friendly (${overTag.count}/${p.parsedCount})`;
   } else if (underTag && underTag.count >= 8) {
-    $("difficultyStyleBadge").textContent = `Tech / Underrated (${underTag.count}/${p.parsedCount})`;
+    $("difficultyStyleBadge").textContent =
+      `Tech / Underrated (${underTag.count}/${p.parsedCount})`;
   } else {
     $("difficultyStyleBadge").textContent = "Balanced Pool";
   }
@@ -496,7 +533,12 @@ function renderSkillCurve(player) {
     return;
   }
 
-  const W = 400, H = 205, padL = 42, padR = 14, padT = 14, padB = 26;
+  const W = 400,
+    H = 205,
+    padL = 42,
+    padR = 14,
+    padT = 14,
+    padB = 26;
   const allLvs = [...pts.map((d) => d.level), ...curve.map((d) => d.level)];
   const minX = Math.floor(Math.min(...allLvs) * 2) / 2;
   const maxX = Math.ceil(Math.max(...allLvs) * 2) / 2;
@@ -524,10 +566,17 @@ function renderSkillCurve(player) {
   const xTicks = [];
   for (let x = minX; x <= maxX + 0.01; x += xStep) xTicks.push(Number(x.toFixed(1)));
   const xLabels = xTicks
-    .map((v) => `<text x="${sx(v)}" y="${H - 6}" text-anchor="middle" fill="#6b7a89" font-size="9.5" font-family="JetBrains Mono">${v.toFixed(1)}</text>`)
+    .map(
+      (v) =>
+        `<text x="${sx(v)}" y="${H - 6}" text-anchor="middle" fill="#6b7a89" font-size="9.5" font-family="JetBrains Mono">${v.toFixed(1)}</text>`
+    )
     .join("");
 
-  const pathD = curve.map((c, i) => `${i === 0 ? "M" : "L"} ${sx(c.level).toFixed(1)} ${sy(c.predictedAch).toFixed(1)}`).join(" ");
+  const pathD = curve
+    .map(
+      (c, i) => `${i === 0 ? "M" : "L"} ${sx(c.level).toFixed(1)} ${sy(c.predictedAch).toFixed(1)}`
+    )
+    .join(" ");
   const circles = pts
     .map((d, idx) => {
       const fill = d.pool === "b15" ? "#be7263" : "#4f7fa8";
@@ -591,9 +640,11 @@ function renderB50Drawer(b50) {
     )
     .join("");
 
-  $("b50Grid").querySelectorAll(".b50-mini-card").forEach((el) => {
-    el.addEventListener("click", () => openChartModal(el.dataset.sheetid));
-  });
+  $("b50Grid")
+    .querySelectorAll(".b50-mini-card")
+    .forEach((el) => {
+      el.addEventListener("click", () => openChartModal(el.dataset.sheetid));
+    });
 }
 
 function renderTagFilterChips() {
@@ -604,9 +655,15 @@ function renderTagFilterChips() {
 
   wrap.innerHTML = state.meta.tags
     .map((t) => {
-      let cls = "", prefix = "";
-      if (f.includeTags.has(t.name)) { cls = "state-include"; prefix = "+ "; }
-      else if (f.excludeTags.has(t.name)) { cls = "state-exclude"; prefix = "− "; }
+      let cls = "",
+        prefix = "";
+      if (f.includeTags.has(t.name)) {
+        cls = "state-include";
+        prefix = "+ ";
+      } else if (f.excludeTags.has(t.name)) {
+        cls = "state-exclude";
+        prefix = "− ";
+      }
       return `<button type="button" class="tf-chip ${cls}" data-tag="${escapeHtml(t.name)}" title="${escapeHtml(t.name_ja)}">${prefix}${escapeHtml(t.name)}</button>`;
     })
     .join("");
@@ -614,9 +671,14 @@ function renderTagFilterChips() {
   wrap.querySelectorAll(".tf-chip").forEach((btn) => {
     btn.addEventListener("click", () => {
       const tag = btn.dataset.tag;
-      if (f.includeTags.has(tag)) { f.includeTags.delete(tag); f.excludeTags.add(tag); }
-      else if (f.excludeTags.has(tag)) { f.excludeTags.delete(tag); }
-      else { f.includeTags.add(tag); }
+      if (f.includeTags.has(tag)) {
+        f.includeTags.delete(tag);
+        f.excludeTags.add(tag);
+      } else if (f.excludeTags.has(tag)) {
+        f.excludeTags.delete(tag);
+      } else {
+        f.includeTags.add(tag);
+      }
       renderTagFilterChips();
       runRecommend(false);
     });
@@ -627,7 +689,8 @@ function renderRecommendations(data) {
   const list = data.recommendations || [];
   const grid = $("recGrid");
   const empty = $("emptyState");
-  $("resultsCountText").innerHTML = `Hiển thị <strong>${list.length}</strong> / ${data.summary.totalCandidates.toLocaleString()} chart phù hợp nhất`;
+  $("resultsCountText").innerHTML =
+    `Hiển thị <strong>${list.length}</strong> / ${data.summary.totalCandidates.toLocaleString()} chart phù hợp nhất`;
 
   if (!list.length) {
     grid.innerHTML = "";
@@ -638,14 +701,26 @@ function renderRecommendations(data) {
 
   grid.innerHTML = list
     .map((r, idx) => {
-      const deltaCls = r.ratingDelta > 0 ? "delta-pos" : r.ratingDelta === 0 ? "delta-zero" : "delta-neg";
+      const deltaCls =
+        r.ratingDelta > 0 ? "delta-pos" : r.ratingDelta === 0 ? "delta-zero" : "delta-neg";
       const deltaText = r.ratingDelta > 0 ? `+${r.ratingDelta}` : `${r.ratingDelta}`;
-      const scCls = r.scoreabilityLabel === "Overrated" ? "sc-overrated" : r.scoreabilityLabel === "Technical" ? "sc-technical" : "sc-standard";
+      const scCls =
+        r.scoreabilityLabel === "Overrated"
+          ? "sc-overrated"
+          : r.scoreabilityLabel === "Technical"
+            ? "sc-technical"
+            : "sc-standard";
       const matchedSet = new Set(r.matchedSkills || []);
-      const tagsHtml = (r.tags || []).slice(0, 6)
-        .map((t) => `<span class="tag-chip ${matchedSet.has(t) ? "tag-chip-match" : ""}">${escapeHtml(t)}</span>`)
+      const tagsHtml = (r.tags || [])
+        .slice(0, 6)
+        .map(
+          (t) =>
+            `<span class="tag-chip ${matchedSet.has(t) ? "tag-chip-match" : ""}">${escapeHtml(t)}</span>`
+        )
         .join("");
-      const simText = (r.similarB50 || []).map((s) => `${escapeHtml(s.title)} (${s.ach}%)`).join(" · ");
+      const simText = (r.similarB50 || [])
+        .map((s) => `${escapeHtml(s.title)} (${s.ach}%)`)
+        .join(" · ");
 
       return `
         <article class="chart-card" data-sheetid="${escapeHtml(r.sheetId)}">
@@ -722,9 +797,15 @@ function renderRouletteTagChips() {
 
   wrap.innerHTML = state.meta.tags
     .map((t) => {
-      let cls = "", prefix = "";
-      if (r.includeTags.has(t.name)) { cls = "state-include"; prefix = "+ "; }
-      else if (r.excludeTags.has(t.name)) { cls = "state-exclude"; prefix = "− "; }
+      let cls = "",
+        prefix = "";
+      if (r.includeTags.has(t.name)) {
+        cls = "state-include";
+        prefix = "+ ";
+      } else if (r.excludeTags.has(t.name)) {
+        cls = "state-exclude";
+        prefix = "− ";
+      }
       return `<button type="button" class="tf-chip ${cls}" data-rtag="${escapeHtml(t.name)}">${prefix}${escapeHtml(t.name)}</button>`;
     })
     .join("");
@@ -732,9 +813,14 @@ function renderRouletteTagChips() {
   wrap.querySelectorAll(".tf-chip").forEach((btn) => {
     btn.addEventListener("click", () => {
       const tag = btn.dataset.rtag;
-      if (r.includeTags.has(tag)) { r.includeTags.delete(tag); r.excludeTags.add(tag); }
-      else if (r.excludeTags.has(tag)) { r.excludeTags.delete(tag); }
-      else { r.includeTags.add(tag); }
+      if (r.includeTags.has(tag)) {
+        r.includeTags.delete(tag);
+        r.excludeTags.add(tag);
+      } else if (r.excludeTags.has(tag)) {
+        r.excludeTags.delete(tag);
+      } else {
+        r.includeTags.add(tag);
+      }
       renderRouletteTagChips();
     });
   });
@@ -798,7 +884,8 @@ function renderRouletteTracks() {
   const grid = $("rouletteGrid");
   const empty = $("rouletteEmpty");
 
-  $("rPoolInfo").textContent = `Quay ${r.tracks.length} bài từ ${r.poolSize.toLocaleString()} chart khớp bộ lọc`;
+  $("rPoolInfo").textContent =
+    `Quay ${r.tracks.length} bài từ ${r.poolSize.toLocaleString()} chart khớp bộ lọc`;
 
   if (!r.tracks.length) {
     grid.innerHTML = "";
@@ -816,7 +903,8 @@ function renderRouletteTracks() {
         ? `<span class="play-status-badge ps-played">Đã chơi: ${pi.achievementRate.toFixed(2)}% ${pi.fc ? `· ${pi.fc}` : ""}</span>`
         : `<span class="play-status-badge ps-unplayed">${t.predictedAch ? `Chưa chơi · Dự đoán ${t.predictedAch}%` : "Chưa chơi"}</span>`;
 
-      const tagsHtml = (t.tags || []).slice(0, 5)
+      const tagsHtml = (t.tags || [])
+        .slice(0, 5)
         .map((tg) => `<span class="tag-chip">${escapeHtml(tg)}</span>`)
         .join("");
 
@@ -887,16 +975,22 @@ function renderDanPresets() {
       id: "custom",
       name: "⚙ Custom Dan",
       color: "#38bdf8",
-      trackLevels: [[12.5, 12.5], [0, 0], [0, 0], [13.5, 13.5]],
+      trackLevels: [
+        [12.5, 12.5],
+        [0, 0],
+        [0, 0],
+        [13.5, 13.5],
+      ],
       life: 50,
     },
   ];
 
   wrap.innerHTML = presets
     .map((p) => {
-      const lvStr = p.id === "custom"
-        ? "Tùy chỉnh Level & LIFE"
-        : `Lv ${p.trackLevels[0][0].toFixed(1)} → ${p.trackLevels[3][1].toFixed(1)} · LIFE ${p.life}`;
+      const lvStr =
+        p.id === "custom"
+          ? "Tùy chỉnh Level & LIFE"
+          : `Lv ${p.trackLevels[0][0].toFixed(1)} → ${p.trackLevels[3][1].toFixed(1)} · LIFE ${p.life}`;
       return `
         <button type="button" class="dan-preset-btn ${state.dan.presetId === p.id ? "active" : ""}"
                 style="--dan-color:${escapeHtml(p.color)}" data-danid="${escapeHtml(p.id)}">
@@ -970,7 +1064,8 @@ function recalcAndRenderDanLife() {
     const failedHere = curLife <= 0 || afterTrack <= 0;
     if (failedHere) passed = false;
 
-    const recovered = !failedHere && i < data.tracks.length - 1 ? Math.min(maxLife - afterTrack, rec) : 0;
+    const recovered =
+      !failedHere && i < data.tracks.length - 1 ? Math.min(maxLife - afterTrack, rec) : 0;
     const afterRec = failedHere ? 0 : afterTrack + recovered;
 
     const card = document.querySelector(`.dan-track-card[data-dslot="${i}"]`);
@@ -981,7 +1076,11 @@ function recalcAndRenderDanLife() {
       if (lossEl) lossEl.textContent = `-${loss} LIFE${recovered > 0 ? ` (+${recovered})` : ""}`;
       if (remEl) {
         remEl.textContent = failedHere ? "FAILED (0)" : `HP ${afterRec}/${maxLife}`;
-        remEl.style.color = failedHere ? "var(--coral)" : afterRec <= maxLife * 0.3 ? "var(--ochre)" : "var(--sage)";
+        remEl.style.color = failedHere
+          ? "var(--coral)"
+          : afterRec <= maxLife * 0.3
+            ? "var(--ochre)"
+            : "var(--sage)";
       }
     }
     curLife = afterRec;
@@ -1020,12 +1119,15 @@ function renderDanStage() {
   grid.innerHTML = (data.tracks || [])
     .map((t, i) => {
       const j = state.dan.judges[i] || { great: 0, good: 0, miss: 0 };
-      const tagsHtml = (t.tags || []).slice(0, 4).map((tg) => `<span class="tag-chip">${escapeHtml(tg)}</span>`).join("");
+      const tagsHtml = (t.tags || [])
+        .slice(0, 4)
+        .map((tg) => `<span class="tag-chip">${escapeHtml(tg)}</span>`)
+        .join("");
       const pbHtml = t.playInfo
         ? `<span style="color:var(--sage)">PB ${t.playInfo.achievementRate.toFixed(2)}%</span>`
         : t.predictedAch
-        ? `<span style="color:var(--ochre)">Dự đoán ${t.predictedAch}%</span>`
-        : `<span style="color:var(--text-muted)">Chưa chơi</span>`;
+          ? `<span style="color:var(--ochre)">Dự đoán ${t.predictedAch}%</span>`
+          : `<span style="color:var(--text-muted)">Chưa chơi</span>`;
 
       return `
         <div class="dan-track-card ${t.isBoss ? "is-boss" : ""}" data-dslot="${i}">
@@ -1168,14 +1270,18 @@ function renderSegaCacheList() {
 
   wrap.querySelectorAll("[data-delcache]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      await fetch(`/maimai/api/sega/cache/${encodeURIComponent(btn.dataset.delcache)}`, { method: "DELETE" });
+      await fetch(`/maimai/api/sega/cache/${encodeURIComponent(btn.dataset.delcache)}`, {
+        method: "DELETE",
+      });
       await refreshSegaCacheList();
     });
   });
 }
 
 function selectSegaTab(tab) {
-  document.querySelectorAll("#segaAuthTabs .sega-tab").forEach((b) => b.classList.toggle("active", b.dataset.segatab === tab));
+  document
+    .querySelectorAll("#segaAuthTabs .sega-tab")
+    .forEach((b) => b.classList.toggle("active", b.dataset.segatab === tab));
   $("segaCachePane").classList.toggle("hidden", tab !== "cache");
   $("segaCredForm").classList.toggle("hidden", tab !== "credentials");
   $("segaCookieForm").classList.toggle("hidden", tab !== "cookie");
@@ -1186,8 +1292,10 @@ function selectSegaTab(tab) {
 function openSegaModal(target = "main") {
   state.segaModalTarget = target;
   const titleEl = $("segaModalTitle");
-  if (target === "tournamentA") titleEl.textContent = "Kết nối SEGA NET cho Player A (Tournament 1v1)";
-  else if (target === "tournamentB") titleEl.textContent = "Kết nối SEGA NET cho Player B (Tournament 1v1)";
+  if (target === "tournamentA")
+    titleEl.textContent = "Kết nối SEGA NET cho Player A (Tournament 1v1)";
+  else if (target === "tournamentB")
+    titleEl.textContent = "Kết nối SEGA NET cho Player B (Tournament 1v1)";
   else titleEl.textContent = "Fetch dữ liệu từ SEGA maimai DX NET";
 
   $("segaModalError").classList.add("hidden");
@@ -1208,7 +1316,8 @@ function showSegaModalMsg(type, msg) {
 async function submitSegaFetch(payload, submitBtn) {
   const prevLabel = submitBtn.textContent;
   submitBtn.disabled = true;
-  submitBtn.textContent = payload.authMode === "cache" ? "Đang nạp từ Cache..." : "Đang đồng bộ SEGA...";
+  submitBtn.textContent =
+    payload.authMode === "cache" ? "Đang nạp từ Cache..." : "Đang đồng bộ SEGA...";
   showSegaModalMsg("", "");
 
   try {
@@ -1225,17 +1334,20 @@ async function submitSegaFetch(payload, submitBtn) {
     const syncTag = data.fromCache
       ? "từ Cache (0s)"
       : data.syncPerformed === "up_to_date"
-      ? "0 bài mới — dừng ngay tại mốc Cache cũ"
-      : data.syncPerformed === "watermark_incremental"
-      ? `Gộp ${data.newPlaysMerged || 0} bài mới đến mốc Cache cũ`
-      : data.syncPerformed === "full_watermark_miss"
-      ? "Quá 50 bài mới → Full Sync & cập nhật Cache"
-      : data.syncPerformed === "incremental_partial"
-      ? `Cập nhật ${data.newPlaysMerged || 0} bài gần nhất`
-      : "Full Sync (đã lưu Cache)";
+        ? "0 bài mới — dừng ngay tại mốc Cache cũ"
+        : data.syncPerformed === "watermark_incremental"
+          ? `Gộp ${data.newPlaysMerged || 0} bài mới đến mốc Cache cũ`
+          : data.syncPerformed === "full_watermark_miss"
+            ? "Quá 50 bài mới → Full Sync & cập nhật Cache"
+            : data.syncPerformed === "incremental_partial"
+              ? `Cập nhật ${data.newPlaysMerged || 0} bài gần nhất`
+              : "Full Sync (đã lưu Cache)";
 
     if (state.segaModalTarget === "tournamentA" || state.segaModalTarget === "tournamentB") {
-      const slot = state.segaModalTarget === "tournamentA" ? state.tournament.playerA : state.tournament.playerB;
+      const slot =
+        state.segaModalTarget === "tournamentA"
+          ? state.tournament.playerA
+          : state.tournament.playerB;
       const pname = data.profile?.playerName || slot.name;
       slot.name = pname;
       slot.b50 = data.rawB50;
@@ -1427,19 +1539,25 @@ function renderTournamentDraftAndMatch() {
   const nameA = t.playerA.name;
   const nameB = t.playerB.name;
   const blind = $("tBlindPool").checked;
-  const fmtLabel = data.matchFormat === "credit4" ? "1 Credit (4 bài)" : `Bo${data.tracksToPlay || data.bestOf}`;
+  const fmtLabel =
+    data.matchFormat === "credit4" ? "1 Credit (4 bài)" : `Bo${data.tracksToPlay || data.bestOf}`;
   const comp = data.composition || {};
-  const compStr = comp.playerA ? ` · ${comp.playerA} quen A / ${comp.playerB} quen B / ${comp.overlap} giao thoa` : "";
+  const compStr = comp.playerA
+    ? ` · ${comp.playerA} quen A / ${comp.playerB} quen B / ${comp.overlap} giao thoa`
+    : "";
 
   // Headline
   if (ds.isComplete) {
-    $("tTurnHeadline").textContent = `Draft hoàn tất — ${ds.pickedOrdered.length} bài thi đấu chính thức (${fmtLabel}) đã sẵn sàng!`;
+    $("tTurnHeadline").textContent =
+      `Draft hoàn tất — ${ds.pickedOrdered.length} bài thi đấu chính thức (${fmtLabel}) đã sẵn sàng!`;
   } else {
     const pName = ds.currentStep.player === "A" ? nameA : nameB;
     const actTxt = ds.currentStep.action === "ban" ? "BAN (Loại 1 bài)" : "PICK (Chọn 1 bài đấu)";
-    $("tTurnHeadline").textContent = `Lượt ${ds.currentStep.turn}/${ds.seq.length} · ${pName}: ${actTxt}`;
+    $("tTurnHeadline").textContent =
+      `Lượt ${ds.currentStep.turn}/${ds.seq.length} · ${pName}: ${actTxt}`;
   }
-  $("tTurnSub").textContent = `Pool ${data.poolSize} bài (Lv ${data.levelRangeUsed[0].toFixed(1)}–${data.levelRangeUsed[1].toFixed(1)})${compStr} · ${fmtLabel} · Mốc chống grind: ${t.poolGeneratedAtJst} JST`;
+  $("tTurnSub").textContent =
+    `Pool ${data.poolSize} bài (Lv ${data.levelRangeUsed[0].toFixed(1)}–${data.levelRangeUsed[1].toFixed(1)})${compStr} · ${fmtLabel} · Mốc chống grind: ${t.poolGeneratedAtJst} JST`;
 
   // Timeline
   $("tDraftTimeline").innerHTML =
@@ -1474,8 +1592,11 @@ function renderTournamentDraftAndMatch() {
         stampHtml = `<span class="t-draft-stamp stamp-open">Không dùng</span>`;
       }
 
-      const leanCls = c.lean === "player_a" ? "t-lean-a" : c.lean === "player_b" ? "t-lean-b" : "t-lean-n";
-      const leanBadge = blind ? "" : `<span class="pill ${leanCls}">${escapeHtml(c.leanLabel)}</span>`;
+      const leanCls =
+        c.lean === "player_a" ? "t-lean-a" : c.lean === "player_b" ? "t-lean-b" : "t-lean-n";
+      const leanBadge = blind
+        ? ""
+        : `<span class="pill ${leanCls}">${escapeHtml(c.leanLabel)}</span>`;
 
       return `
         <article class="chart-card t-pool-card ${cardCls}" data-tsheet="${escapeHtml(c.sheetId)}">
@@ -1499,7 +1620,10 @@ function renderTournamentDraftAndMatch() {
             </div>
           </div>
           <div class="t-pool-footer">
-            <div class="card-tags">${(c.tags || []).slice(0, 3).map((tg) => `<span class="tag-chip">${escapeHtml(tg)}</span>`).join("")}</div>
+            <div class="card-tags">${(c.tags || [])
+              .slice(0, 3)
+              .map((tg) => `<span class="tag-chip">${escapeHtml(tg)}</span>`)
+              .join("")}</div>
             ${stampHtml}
           </div>
         </article>
@@ -1539,7 +1663,10 @@ function renderTournamentMatchBoard(pickedOrdered) {
   const nameA = t.playerA.name;
   const nameB = t.playerB.name;
 
-  let winsA = 0, winsB = 0, sumA = 0, sumB = 0;
+  let winsA = 0,
+    winsB = 0,
+    sumA = 0,
+    sumB = 0;
 
   const rowsHtml = pickedOrdered
     .map((item, idx) => {
@@ -1548,12 +1675,18 @@ function renderTournamentMatchBoard(pickedOrdered) {
       const valA = sc.a !== null && sc.a !== undefined && sc.a !== "" ? parseFloat(sc.a) : null;
       const valB = sc.b !== null && sc.b !== undefined && sc.b !== "" ? parseFloat(sc.b) : null;
 
-      let winA = false, winB = false;
+      let winA = false,
+        winB = false;
       if (valA !== null && valB !== null) {
         sumA += valA;
         sumB += valB;
-        if (valA > valB) { winsA++; winA = true; }
-        else if (valB > valA) { winsB++; winB = true; }
+        if (valA > valB) {
+          winsA++;
+          winA = true;
+        } else if (valB > valA) {
+          winsB++;
+          winB = true;
+        }
       }
 
       const pickLabel = item.isTiebreaker
@@ -1565,12 +1698,14 @@ function renderTournamentMatchBoard(pickedOrdered) {
         if (meta.source === "no_play_after_pool") {
           return `Chưa có lượt chơi sau ${t.poolGeneratedAtJst || "mốc tạo pool"} JST`;
         }
-        const srcTag = meta.source === "first_after_pool"
-          ? "Lượt ĐẦU sau pool"
-          : meta.source === "recent_live"
-          ? "SEGA Live"
-          : "SEGA PB";
-        const retakeStr = meta.ignoredRetakes > 0 ? ` · Bỏ qua ${meta.ignoredRetakes} lượt grind lại` : "";
+        const srcTag =
+          meta.source === "first_after_pool"
+            ? "Lượt ĐẦU sau pool"
+            : meta.source === "recent_live"
+              ? "SEGA Live"
+              : "SEGA PB";
+        const retakeStr =
+          meta.ignoredRetakes > 0 ? ` · Bỏ qua ${meta.ignoredRetakes} lượt grind lại` : "";
         const dxStr = meta.dxScore ? ` · DX ${meta.dxScore}/${meta.dxScoreMax}` : "";
         const dtStr = meta.playDate ? ` · ${meta.playDate}` : "";
         return `${srcTag}${dtStr}${dxStr}${retakeStr}`;
@@ -1579,9 +1714,10 @@ function renderTournamentMatchBoard(pickedOrdered) {
       const metaStrA = formatMetaText(sc.aMeta);
       const metaStrB = formatMetaText(sc.bMeta);
 
-      const diffTxt = valA !== null && valB !== null
-        ? `${valA > valB ? "A" : valB > valA ? "B" : "="} ${Math.abs(valA - valB).toFixed(2)}%`
-        : "VS";
+      const diffTxt =
+        valA !== null && valB !== null
+          ? `${valA > valB ? "A" : valB > valA ? "B" : "="} ${Math.abs(valA - valB).toFixed(2)}%`
+          : "VS";
 
       return `
         <div class="t-match-row">
@@ -1632,7 +1768,11 @@ function renderTournamentMatchBoard(pickedOrdered) {
   }
   const scoreDispA = useTotal ? `${sumA.toFixed(2)}%` : `${winsA}`;
   const scoreDispB = useTotal ? `${sumB.toFixed(2)}%` : `${winsB}`;
-  const verdict = leadA ? `${nameA} dẫn/thắng${tieBreakNote}` : leadB ? `${nameB} dẫn/thắng${tieBreakNote}` : "Đang hòa";
+  const verdict = leadA
+    ? `${nameA} dẫn/thắng${tieBreakNote}`
+    : leadB
+      ? `${nameB} dẫn/thắng${tieBreakNote}`
+      : "Đang hòa";
 
   $("tMatchScoreSummary").innerHTML = `
     <span class="t-sb-score t-sb-a">${escapeHtml(nameA)}: ${scoreDispA}</span>
@@ -1641,19 +1781,23 @@ function renderTournamentMatchBoard(pickedOrdered) {
     <span class="pill pill-gold" style="margin-left:6px;">${escapeHtml(verdict)}</span>
   `;
 
-  $("tMatchTracks").querySelectorAll("[data-msheet]").forEach((el) => {
-    el.addEventListener("click", () => openChartModal(el.dataset.msheet));
-  });
-  $("tMatchTracks").querySelectorAll(".t-mscore-input").forEach((inp) => {
-    inp.addEventListener("change", () => {
-      const sid = inp.dataset.scoreSheet;
-      const side = inp.dataset.scoreSide;
-      if (!t.matchScores[sid]) t.matchScores[sid] = { a: null, b: null, aMeta: {}, bMeta: {} };
-      t.matchScores[sid][side] = inp.value === "" ? null : parseFloat(inp.value);
-      const ds = getTournamentDraftState();
-      if (ds?.isComplete) renderTournamentMatchBoard(ds.pickedOrdered);
+  $("tMatchTracks")
+    .querySelectorAll("[data-msheet]")
+    .forEach((el) => {
+      el.addEventListener("click", () => openChartModal(el.dataset.msheet));
     });
-  });
+  $("tMatchTracks")
+    .querySelectorAll(".t-mscore-input")
+    .forEach((inp) => {
+      inp.addEventListener("change", () => {
+        const sid = inp.dataset.scoreSheet;
+        const side = inp.dataset.scoreSide;
+        if (!t.matchScores[sid]) t.matchScores[sid] = { a: null, b: null, aMeta: {}, bMeta: {} };
+        t.matchScores[sid][side] = inp.value === "" ? null : parseFloat(inp.value);
+        const ds = getTournamentDraftState();
+        if (ds?.isComplete) renderTournamentMatchBoard(ds.pickedOrdered);
+      });
+    });
 }
 
 async function checkTournamentScoresFromSega() {
@@ -1668,15 +1812,18 @@ async function checkTournamentScoresFromSega() {
   $("tSegaCheckOk").classList.add("hidden");
 
   const sheetIds = ds.pickedOrdered.map((x) => x.sheetId);
-  const authA = (t.playerA.sessionId || t.playerA.cacheKey)
-    ? { sessionId: t.playerA.sessionId, cacheKey: t.playerA.cacheKey, server: t.playerA.server }
-    : null;
-  const authB = (t.playerB.sessionId || t.playerB.cacheKey)
-    ? { sessionId: t.playerB.sessionId, cacheKey: t.playerB.cacheKey, server: t.playerB.server }
-    : null;
+  const authA =
+    t.playerA.sessionId || t.playerA.cacheKey
+      ? { sessionId: t.playerA.sessionId, cacheKey: t.playerA.cacheKey, server: t.playerA.server }
+      : null;
+  const authB =
+    t.playerB.sessionId || t.playerB.cacheKey
+      ? { sessionId: t.playerB.sessionId, cacheKey: t.playerB.cacheKey, server: t.playerB.server }
+      : null;
 
   if (!authA && !authB) {
-    $("tSegaCheckMsg").textContent = "Chưa có người chơi nào kết nối SEGA NET (bấm 'Kết nối SEGA' ở thẻ Player A / Player B trước, hoặc nhập điểm thủ công).";
+    $("tSegaCheckMsg").textContent =
+      "Chưa có người chơi nào kết nối SEGA NET (bấm 'Kết nối SEGA' ở thẻ Player A / Player B trước, hoặc nhập điểm thủ công).";
     $("tSegaCheckMsg").classList.remove("hidden");
     btn.disabled = false;
     btn.textContent = prev;
@@ -1724,7 +1871,8 @@ async function checkTournamentScoresFromSega() {
       $("tSegaCheckMsg").textContent = errMsgs.join(" | ");
       $("tSegaCheckMsg").classList.remove("hidden");
     }
-    $("tSegaCheckOk").textContent = `Đã cập nhật ${foundCnt} lượt điểm từ SEGA (${data.metaA?.live || data.metaB?.live ? "Live /record/" : "Cache"}).`;
+    $("tSegaCheckOk").textContent =
+      `Đã cập nhật ${foundCnt} lượt điểm từ SEGA (${data.metaA?.live || data.metaB?.live ? "Live /record/" : "Cache"}).`;
     $("tSegaCheckOk").classList.remove("hidden");
   } catch (e) {
     $("tSegaCheckMsg").textContent = "Lỗi kiểm tra SEGA: " + e.message;
@@ -1780,25 +1928,34 @@ function renderTrainerView() {
   if (an.weaknesses?.length) {
     focusHtml.push(`<span><strong>Ưu tiên khắc phục:</strong></span>`);
     an.weaknesses.forEach((w) => {
-      focusHtml.push(`<button type="button" class="pill pill-magenta" style="cursor:pointer;" data-trfocus="${escapeHtml(w)}">${escapeHtml(w)}</button>`);
+      focusHtml.push(
+        `<button type="button" class="pill pill-magenta" style="cursor:pointer;" data-trfocus="${escapeHtml(w)}">${escapeHtml(w)}</button>`
+      );
     });
   }
   if (an.strengths?.length) {
     focusHtml.push(`<span style="margin-left:8px;"><strong>Sở trường:</strong></span>`);
     an.strengths.forEach((s) => {
-      focusHtml.push(`<button type="button" class="pill pill-cyan" style="cursor:pointer;" data-trfocus="${escapeHtml(s)}">${escapeHtml(s)}</button>`);
+      focusHtml.push(
+        `<button type="button" class="pill pill-cyan" style="cursor:pointer;" data-trfocus="${escapeHtml(s)}">${escapeHtml(s)}</button>`
+      );
     });
   }
   $("trQuickFocus").innerHTML = focusHtml.join("");
-  $("trQuickFocus").querySelectorAll("[data-trfocus]").forEach((btn) => {
-    btn.addEventListener("click", () => loadTrainerPlan(btn.dataset.trfocus));
-  });
+  $("trQuickFocus")
+    .querySelectorAll("[data-trfocus]")
+    .forEach((btn) => {
+      btn.addEventListener("click", () => loadTrainerPlan(btn.dataset.trfocus));
+    });
 
   // 19-Skill Matrix
   $("trSkillMatrix").innerHTML = (an.skills || [])
     .map((s) => {
       const active = s.name === sel.name;
-      const deltaStr = s.historyCount > 0 ? `${s.perfDelta >= 0 ? "+" : ""}${s.perfDelta.toFixed(2)}%` : `${s.catalogInBand} bài`;
+      const deltaStr =
+        s.historyCount > 0
+          ? `${s.perfDelta >= 0 ? "+" : ""}${s.perfDelta.toFixed(2)}%`
+          : `${s.catalogInBand} bài`;
       return `
         <button type="button" class="tr-skill-tile ${active ? "active" : ""}" data-trskill="${escapeHtml(s.name)}">
           <div class="tr-tile-top">
@@ -1815,9 +1972,11 @@ function renderTrainerView() {
     })
     .join("");
 
-  $("trSkillMatrix").querySelectorAll("[data-trskill]").forEach((btn) => {
-    btn.addEventListener("click", () => loadTrainerPlan(btn.dataset.trskill));
-  });
+  $("trSkillMatrix")
+    .querySelectorAll("[data-trskill]")
+    .forEach((btn) => {
+      btn.addEventListener("click", () => loadTrainerPlan(btn.dataset.trskill));
+    });
 
   // Active Skill Banner & 3-Stage Ladder
   $("trPlanSection").classList.remove("hidden");
@@ -1831,10 +1990,12 @@ function renderTrainerView() {
   const allDrills = data.stages.flatMap((st) => st.charts);
   const doneCnt = allDrills.filter((c) => state.trainer.doneDrills.has(c.sheetId)).length;
   $("trProgText").textContent = `${doneCnt} / ${allDrills.length} bài hoàn thành`;
-  $("trProgFill").style.width = `${allDrills.length ? Math.round((doneCnt / allDrills.length) * 100) : 0}%`;
+  $("trProgFill").style.width =
+    `${allDrills.length ? Math.round((doneCnt / allDrills.length) * 100) : 0}%`;
 
   $("trStagesContainer").innerHTML = (data.stages || [])
-    .map((st) => `
+    .map(
+      (st) => `
       <div class="panel tr-stage-panel">
         <div class="tr-stage-head">
           <div>
@@ -1845,15 +2006,17 @@ function renderTrainerView() {
         </div>
 
         <div class="tr-stage-grid">
-          ${st.charts.length
-            ? st.charts.map((c) => {
-                const isDone = state.trainer.doneDrills.has(c.sheetId);
-                const pbStr = c.playInfo
-                  ? `PB: ${c.playInfo.achievementRate.toFixed(2)}%`
-                  : c.predictedAch
-                  ? `Dự đoán: ${c.predictedAch}%`
-                  : "Chưa chơi";
-                return `
+          ${
+            st.charts.length
+              ? st.charts
+                  .map((c) => {
+                    const isDone = state.trainer.doneDrills.has(c.sheetId);
+                    const pbStr = c.playInfo
+                      ? `PB: ${c.playInfo.achievementRate.toFixed(2)}%`
+                      : c.predictedAch
+                        ? `Dự đoán: ${c.predictedAch}%`
+                        : "Chưa chơi";
+                    return `
                   <article class="chart-card tr-drill-card ${isDone ? "is-done" : ""}" data-drillsheet="${escapeHtml(c.sheetId)}">
                     <div class="card-top">
                       <div class="cover-wrap" style="width:70px;height:70px;">
@@ -1885,31 +2048,37 @@ function renderTrainerView() {
                     </div>
                   </article>
                 `;
-              }).join("")
-            : `<div class="t-turn-sub">Không có chart gắn tag "${escapeHtml(sel.name)}" trong dải Lv ${st.lvRange[0].toFixed(1)}–${st.lvRange[1].toFixed(1)}.</div>`
+                  })
+                  .join("")
+              : `<div class="t-turn-sub">Không có chart gắn tag "${escapeHtml(sel.name)}" trong dải Lv ${st.lvRange[0].toFixed(1)}–${st.lvRange[1].toFixed(1)}.</div>`
           }
         </div>
       </div>
-    `)
+    `
+    )
     .join("");
 
-  $("trStagesContainer").querySelectorAll(".tr-drill-card").forEach((card) => {
-    card.addEventListener("click", (e) => {
-      if (e.target.closest("[data-toggledrill]")) return;
-      openChartModal(card.dataset.drillsheet);
+  $("trStagesContainer")
+    .querySelectorAll(".tr-drill-card")
+    .forEach((card) => {
+      card.addEventListener("click", (e) => {
+        if (e.target.closest("[data-toggledrill]")) return;
+        openChartModal(card.dataset.drillsheet);
+      });
     });
-  });
 
-  $("trStagesContainer").querySelectorAll("[data-toggledrill]").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const sid = btn.dataset.toggledrill;
-      if (state.trainer.doneDrills.has(sid)) state.trainer.doneDrills.delete(sid);
-      else state.trainer.doneDrills.add(sid);
-      saveTrainerDoneSet(state.trainer.doneDrills);
-      renderTrainerView();
+  $("trStagesContainer")
+    .querySelectorAll("[data-toggledrill]")
+    .forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const sid = btn.dataset.toggledrill;
+        if (state.trainer.doneDrills.has(sid)) state.trainer.doneDrills.delete(sid);
+        else state.trainer.doneDrills.add(sid);
+        saveTrainerDoneSet(state.trainer.doneDrills);
+        renderTrainerView();
+      });
     });
-  });
 }
 
 // ── Chart Detail & Model Benchmark Modals ──────────────────────────────────
@@ -1960,7 +2129,9 @@ async function openChartModal(sheetId) {
 
       <div class="subsection-label">6 Chart có Skillset tương đồng nhất (Hybrid V2 Space)</div>
       <div class="modal-sim-grid">
-        ${(c.similarCharts || []).map((s) => `
+        ${(c.similarCharts || [])
+          .map(
+            (s) => `
           <div class="b50-mini-card" data-simsheet="${escapeHtml(s.sheetId)}" style="cursor:pointer;">
             <img class="b50-mini-cover" src="${escapeHtml(s.coverUrl)}" alt="" />
             <div class="b50-mini-info">
@@ -1972,7 +2143,9 @@ async function openChartModal(sheetId) {
               </div>
             </div>
           </div>
-        `).join("")}
+        `
+          )
+          .join("")}
       </div>
     `;
 
@@ -1989,8 +2162,13 @@ function openModelModal() {
   const body = $("modelModalBody");
   modal.classList.remove("hidden");
   const rep = state.meta?.modelReport;
-  if (!rep) { body.innerHTML = `<p>Chưa tải được thông tin mô hình.</p>`; return; }
-  const v1 = rep.v1Baseline || {}, v2 = rep.v2Benchmark || {}, cs = rep.coldStartBridgeMetrics || {};
+  if (!rep) {
+    body.innerHTML = `<p>Chưa tải được thông tin mô hình.</p>`;
+    return;
+  }
+  const v1 = rep.v1Baseline || {},
+    v2 = rep.v2Benchmark || {},
+    cs = rep.coldStartBridgeMetrics || {};
 
   body.innerHTML = `
     <h2 style="margin:0 0 6px;font-size:19px;">Kiến trúc &amp; Benchmark Model V2 vs V1</h2>
@@ -2023,35 +2201,69 @@ function bindEvents() {
 
   // Upload & Demo
   $("btnDemoHero").addEventListener("click", runDemo);
-  $("btnDemoTop").addEventListener("click", () => { switchMainView("recommender"); runDemo(); });
+  $("btnDemoTop").addEventListener("click", () => {
+    switchMainView("recommender");
+    runDemo();
+  });
   $("fileInputHero").addEventListener("change", (e) => handleFileUpload(e.target.files[0]));
   $("fileInputTop").addEventListener("change", (e) => handleFileUpload(e.target.files[0]));
 
   const dz = $("dropZone");
-  ["dragenter", "dragover"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add("dragover"); }));
-  ["dragleave", "drop"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove("dragover"); }));
-  dz.addEventListener("drop", (e) => { const f = e.dataTransfer?.files?.[0]; if (f) handleFileUpload(f); });
+  ["dragenter", "dragover"].forEach((ev) =>
+    dz.addEventListener(ev, (e) => {
+      e.preventDefault();
+      dz.classList.add("dragover");
+    })
+  );
+  ["dragleave", "drop"].forEach((ev) =>
+    dz.addEventListener(ev, (e) => {
+      e.preventDefault();
+      dz.classList.remove("dragover");
+    })
+  );
+  dz.addEventListener("drop", (e) => {
+    const f = e.dataTransfer?.files?.[0];
+    if (f) handleFileUpload(f);
+  });
 
   $("btnTogglePaste").addEventListener("click", () => $("pasteBox").classList.toggle("hidden"));
   $("btnCancelPaste").addEventListener("click", () => $("pasteBox").classList.add("hidden"));
   $("btnSubmitPaste").addEventListener("click", async () => {
-    try { await applyImportedJson(JSON.parse($("pasteInput").value.trim())); }
-    catch (e) { showError("JSON không hợp lệ: " + e.message); }
+    try {
+      await applyImportedJson(JSON.parse($("pasteInput").value.trim()));
+    } catch (e) {
+      showError("JSON không hợp lệ: " + e.message);
+    }
   });
 
   // Recommender Filters
   document.querySelectorAll("#poolTabs .pool-tab").forEach((btn) => {
-    btn.addEventListener("click", () => { state.filters.pool = btn.dataset.pool; syncFilterControlsUI(); runRecommend(false); });
+    btn.addEventListener("click", () => {
+      state.filters.pool = btn.dataset.pool;
+      syncFilterControlsUI();
+      runRecommend(false);
+    });
   });
   document.querySelectorAll("#modeSegmented .seg-btn").forEach((btn) => {
-    btn.addEventListener("click", () => { state.filters.mode = btn.dataset.mode; syncFilterControlsUI(); runRecommend(false); });
+    btn.addEventListener("click", () => {
+      state.filters.mode = btn.dataset.mode;
+      syncFilterControlsUI();
+      runRecommend(false);
+    });
   });
-  $("serverSelect").addEventListener("change", (e) => { state.filters.server = e.target.value; runRecommend(false); });
+  $("serverSelect").addEventListener("change", (e) => {
+    state.filters.server = e.target.value;
+    runRecommend(false);
+  });
 
   let lvTimer = null;
   const onLvChange = () => {
     clearTimeout(lvTimer);
-    lvTimer = setTimeout(() => { state.filters.levelMin = $("lvMin").value; state.filters.levelMax = $("lvMax").value; runRecommend(false); }, 350);
+    lvTimer = setTimeout(() => {
+      state.filters.levelMin = $("lvMin").value;
+      state.filters.levelMax = $("lvMax").value;
+      runRecommend(false);
+    }, 350);
   };
   $("lvMin").addEventListener("input", onLvChange);
   $("lvMax").addEventListener("input", onLvChange);
@@ -2059,7 +2271,10 @@ function bindEvents() {
   let searchTimer = null;
   $("searchInput").addEventListener("input", (e) => {
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => { state.filters.search = e.target.value; runRecommend(false); }, 280);
+    searchTimer = setTimeout(() => {
+      state.filters.search = e.target.value;
+      runRecommend(false);
+    }, 280);
   });
 
   document.querySelectorAll("#diffChips .dchip").forEach((btn) => {
@@ -2072,9 +2287,17 @@ function bindEvents() {
     });
   });
 
-  $("chkPositiveOnly").addEventListener("change", (e) => { state.filters.onlyPositiveDelta = e.target.checked; runRecommend(false); });
-  $("btnToggleTagFilter").addEventListener("click", () => $("tagFilterDrawer").classList.toggle("hidden"));
-  $("btnResetFilters").addEventListener("click", () => { resetFiltersState(); runRecommend(false); });
+  $("chkPositiveOnly").addEventListener("change", (e) => {
+    state.filters.onlyPositiveDelta = e.target.checked;
+    runRecommend(false);
+  });
+  $("btnToggleTagFilter").addEventListener("click", () =>
+    $("tagFilterDrawer").classList.toggle("hidden")
+  );
+  $("btnResetFilters").addEventListener("click", () => {
+    resetFiltersState();
+    runRecommend(false);
+  });
   $("btnToggleB50").addEventListener("click", () => $("b50Drawer").classList.toggle("hidden"));
   document.querySelectorAll(".dtab").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -2094,7 +2317,9 @@ function bindEvents() {
   });
   document.querySelectorAll("#rLvPresets .lvp-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll("#rLvPresets .lvp-btn").forEach((b) => b.classList.remove("active"));
+      document
+        .querySelectorAll("#rLvPresets .lvp-btn")
+        .forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       if (btn.id === "btnLvFromB50") {
         const stats = state.lastResponse?.player?.levelStats;
@@ -2102,7 +2327,8 @@ function bindEvents() {
           $("rLvMin").value = Math.max(1, Number((stats.min - 0.3).toFixed(1)));
           $("rLvMax").value = Math.min(15, Number((stats.max + 0.3).toFixed(1)));
         } else {
-          $("rLvMin").value = 12.5; $("rLvMax").value = 13.8;
+          $("rLvMin").value = 12.5;
+          $("rLvMax").value = 13.8;
         }
       } else {
         $("rLvMin").value = btn.dataset.min;
@@ -2121,15 +2347,23 @@ function bindEvents() {
   document.querySelectorAll("#rTypeSeg .seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.roulette.chartType = btn.dataset.rtype;
-      document.querySelectorAll("#rTypeSeg .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      document
+        .querySelectorAll("#rTypeSeg .seg-btn")
+        .forEach((b) => b.classList.toggle("active", b === btn));
     });
   });
   $("btnRToggleTags").addEventListener("click", () => $("rTagDrawer").classList.toggle("hidden"));
   $("btnSpinRoulette").addEventListener("click", () => spinRoulette(false));
   $("btnRerollUnlocked").addEventListener("click", () => spinRoulette(true));
-  $("btnUnlockAll").addEventListener("click", () => { state.roulette.lockedIds.clear(); renderRouletteTracks(); });
+  $("btnUnlockAll").addEventListener("click", () => {
+    state.roulette.lockedIds.clear();
+    renderRouletteTracks();
+  });
   $("btnCopyTracklist").addEventListener("click", () => {
-    const lines = state.roulette.tracks.map((t, i) => `Track ${i + 1}: ${t.title} [${t.type.toUpperCase()} ${diffLabel(t.difficulty)} ${t.internalLevelValue.toFixed(1)}]`);
+    const lines = state.roulette.tracks.map(
+      (t, i) =>
+        `Track ${i + 1}: ${t.title} [${t.type.toUpperCase()} ${diffLabel(t.difficulty)} ${t.internalLevelValue.toFixed(1)}]`
+    );
     copyTextFeedback($("btnCopyTracklist"), lines.join("\n"));
   });
 
@@ -2138,7 +2372,11 @@ function bindEvents() {
   $("btnDanAiSim").addEventListener("click", () => {
     const data = state.dan.currentCourse;
     if (!data) return;
-    state.dan.judges = data.tracks.map((t) => ({ great: t.aiSim.great, good: t.aiSim.good, miss: t.aiSim.miss }));
+    state.dan.judges = data.tracks.map((t) => ({
+      great: t.aiSim.great,
+      good: t.aiSim.good,
+      miss: t.aiSim.miss,
+    }));
     renderDanStage();
   });
   $("btnDanResetSim").addEventListener("click", () => {
@@ -2151,7 +2389,10 @@ function bindEvents() {
     const data = state.dan.currentCourse;
     if (!data) return;
     const header = `[maimai DX Dan] ${data.course.name} | LIFE ${data.course.life} (+${data.course.recovery})`;
-    const lines = data.tracks.map((t, i) => `Track ${i + 1}${t.isBoss ? " (BOSS)" : ""}: ${t.title} [${t.type.toUpperCase()} ${diffLabel(t.difficulty)} ${t.internalLevelValue.toFixed(1)}]`);
+    const lines = data.tracks.map(
+      (t, i) =>
+        `Track ${i + 1}${t.isBoss ? " (BOSS)" : ""}: ${t.title} [${t.type.toUpperCase()} ${diffLabel(t.difficulty)} ${t.internalLevelValue.toFixed(1)}]`
+    );
     copyTextFeedback($("btnDanCopy"), [header, ...lines].join("\n"));
   });
 
@@ -2206,7 +2447,10 @@ function bindEvents() {
     try {
       const parsed = JSON.parse($("segaImportedJson").value.trim());
       if (state.segaModalTarget === "tournamentA" || state.segaModalTarget === "tournamentB") {
-        const slot = state.segaModalTarget === "tournamentA" ? state.tournament.playerA : state.tournament.playerB;
+        const slot =
+          state.segaModalTarget === "tournamentA"
+            ? state.tournament.playerA
+            : state.tournament.playerB;
         slot.b50 = parsed.b50 || parsed;
         slot.history = parsed.allHistory || null;
         slot.label = `Imported · ${slot.b50.length} B50`;
@@ -2246,7 +2490,9 @@ function bindEvents() {
       pa.name = state.segaProfile.playerName;
       $("tNameA").value = pa.name;
     }
-    pa.label = pa.sessionId ? `SEGA Live · ${(pa.history || pa.b50 || []).length} bài` : `B50 · ${(pa.b50 || []).length} chart`;
+    pa.label = pa.sessionId
+      ? `SEGA Live · ${(pa.history || pa.b50 || []).length} bài`
+      : `B50 · ${(pa.b50 || []).length} chart`;
     renderTournamentPlayerCards();
   });
 
@@ -2264,13 +2510,17 @@ function bindEvents() {
   document.querySelectorAll("#tPoolSizeSeg .seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.tournament.poolSize = parseInt(btn.dataset.psize, 10);
-      document.querySelectorAll("#tPoolSizeSeg .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      document
+        .querySelectorAll("#tPoolSizeSeg .seg-btn")
+        .forEach((b) => b.classList.toggle("active", b === btn));
     });
   });
   document.querySelectorAll("#tBestOfSeg .seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.tournament.matchFormat = btn.dataset.format;
-      document.querySelectorAll("#tBestOfSeg .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      document
+        .querySelectorAll("#tBestOfSeg .seg-btn")
+        .forEach((b) => b.classList.toggle("active", b === btn));
     });
   });
   document.querySelectorAll("#tDiffChips .dchip").forEach((btn) => {
@@ -2284,9 +2534,11 @@ function bindEvents() {
   $("btnTCoinFlip").addEventListener("click", () => {
     const pick = Math.random() < 0.5 ? "A" : "B";
     $("tFirstPlayer").value = pick;
-    const name = pick === "A" ? ($("tNameA").value || "Player A") : ($("tNameB").value || "Player B");
+    const name = pick === "A" ? $("tNameA").value || "Player A" : $("tNameB").value || "Player B";
     $("btnTCoinFlip").textContent = `Kết quả: ${name}`;
-    setTimeout(() => { $("btnTCoinFlip").textContent = "Tung đồng xu"; }, 2200);
+    setTimeout(() => {
+      $("btnTCoinFlip").textContent = "Tung đồng xu";
+    }, 2200);
   });
   $("tBlindPool").addEventListener("change", () => renderTournamentDraftAndMatch());
   $("btnGenerateTourney").addEventListener("click", generateTournamentPool);
@@ -2304,7 +2556,9 @@ function bindEvents() {
   document.querySelectorAll("#tScoreRuleSeg .seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.tournament.scoreRule = btn.dataset.srule;
-      document.querySelectorAll("#tScoreRuleSeg .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      document
+        .querySelectorAll("#tScoreRuleSeg .seg-btn")
+        .forEach((b) => b.classList.toggle("active", b === btn));
       const ds = getTournamentDraftState();
       if (ds?.isComplete) renderTournamentMatchBoard(ds.pickedOrdered);
     });
@@ -2314,7 +2568,9 @@ function bindEvents() {
   // ── Skillset Trainer Events ──
   $("btnTrRefresh").addEventListener("click", () => loadTrainerPlan(state.trainer.selectedSkill));
   $("trServer").addEventListener("change", () => loadTrainerPlan(state.trainer.selectedSkill));
-  $("trPreferUnplayed").addEventListener("change", () => loadTrainerPlan(state.trainer.selectedSkill));
+  $("trPreferUnplayed").addEventListener("change", () =>
+    loadTrainerPlan(state.trainer.selectedSkill)
+  );
 
   // Modals
   $("btnModelInfo").addEventListener("click", openModelModal);

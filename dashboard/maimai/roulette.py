@@ -19,8 +19,8 @@ from typing import Any
 import numpy as np
 
 from dashboard.maimai.recommender import (
-    MaimaiRecommenderV2,
     SERVER_B15_VERSIONS,
+    MaimaiRecommenderV2,
     ach_to_rank_label,
     calculate_dx_rating,
 )
@@ -32,6 +32,15 @@ RANDOM_POOL_BLACKLIST_SONG_IDS: set[str] = {
 RANDOM_POOL_BLACKLIST_TITLES: set[str] = {
     "星界ちゃんと可不ちゃんのおつかい合騒曲",
 }
+
+
+def _chart_pool_versions(
+    server: str, versions: dict[str, list[str]]
+) -> tuple[str, set[str]]:
+    """Keep explicit server filters, including 'all', when using the international B15 fallback."""
+    if server not in versions and server == "auto":
+        server = "intl"
+    return server, set(versions.get(server, versions["intl"]))
 
 
 def _is_blacklisted_for_random(c: dict[str, Any]) -> bool:
@@ -193,10 +202,22 @@ DAN_PRESETS_BY_ID = {d["id"]: d for d in DAN_PRESETS}
 
 DAN_THEMES: dict[str, dict[str, Any]] = {
     "any": {"label": "Ngẫu nhiên tổng hợp", "tags": []},
-    "tap_stamina": {"label": "Tap & Stamina (Thể lực)", "tags": ["Tap-heavy", "Stamina", "Scatter", "Dense"]},
-    "slide_umiyuri": {"label": "Slide & Umiyuri (Kỹ thuật)", "tags": ["Umiyuri", "Slide-heavy", "Chain Slide", "Deciphering"]},
-    "trill_burst": {"label": "Trill & Burst (Tốc độ)", "tags": ["Trill", "Burst", "Swipe", "Spinning", "Jacks"]},
-    "break_precision": {"label": "Break & Foundation (Độ chuẩn)", "tags": ["Break Section", "Foundation", "Steady Beat"]},
+    "tap_stamina": {
+        "label": "Tap & Stamina (Thể lực)",
+        "tags": ["Tap-heavy", "Stamina", "Scatter", "Dense"],
+    },
+    "slide_umiyuri": {
+        "label": "Slide & Umiyuri (Kỹ thuật)",
+        "tags": ["Umiyuri", "Slide-heavy", "Chain Slide", "Deciphering"],
+    },
+    "trill_burst": {
+        "label": "Trill & Burst (Tốc độ)",
+        "tags": ["Trill", "Burst", "Swipe", "Spinning", "Jacks"],
+    },
+    "break_precision": {
+        "label": "Break & Foundation (Độ chuẩn)",
+        "tags": ["Break Section", "Foundation", "Steady Beat"],
+    },
     "b15_new": {"label": "B15 New Version Dan", "tags": []},
     "ai_skillset": {"label": "AI Skillset Dan (Theo B50 của bạn)", "tags": []},
 }
@@ -277,7 +298,9 @@ def _get_player_skill_context(rec: MaimaiRecommenderV2, raw_b50: Any):
     return predict_ach, u_skill
 
 
-def _matches_play_status(sheet_id: str, play_status: str, played_map: dict[str, dict[str, Any]]) -> bool:
+def _matches_play_status(
+    sheet_id: str, play_status: str, played_map: dict[str, dict[str, Any]]
+) -> bool:
     info = played_map.get(sheet_id)
     if play_status == "all":
         return True
@@ -310,7 +333,9 @@ def _format_track(
     pred_rating = None
     if predict_ach_fn is not None:
         base = predict_ach_fn(c["internalLevelValue"])
-        pred_ach = round(float(np.clip(base + 0.40 * c["scoreability"], 80.0, 100.85)), 2)
+        pred_ach = round(
+            float(np.clip(base + 0.40 * c["scoreability"], 80.0, 100.85)), 2
+        )
         pred_rating = calculate_dx_rating(pred_ach, c["internalLevelValue"])
 
     return {
@@ -367,11 +392,10 @@ def spin_roulette(
     played_map = build_played_lookup(rec, raw_played=raw_played, raw_b50=raw_b50)
     predict_ach_fn, u_skill = _get_player_skill_context(rec, raw_b50)
 
-    eff_server = server if server in SERVER_B15_VERSIONS else ("intl" if server == "auto" else server)
-    b15_ver_set = set(SERVER_B15_VERSIONS.get(eff_server, SERVER_B15_VERSIONS["intl"]))
+    eff_server, b15_ver_set = _chart_pool_versions(server, SERVER_B15_VERSIONS)
 
-    diff_set = set(d.lower() for d in difficulties) if difficulties else None
-    type_set = set(t.lower() for t in chart_types) if chart_types else None
+    diff_set = {d.lower() for d in difficulties} if difficulties else None
+    type_set = {t.lower() for t in chart_types} if chart_types else None
     inc_tags = set(include_tags) if include_tags else None
     exc_tags = set(exclude_tags) if exclude_tags else None
 
@@ -379,14 +403,21 @@ def spin_roulette(
     locked_tracks: list[dict[str, Any]] = []
     locked_song_ids: set[str] = set()
     locked_sheet_set: set[str] = set()
-    for sid in (locked_sheet_ids or []):
+    for sid in locked_sheet_ids or []:
         cidx = rec.dsht_to_idx.get(sid)
         if cidx is not None and sid not in locked_sheet_set:
             c = rec.charts[cidx]
             locked_sheet_set.add(sid)
             locked_song_ids.add(c["songId"])
             locked_tracks.append(
-                _format_track(c, played_map, b15_ver_set, predict_ach_fn, locked=True, slot=len(locked_tracks) + 1)
+                _format_track(
+                    c,
+                    played_map,
+                    b15_ver_set,
+                    predict_ach_fn,
+                    locked=True,
+                    slot=len(locked_tracks) + 1,
+                )
             )
 
     # Filter candidate pool
@@ -476,7 +507,14 @@ def spin_roulette(
     final_tracks = list(locked_tracks)
     for c in picked:
         final_tracks.append(
-            _format_track(c, played_map, b15_ver_set, predict_ach_fn, locked=False, slot=len(final_tracks) + 1)
+            _format_track(
+                c,
+                played_map,
+                b15_ver_set,
+                predict_ach_fn,
+                locked=False,
+                slot=len(final_tracks) + 1,
+            )
         )
 
     return {
@@ -503,9 +541,9 @@ def _estimate_dan_run_for_track(
     # 99.0%   -> ~4.5% greats, ~0.8% goods, ~0.4% misses
     # 97.0%   -> ~8% greats, ~2% goods, ~1.2% misses
     deficit = max(0.0, 100.7 - ach)
-    est_miss = int(round(total_notes * min(0.08, 0.0022 * (deficit ** 1.35))))
-    est_good = int(round(total_notes * min(0.10, 0.0040 * (deficit ** 1.25))))
-    est_great = int(round(total_notes * min(0.22, 0.008 + 0.015 * deficit)))
+    est_miss = round(total_notes * min(0.08, 0.0022 * (deficit**1.35)))
+    est_good = round(total_notes * min(0.10, 0.0040 * (deficit**1.25)))
+    est_great = round(total_notes * min(0.22, 0.008 + 0.015 * deficit))
     life_loss = (
         est_great * damage["great"]
         + est_good * damage["good"]
@@ -538,15 +576,17 @@ def generate_dan_course(
     played_map = build_played_lookup(rec, raw_played=raw_played, raw_b50=raw_b50)
     predict_ach_fn, u_skill = _get_player_skill_context(rec, raw_b50)
 
-    eff_server = server if server in SERVER_B15_VERSIONS else ("intl" if server == "auto" else server)
-    b15_ver_set = set(SERVER_B15_VERSIONS.get(eff_server, SERVER_B15_VERSIONS["intl"]))
+    eff_server, b15_ver_set = _chart_pool_versions(server, SERVER_B15_VERSIONS)
 
     if preset_id == "custom":
         lo = min(custom_lv_start, custom_lv_end)
         hi = max(custom_lv_start, custom_lv_end)
         span = hi - lo
         track_levels = [
-            (round(lo + span * (i / 4.0), 1), round(lo + span * ((i + 1) / 4.0) + 0.15, 1))
+            (
+                round(lo + span * (i / 4.0), 1),
+                round(lo + span * ((i + 1) / 4.0) + 0.15, 1),
+            )
             for i in range(4)
         ]
         dmg_map = {
@@ -554,7 +594,7 @@ def generate_dan_course(
             "standard": {"great": 1, "good": 2, "miss": 5},
             "strict": {"great": 1, "good": 3, "miss": 5},
         }
-        preset = {
+        preset: dict[str, Any] = {
             "id": "custom",
             "name": f"Custom Dan (Lv {lo:.1f} → {hi:.1f})",
             "tier": "custom",
@@ -586,7 +626,11 @@ def generate_dan_course(
                     continue
                 if c["songId"] in used_songs:
                     continue
-                if eff_server != "all" and c["serverIds"] and eff_server not in c["serverIds"]:
+                if (
+                    eff_server != "all"
+                    and c["serverIds"]
+                    and eff_server not in c["serverIds"]
+                ):
                     continue
                 if c["difficulty"] not in diff_set:
                     continue
@@ -601,14 +645,18 @@ def generate_dan_course(
 
             # Soft-prefer theme tags if theme has tags (fall back to all cands if none match)
             if theme_tags:
-                tagged_cands = [c for c in cands if theme_tags.intersection(set(c["tags"]))]
+                tagged_cands = [
+                    c for c in cands if theme_tags.intersection(set(c["tags"]))
+                ]
                 if len(tagged_cands) >= 2:
                     cands = tagged_cands
 
             if cands:
                 if theme == "ai_skillset" and u_skill is not None:
                     c_idxs = np.array([c["idx"] for c in cands], dtype=np.int32)
-                    sims = np.clip((rec.F_skill[c_idxs] @ u_skill).astype(np.float64), 0.0, 1.0)
+                    sims = np.clip(
+                        (rec.F_skill[c_idxs] @ u_skill).astype(np.float64), 0.0, 1.0
+                    )
                     w = np.exp(3.5 * sims)
                     w /= w.sum()
                     chosen = cands[int(np.random.choice(len(cands), p=w))]
@@ -618,10 +666,19 @@ def generate_dan_course(
 
         if chosen is not None:
             used_songs.add(chosen["songId"])
-            t_obj = _format_track(chosen, played_map, b15_ver_set, predict_ach_fn, locked=False, slot=slot_i)
+            t_obj = _format_track(
+                chosen,
+                played_map,
+                b15_ver_set,
+                predict_ach_fn,
+                locked=False,
+                slot=slot_i,
+            )
             t_obj["isBoss"] = slot_i == 4
             t_obj["targetLevelBand"] = [lv_lo, lv_hi]
-            t_obj["aiSim"] = _estimate_dan_run_for_track(chosen, t_obj["predictedAch"], preset["damage"])
+            t_obj["aiSim"] = _estimate_dan_run_for_track(
+                chosen, t_obj["predictedAch"], preset["damage"]
+            )
             tracks.append(t_obj)
 
     # Compute AI simulated full course clear status

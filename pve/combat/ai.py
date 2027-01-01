@@ -57,7 +57,11 @@ def _mythic_param(
 def _infer_is_enemy(unit: Combatant) -> bool:
     return bool(
         unit.is_boss
-        or (unit.school_id is None and not unit.effect_codes and not unit.engraving_codes)
+        or (
+            unit.school_id is None
+            and not unit.effect_codes
+            and not unit.engraving_codes
+        )
     )
 
 
@@ -104,10 +108,8 @@ def _effective_spd(
 
     flat_down = unit.spd_down_flat if unit.spd_down_turns > 0 else 0
     pct_down = unit.spd_down_pct if unit.spd_down_turns > 0 else 0.0
-    if extra_spd_down_flat > flat_down:
-        flat_down = extra_spd_down_flat
-    if extra_spd_down_pct > pct_down:
-        pct_down = extra_spd_down_pct
+    flat_down = max(flat_down, extra_spd_down_flat)
+    pct_down = max(pct_down, extra_spd_down_pct)
     if flat_down > 0:
         spd -= float(flat_down)
     if pct_down > 0:
@@ -115,16 +117,26 @@ def _effective_spd(
     return max(20.0, spd)
 
 
-def _effective_player_atk(player: Combatant, *, extra_atk_up: float = 0.0, extra_stacks: int = 0) -> float:
+def _effective_player_atk(
+    player: Combatant, *, extra_atk_up: float = 0.0, extra_stacks: int = 0
+) -> float:
     stack_bonus = 0.0
     if player.school_id in ("vo_phu", "binh_gia"):
         stack_bonus = min(5, player.stacks + extra_stacks) * 0.03
     atk_up = max(player.atk_up_val if player.atk_up_turns > 0 else 0.0, extra_atk_up)
     blood_bonus = 0.0
-    if "unique_huyet_ma_dao" in player.effect_codes and player.cur_hp < player.max_hp * 0.50:
+    if (
+        "unique_huyet_ma_dao" in player.effect_codes
+        and player.cur_hp < player.max_hp * 0.50
+    ):
         blood_bonus = 0.25
     atk_down = player.atk_down_val if player.atk_down_turns > 0 else 0.0
-    return max(1.0, float(player.atk) * (1.0 + atk_up + stack_bonus + blood_bonus) * (1.0 - atk_down))
+    return max(
+        1.0,
+        float(player.atk)
+        * (1.0 + atk_up + stack_bonus + blood_bonus)
+        * (1.0 - atk_down),
+    )
 
 
 def _effective_unit_def(
@@ -155,10 +167,14 @@ def _effective_unit_def(
         mcfg = unit.mechanic_data.get("cfg") or {}
         d *= 1.0 + lava_stacks * float(mcfg.get("def_per_crit_pct", 0.05))
 
-    def_down = max(unit.def_down_val if unit.def_down_turns > 0 else 0.0, extra_def_down)
+    def_down = max(
+        unit.def_down_val if unit.def_down_turns > 0 else 0.0, extra_def_down
+    )
     if opponent and "unique_thanh_nhan_gioi_xich" in opponent.effect_codes:
         debuffs = min(5, _count_debuffs(unit) + extra_debuffs)
-        per_debuff = _mythic_param(opponent, "thanh_nhan_gioi_xich", "def_down_per_debuff", 0.04, 0.008)
+        per_debuff = _mythic_param(
+            opponent, "thanh_nhan_gioi_xich", "def_down_per_debuff", 0.04, 0.008
+        )
         def_down += per_debuff * debuffs
 
     d *= max(0.0, 1.0 - min(0.90, def_down))
@@ -187,14 +203,27 @@ def _estimate_hit_damage(
     defender_extra_def_mult: float = 1.0,
     defender_extra_dr: float = 0.0,
 ) -> float:
-    att_enemy = _infer_is_enemy(attacker) if attacker_is_enemy is None else bool(attacker_is_enemy)
-    def_enemy = _infer_is_enemy(defender) if defender_is_enemy is None else bool(defender_is_enemy)
+    att_enemy = (
+        _infer_is_enemy(attacker)
+        if attacker_is_enemy is None
+        else bool(attacker_is_enemy)
+    )
+    def_enemy = (
+        _infer_is_enemy(defender)
+        if defender_is_enemy is None
+        else bool(defender_is_enemy)
+    )
 
-    if attacker.school_id is not None or (not attacker.is_boss and attacker.effect_codes):
+    if attacker.school_id is not None or (
+        not attacker.is_boss and attacker.effect_codes
+    ):
         eff_atk = _effective_player_atk(attacker, extra_atk_up=extra_atk_up)
     else:
         atk_up = attacker.atk_up_val if attacker.atk_up_turns > 0 else 0.0
-        atk_down = max(attacker.atk_down_val if attacker.atk_down_turns > 0 else 0.0, enemy_extra_atk_down)
+        atk_down = max(
+            attacker.atk_down_val if attacker.atk_down_turns > 0 else 0.0,
+            enemy_extra_atk_down,
+        )
         eff_atk = max(1.0, float(attacker.atk) * (1.0 + atk_up) * (1.0 - atk_down))
 
     eff_crit = float(attacker.crit)
@@ -235,7 +264,9 @@ def _estimate_hit_damage(
     boss_mult = (1.0 + float(attacker.boss_dmg)) if defender.is_boss else 1.0
 
     dr_total = float(defender.dr)
-    eff_dr_buff = max(defender.dr_buff_val if defender.dr_buff_turns > 0 else 0.0, defender_extra_dr)
+    eff_dr_buff = max(
+        defender.dr_buff_val if defender.dr_buff_turns > 0 else 0.0, defender_extra_dr
+    )
     if eff_dr_buff > 0:
         dr_total = min(0.85, 1.0 - (1.0 - dr_total) * (1.0 - eff_dr_buff))
     if defender.opening_dr_turns > 0:
@@ -245,7 +276,15 @@ def _estimate_hit_damage(
         if bat_khuat > 0 and defender.cur_hp < defender.max_hp * 0.40:
             dr_total = min(0.85, 1.0 - (1.0 - dr_total) * (1.0 - min(0.75, bat_khuat)))
 
-    dmg = eff_atk * float(mult) * (1.0 - mitigation) * crit_mult * variance * boss_mult * (1.0 - dr_total)
+    dmg = (
+        eff_atk
+        * float(mult)
+        * (1.0 - mitigation)
+        * crit_mult
+        * variance
+        * boss_mult
+        * (1.0 - dr_total)
+    )
 
     if is_skill and attacker.skill_dmg_pct > 0:
         dmg *= 1.0 + attacker.skill_dmg_pct
@@ -259,7 +298,9 @@ def _estimate_hit_damage(
             amp += float(mcfg.get("p3_dmg_taken_amp", 0.20))
     if "set_viem_ma_4" in attacker.effect_codes and _is_burning(defender):
         amp += 0.15
-    if "unique_liep_sat_quan" in attacker.effect_codes and defender.below_hp_fraction(0.30):
+    if "unique_liep_sat_quan" in attacker.effect_codes and defender.below_hp_fraction(
+        0.30
+    ):
         amp += 0.20
     if "unique_xuan_thu_gioi_xich" in attacker.effect_codes:
         amp += 0.10 * _count_debuffs(defender)
@@ -369,7 +410,11 @@ def _passive_followup_damage(
     alive_puppets = [pup for pup in p.puppets if pup.cur_hp > 0]
     khoi_mult = 1.0 + _engraving_pct(p, "lv_khoi_linh", 22.5)
     has_van_co = "unique_van_co_khoi_ti" in p.effect_codes
-    van_co_atk = _mythic_param(p, "van_co_khoi_ti", "puppet_atk_bonus", 0.0, 0.05) if has_van_co else 0.0
+    van_co_atk = (
+        _mythic_param(p, "van_co_khoi_ti", "puppet_atk_bonus", 0.0, 0.05)
+        if has_van_co
+        else 0.0
+    )
 
     if revived_mac_puppet and not alive_puppets:
         has_xao_thu = "unique_xao_thu_khoi_ti" in p.effect_codes
@@ -408,9 +453,10 @@ def _passive_followup_damage(
             ocfg = gd.offhands["khoi_loi_ti"]["skill"]
             has_xao_thu = "unique_xao_thu_khoi_ti" in p.effect_codes
             extra_atk = (
-                (float(gd.uniques["xao_thu_khoi_ti"]["puppet_atk_bonus"]) if has_xao_thu else 0.0)
-                + van_co_atk
-            )
+                float(gd.uniques["xao_thu_khoi_ti"]["puppet_atk_bonus"])
+                if has_xao_thu
+                else 0.0
+            ) + van_co_atk
             pup_pen = 0.0 if has_xao_thu else -p.pen
             total += _estimate_hit_damage(
                 p,
@@ -426,7 +472,11 @@ def _passive_followup_damage(
                 defender_is_enemy=True,
             )
 
-    if "unique_khai_thien_dao" in p.effect_codes and state.player_turn > 0 and state.player_turn % 5 == 0:
+    if (
+        "unique_khai_thien_dao" in p.effect_codes
+        and state.player_turn > 0
+        and state.player_turn % 5 == 0
+    ):
         kt_mult = _mythic_param(p, "khai_thien_dao", "strike_mult", 4.00, 0.25)
         total += _estimate_hit_damage(
             p,
@@ -457,7 +507,9 @@ def _estimate_player_action_offense(
     p = state.player
     b = state.enemy
 
-    force_first_crit = (p.first_attack and p.school_id == "kiem_tu") or p.guaranteed_crit_next
+    force_first_crit = (
+        p.first_attack and p.school_id == "kiem_tu"
+    ) or p.guaranteed_crit_next
     direct = 0.0
     hits_n = 0
     ki_boosted = False
@@ -495,7 +547,9 @@ def _estimate_player_action_offense(
             )
             hits_n += 1
         if "unique_hu_vo_song_kiem" in p.effect_codes:
-            second_mult = _mythic_param(p, "hu_vo_song_kiem", "second_hit_mult", 0.50, 0.06)
+            second_mult = _mythic_param(
+                p, "hu_vo_song_kiem", "second_hit_mult", 0.50, 0.06
+            )
             direct += _estimate_hit_damage(
                 p,
                 b,
@@ -524,11 +578,13 @@ def _estimate_player_action_offense(
             )
             hits_n += 1
 
-    elif action == "weapon_skill":
+    elif action == "weapon_skill" and p.weapon_id is not None:
         s_cfg = gd.weapons[p.weapon_id]["skill"]
         hits = [float(x) for x in s_cfg["hits"]]
         pen = float(s_cfg.get("pen", 0.0))
-        fifth_shot = ("unique_thien_co_no" in p.effect_codes) and (p.weapon_id == "co_quan_no")
+        fifth_shot = ("unique_thien_co_no" in p.effect_codes) and (
+            p.weapon_id == "co_quan_no"
+        )
         for idx, mult in enumerate(hits):
             fc = (idx == 0 and force_first_crit) or (idx == 4 and fifth_shot)
             h_pen = max(pen, 0.50) if (idx == 4 and fifth_shot) else pen
@@ -555,7 +611,12 @@ def _estimate_player_action_offense(
             if b.is_boss:
                 bonus_raw = min(bonus_raw, _effective_player_atk(p) * max_atk_cap)
             if bonus_raw > 0:
-                direct += max(1.0, float(math.floor(bonus_raw) if conservative_min else round(bonus_raw)))
+                direct += max(
+                    1.0,
+                    float(
+                        math.floor(bonus_raw) if conservative_min else round(bonus_raw)
+                    ),
+                )
 
     elif action == "signature":
         if p.school_id == "kiem_tu":
@@ -642,7 +703,7 @@ def _estimate_player_action_offense(
         elif p.school_id == "mac_gia":
             revived_mac = True
 
-    elif action == "offhand_skill":
+    elif action == "offhand_skill" and p.offhand_id is not None:
         s_cfg = gd.offhands[p.offhand_id]["skill"]
         stype = str(s_cfg["type"])
         if stype in ("dmg", "stun", "debuff"):
@@ -711,7 +772,11 @@ def _estimate_incoming_hp_loss(
 
     # Thánh Nhân Giới Xích gây Câm Lặng 1 lượt ở cuối mỗi lượt thứ 5 của người chơi
     silenced_turns = b.silenced_turns
-    if "unique_thanh_nhan_gioi_xich" in p.effect_codes and state.player_turn > 0 and state.player_turn % 5 == 0:
+    if (
+        "unique_thanh_nhan_gioi_xich" in p.effect_codes
+        and state.player_turn > 0
+        and state.player_turn % 5 == 0
+    ):
         silenced_turns = max(silenced_turns, 1)
 
     sim_shield = max(p.shield, int(extra_shield))
@@ -721,7 +786,11 @@ def _estimate_incoming_hp_loss(
     if alive_pups:
         lead = alive_pups[0]
         pup_hp = int(lead.cur_hp)
-        pup_share = float(lead.fort_share) if (puppet_fort or lead.fort_turns > 0) else float(lead.share)
+        pup_share = (
+            float(lead.fort_share)
+            if (puppet_fort or lead.fort_turns > 0)
+            else float(lead.share)
+        )
     elif revive_mac_puppet:
         khoi_mult = 1.0 + _engraving_pct(p, "lv_khoi_linh", 22.5)
         pup_max = max(1, round(p.max_hp * 0.40 * khoi_mult))
@@ -749,15 +818,24 @@ def _estimate_incoming_hp_loss(
         return d
 
     enemy_hp_sim = float(b.cur_hp)
-    enemy_dot_per_turn = enemy_dot_damage(sum(d.damage for d in b.dots if d.turns > 0), state.abyss_affixes)
+    enemy_dot_per_turn = enemy_dot_damage(
+        sum(d.damage for d in b.dots if d.turns > 0), state.abyss_affixes
+    )
     hp_loss_enemy = 0.0
     raw_direct_total = 0.0
     has_charge = False
     sim_act_no = int(b.actions_taken)
-    sim_bomb_timer = int(b.mechanic_data.get("bomb_timer", 0)) if not boss_bomb_disarmed else 0
+    sim_bomb_timer = (
+        int(b.mechanic_data.get("bomb_timer", 0)) if not boss_bomb_disarmed else 0
+    )
     sim_shield_timer = (
         int(b.mechanic_data.get("shield_timer", 0))
-        if (b.mechanic_code == "viem_thuan" and b.mechanic_data.get("shield_active") and b.shield > 0 and not boss_shield_broken)
+        if (
+            b.mechanic_code == "viem_thuan"
+            and b.mechanic_data.get("shield_active")
+            and b.shield > 0
+            and not boss_shield_broken
+        )
         else 0
     )
 
@@ -778,17 +856,28 @@ def _estimate_incoming_hp_loss(
             sim_bomb_timer -= 1
             if sim_bomb_timer == 0:
                 mcfg = b.mechanic_data.get("cfg") or {}
-                exp_d = max(1.0, round(p.max_hp * float(mcfg.get("explode_player_hp_pct", 0.30))))
+                exp_d = max(
+                    1.0,
+                    round(p.max_hp * float(mcfg.get("explode_player_hp_pct", 0.30))),
+                )
                 hp_loss_enemy += _absorb(exp_d, can_guard=True)
 
         if b.mechanic_code == "viem_thuan" and not was_sil and sim_shield_timer > 0:
             sim_shield_timer -= 1
             if sim_shield_timer == 0:
                 mcfg = b.mechanic_data.get("cfg") or {}
-                exp_d = max(1.0, round(p.max_hp * float(mcfg.get("explode_player_hp_pct", 0.60))))
+                exp_d = max(
+                    1.0,
+                    round(p.max_hp * float(mcfg.get("explode_player_hp_pct", 0.60))),
+                )
                 hp_loss_enemy += _absorb(exp_d, can_guard=True)
 
-        is_charge = b.is_boss and (not was_sil) and (sim_act_no > 0) and (sim_act_no % charge_every == 0)
+        is_charge = (
+            b.is_boss
+            and (not was_sil)
+            and (sim_act_no > 0)
+            and (sim_act_no % charge_every == 0)
+        )
         if is_charge:
             has_charge = True
         mult = float(gd.bosses_cfg["charge_mult"]) if is_charge else 1.0
@@ -796,7 +885,11 @@ def _estimate_incoming_hp_loss(
             if state.player_turn >= int(gd.bosses_cfg["default_enrage_turn"]):
                 mult *= float(gd.bosses_cfg["enrage_atk_mult"])
             else:
-                mult *= float(b.mechanic_data.get("enrage_atk_mult", gd.bosses_cfg["enrage_atk_mult"]))
+                mult *= float(
+                    b.mechanic_data.get(
+                        "enrage_atk_mult", gd.bosses_cfg["enrage_atk_mult"]
+                    )
+                )
 
         if b.mechanic_code == "lang_hong":
             mcfg = b.mechanic_data.get("cfg") or {}
@@ -833,35 +926,57 @@ def _estimate_incoming_hp_loss(
             if extra_heads > 0:
                 mcfg = b.mechanic_data.get("cfg") or {}
                 h_mult = float(mcfg.get("extra_head_mult", 0.30))
-                sub_raw = _estimate_hit_damage(
-                    b,
-                    p,
-                    h_mult,
-                    abyss_affixes=state.abyss_affixes,
-                    attacker_is_enemy=True,
-                    defender_is_enemy=False,
-                    enemy_extra_atk_down=enemy_extra_atk_down,
-                    defender_extra_def_mult=extra_def_mult,
-                    defender_extra_dr=extra_dr,
-                ) * safety_mult
+                sub_raw = (
+                    _estimate_hit_damage(
+                        b,
+                        p,
+                        h_mult,
+                        abyss_affixes=state.abyss_affixes,
+                        attacker_is_enemy=True,
+                        defender_is_enemy=False,
+                        enemy_extra_atk_down=enemy_extra_atk_down,
+                        defender_extra_def_mult=extra_def_mult,
+                        defender_extra_dr=extra_dr,
+                    )
+                    * safety_mult
+                )
                 for _h in range(extra_heads):
                     raw_direct_total += sub_raw
                     hp_loss_enemy += _absorb(sub_raw, can_guard=True)
 
     # Thiên Kiếp Lôi Kiếp cuối lượt 3, 6, 9, ...
-    if "loi_kiep" in state.abyss_affixes and state.player_turn > 0 and state.player_turn % 3 == 0:
-        hp_loss_enemy += _absorb(max(1.0, round(p.max_hp * affix_value("loi_kiep", "hp_pct") / 100)), can_guard=True)
+    if (
+        "loi_kiep" in state.abyss_affixes
+        and state.player_turn > 0
+        and state.player_turn % 3 == 0
+    ):
+        hp_loss_enemy += _absorb(
+            max(1.0, round(p.max_hp * affix_value("loi_kiep", "hp_pct") / 100)),
+            can_guard=True,
+        )
 
     # Đầu lượt kế của ta: hồi máu -> Độc/Bỏng (chạy theo thứ tự đó)
-    next_dots = 0.0 if clear_player_dots else float(sum(d.damage for d in p.dots if d.turns > 0))
-    regen_pct = p.regen + (0.02 if p.school_id == "nho_gia" else 0.0) + (0.03 if "set_thu_linh_4" in p.effect_codes else 0.0)
+    next_dots = (
+        0.0
+        if clear_player_dots
+        else float(sum(d.damage for d in p.dots if d.turns > 0))
+    )
+    regen_pct = (
+        p.regen
+        + (0.02 if p.school_id == "nho_gia" else 0.0)
+        + (0.03 if "set_thu_linh_4" in p.effect_codes else 0.0)
+    )
     lv_hoi = _engraving_pct(p, "lv_linh_van_hoi", 6.0)
     if lv_hoi > 0 and ((state.player_turn + 1) % 3 == 0):
         regen_pct += lv_hoi
     next_heal_mult = 1.0 if clear_player_dots else (0.5 if _is_burning(p) else 1.0)
     if "huyet_kho" in state.abyss_affixes:
         next_heal_mult *= 1 - affix_value("huyet_kho", "reduction") / 100
-    next_regen = 0.0 if (p.no_heal_turns > 1 or regen_pct <= 0) else (p.max_hp * regen_pct * next_heal_mult)
+    next_regen = (
+        0.0
+        if (p.no_heal_turns > 1 or regen_pct <= 0)
+        else (p.max_hp * regen_pct * next_heal_mult)
+    )
 
     loss_after_dots = max(0.0, hp_loss_enemy - next_regen + next_dots)
     peak_loss = max(hp_loss_enemy, loss_after_dots)
@@ -944,9 +1059,15 @@ def choose_ai_action(
     p = state.player
     b = state.enemy
 
-    off_cfg = gd.offhands.get(p.offhand_id) if (p.offhand_id and not p.two_handed) else None
+    off_cfg = (
+        gd.offhands.get(p.offhand_id) if (p.offhand_id and not p.two_handed) else None
+    )
     off_type = str(off_cfg["skill"]["type"]) if off_cfg else None
-    w_cfg = gd.weapons.get(p.weapon_id) if (p.weapon_id and p.weapon_id in gd.weapons) else None
+    w_cfg = (
+        gd.weapons.get(p.weapon_id)
+        if (p.weapon_id and p.weapon_id in gd.weapons)
+        else None
+    )
     w_skill = w_cfg["skill"] if w_cfg else None
 
     weapon_ready = w_cfg is not None and p.weapon_cd == 0
@@ -990,11 +1111,15 @@ def choose_ai_action(
     # Cache ước lượng sát thương trong cùng 1 lượt để giảm tính toán lặp lại
     offense_cache: dict[tuple[str, str | None, bool], tuple[float, float, int]] = {}
 
-    def _offense(act: str, param: str | None = None, *, conservative_min: bool = False) -> tuple[float, float, int]:
+    def _offense(
+        act: str, param: str | None = None, *, conservative_min: bool = False
+    ) -> tuple[float, float, int]:
         key = (act, param, conservative_min)
         val = offense_cache.get(key)
         if val is None:
-            val = _estimate_player_action_offense(state, act, param, conservative_min=conservative_min)
+            val = _estimate_player_action_offense(
+                state, act, param, conservative_min=conservative_min
+            )
             offense_cache[key] = val
         return val
 
@@ -1007,13 +1132,23 @@ def choose_ai_action(
             min_dir, min_tot, hits_n = _offense(act, param, conservative_min=True)
             if min_tot >= enemy_eff_hp:
                 # Kiểm tra an toàn phản đòn: nếu đánh nhiều hit mà hit đầu bị phản chết thì không an toàn
-                ref_loss = _estimate_reflect_self_loss(state, min_dir, is_basic=(act == "basic"))
+                ref_loss = _estimate_reflect_self_loss(
+                    state, min_dir, is_basic=(act == "basic")
+                )
                 if hits_n > 1 and ref_loss >= p.cur_hp:
                     continue
                 if min_dir < enemy_eff_hp and ref_loss >= p.cur_hp:
                     continue
                 # Ưu tiên đánh thường hoặc kỹ năng không tốn tài nguyên lớn, ít tự hại nhất
-                prio = 0 if act == "basic" else (1 if act == "offhand_skill" else (2 if act == "weapon_skill" else 3))
+                prio = (
+                    0
+                    if act == "basic"
+                    else (
+                        1
+                        if act == "offhand_skill"
+                        else (2 if act == "weapon_skill" else 3)
+                    )
+                )
                 lethal_options.append((prio, ref_loss, act, param))
         if lethal_options:
             lethal_options.sort(key=lambda x: (x[1] >= p.cur_hp, x[0], x[1]))
@@ -1037,8 +1172,18 @@ def choose_ai_action(
         and bool(b.mechanic_data.get("shield_active"))
         and b.shield > 0
     )
-    bomb_armed = b.mechanic_code == "thuoc_no_hen_gio" and int(b.mechanic_data.get("bomb_timer", 0)) > 0
-    dps_race = viem_shield_up or bomb_armed or (state.mode in ("boss", "abyss") and state.player_turn >= state.max_player_turns - 4)
+    bomb_armed = (
+        b.mechanic_code == "thuoc_no_hen_gio"
+        and int(b.mechanic_data.get("bomb_timer", 0)) > 0
+    )
+    dps_race = (
+        viem_shield_up
+        or bomb_armed
+        or (
+            state.mode in ("boss", "abyss")
+            and state.player_turn >= state.max_player_turns - 4
+        )
+    )
 
     # Kiểm tra Lôi Âm Song Chùy: 100% Choáng khi địch có khiên (chưa miễn CC)
     guaranteed_stun_weapon = (
@@ -1051,7 +1196,9 @@ def choose_ai_action(
     # Kiểm tra Thiết Phi Trảo có đẩy lùi hẳn lượt đánh của địch sang sau lượt kế của ta không
     gauge_pull_delays_boss = False
     if weapon_ready and w_skill and w_skill.get("gauge_pull") and enemy_hits >= 1:
-        hits_after_pull, _ = _predict_enemy_actions(state, enemy_gauge_pull=int(w_skill["gauge_pull"]))
+        hits_after_pull, _ = _predict_enemy_actions(
+            state, enemy_gauge_pull=int(w_skill["gauge_pull"])
+        )
         gauge_pull_delays_boss = hits_after_pull < enemy_hits
 
     # =========================================================================
@@ -1063,19 +1210,34 @@ def choose_ai_action(
         )
         safe_to_cleanse = (p.cur_hp - loss_if_cleanse) > 0
         has_bad_debuff = bool(
-            p.dots or p.spd_down_turns > 0 or p.atk_down_turns > 0 or p.def_down_turns > 0 or p.no_heal_turns > 0
+            p.dots
+            or p.spd_down_turns > 0
+            or p.atk_down_turns > 0
+            or p.def_down_turns > 0
+            or p.no_heal_turns > 0
         )
         # Bị Bỏng (giảm 50% hồi máu) hoặc Cấm hồi máu mà sắp cần hồi -> giải ngay trước khi uống đan!
-        if safe_to_cleanse and (is_burning or p.no_heal_turns > 0) and (hp_ratio < 0.65 or p.no_heal_turns > 0):
-            return "offhand_skill", None
-        # Bị hiệu ứng xấu nặng (nhiều tầng độc, giảm Tốc/Công/Thủ) hoặc sắp ăn đòn khống chế của Boss
-        if safe_to_cleanse and (
-            has_bad_debuff
-            or (enemy_hits >= 1 and p.cc_immune_turns == 0 and _next_boss_action_can_cc(state))
+        if (
+            safe_to_cleanse
+            and (is_burning or p.no_heal_turns > 0)
+            and (hp_ratio < 0.65 or p.no_heal_turns > 0)
         ):
-            # Tránh lãng phí Như Ý đúng lúc Boss Tụ Lực gây sát thương chí mạng
-            if not (has_charge_now and loss_if_cleanse >= p.cur_hp * 0.85):
-                return "offhand_skill", None
+            return "offhand_skill", None
+        # Bị hiệu ứng xấu nặng (nhiều tầng độc, giảm Tốc/Công/Thủ) hoặc sắp ăn đòn khống chế của Boss;
+        # tránh lãng phí Như Ý đúng lúc Boss Tụ Lực gây sát thương chí mạng
+        if (
+            safe_to_cleanse
+            and (
+                has_bad_debuff
+                or (
+                    enemy_hits >= 1
+                    and p.cc_immune_turns == 0
+                    and _next_boss_action_can_cc(state)
+                )
+            )
+            and not (has_charge_now and loss_if_cleanse >= p.cur_hp * 0.85)
+        ):
+            return "offhand_skill", None
 
     # =========================================================================
     # (2) PHÒNG THỦ & HỒI PHỤC SINH TỒN (Hồi Huyết Đan + Đại Hoàn Đan + Kỹ năng phòng thủ)
@@ -1111,19 +1273,41 @@ def choose_ai_action(
             el, _, _ = _estimate_incoming_hp_loss(state, hits_st, safety_mult=1.0)
             w_dir, _, _ = _offense("weapon_skill", None)
             ref_l = _estimate_reflect_self_loss(state, w_dir)
-            _push("weapon_skill", None, p.cur_hp - wl - ref_l, p.cur_hp - el - ref_l, kind="free_offense", bonus=300.0)
+            _push(
+                "weapon_skill",
+                None,
+                p.cur_hp - wl - ref_l,
+                p.cur_hp - el - ref_l,
+                kind="free_offense",
+                bonus=300.0,
+            )
 
         if gauge_pull_delays_boss and w_skill:
-            hits_pl, _ = _predict_enemy_actions(state, enemy_gauge_pull=int(w_skill["gauge_pull"]))
+            hits_pl, _ = _predict_enemy_actions(
+                state, enemy_gauge_pull=int(w_skill["gauge_pull"])
+            )
             wl, _, _ = _estimate_incoming_hp_loss(state, hits_pl, safety_mult=1.08)
             el, _, _ = _estimate_incoming_hp_loss(state, hits_pl, safety_mult=1.0)
             w_dir, _, _ = _offense("weapon_skill", None)
             ref_l = _estimate_reflect_self_loss(state, w_dir)
-            _push("weapon_skill", None, p.cur_hp - wl - ref_l, p.cur_hp - el - ref_l, kind="free_offense", bonus=260.0)
+            _push(
+                "weapon_skill",
+                None,
+                p.cur_hp - wl - ref_l,
+                p.cur_hp - el - ref_l,
+                kind="free_offense",
+                bonus=260.0,
+            )
 
         # 2.2. Binh Khí Kỹ vừa đánh vừa hồi máu / giảm Công địch (Đại Đao, Cổ Cầm, Trường Côn, Giới Xích)
-        if weapon_ready and w_skill and (
-            w_skill.get("heal_dmg_pct") or w_skill.get("heal_hp_pct") or w_skill.get("atk_down")
+        if (
+            weapon_ready
+            and w_skill
+            and (
+                w_skill.get("heal_dmg_pct")
+                or w_skill.get("heal_hp_pct")
+                or w_skill.get("atk_down")
+            )
         ):
             w_dir, _, _ = _offense("weapon_skill", None)
             ref_l = _estimate_reflect_self_loss(state, w_dir)
@@ -1134,23 +1318,64 @@ def choose_ai_action(
                 if w_skill.get("heal_hp_pct"):
                     heal_w += p.max_hp * float(w_skill["heal_hp_pct"]) * heal_mult
             atk_dn = float(w_skill.get("atk_down", 0.0))
-            wl, _, _ = _estimate_incoming_hp_loss(state, enemy_hits, enemy_extra_atk_down=atk_dn, safety_mult=1.08)
-            el, _, _ = _estimate_incoming_hp_loss(state, enemy_hits, enemy_extra_atk_down=atk_dn, safety_mult=1.0)
+            wl, _, _ = _estimate_incoming_hp_loss(
+                state, enemy_hits, enemy_extra_atk_down=atk_dn, safety_mult=1.08
+            )
+            el, _, _ = _estimate_incoming_hp_loss(
+                state, enemy_hits, enemy_extra_atk_down=atk_dn, safety_mult=1.0
+            )
             hp_post_heal = min(float(p.max_hp), p.cur_hp + heal_w - ref_l)
-            _push("weapon_skill", None, hp_post_heal - wl, hp_post_heal - el, kind="free_offense", bonus=180.0)
+            _push(
+                "weapon_skill",
+                None,
+                hp_post_heal - wl,
+                hp_post_heal - el,
+                kind="free_offense",
+                bonus=180.0,
+            )
 
         # 2.3. Kỹ năng phòng thủ miễn phí (Thần Thông / Phụ Khí)
         if p.school_id == "binh_gia" and p.sig_cd == 0:
             sh = max(1, round(p.max_hp * 0.30))
-            wl, _, _ = _estimate_incoming_hp_loss(state, enemy_hits, extra_shield=sh, extra_def_mult=1.20, safety_mult=1.08)
-            el, _, _ = _estimate_incoming_hp_loss(state, enemy_hits, extra_shield=sh, extra_def_mult=1.20, safety_mult=1.0)
-            _push("signature", None, p.cur_hp - wl, p.cur_hp - el, kind="free_def", bonus=140.0)
+            wl, _, _ = _estimate_incoming_hp_loss(
+                state,
+                enemy_hits,
+                extra_shield=sh,
+                extra_def_mult=1.20,
+                safety_mult=1.08,
+            )
+            el, _, _ = _estimate_incoming_hp_loss(
+                state, enemy_hits, extra_shield=sh, extra_def_mult=1.20, safety_mult=1.0
+            )
+            _push(
+                "signature",
+                None,
+                p.cur_hp - wl,
+                p.cur_hp - el,
+                kind="free_def",
+                bonus=140.0,
+            )
 
-        if p.school_id == "phu_luc" and p.talisman_cd == 0 and p.talismans.get("kim", 0) > 0:
+        if (
+            p.school_id == "phu_luc"
+            and p.talisman_cd == 0
+            and p.talismans.get("kim", 0) > 0
+        ):
             sh = max(1, round(p.max_hp * 0.25))
-            wl, _, _ = _estimate_incoming_hp_loss(state, enemy_hits, extra_shield=sh, extra_dr=0.20, safety_mult=1.08)
-            el, _, _ = _estimate_incoming_hp_loss(state, enemy_hits, extra_shield=sh, extra_dr=0.20, safety_mult=1.0)
-            _push("signature", "kim", p.cur_hp - wl, p.cur_hp - el, kind="free_def", bonus=135.0)
+            wl, _, _ = _estimate_incoming_hp_loss(
+                state, enemy_hits, extra_shield=sh, extra_dr=0.20, safety_mult=1.08
+            )
+            el, _, _ = _estimate_incoming_hp_loss(
+                state, enemy_hits, extra_shield=sh, extra_dr=0.20, safety_mult=1.0
+            )
+            _push(
+                "signature",
+                "kim",
+                p.cur_hp - wl,
+                p.cur_hp - el,
+                kind="free_def",
+                bonus=135.0,
+            )
 
         if p.school_id == "mac_gia" and p.sig_cd == 0:
             has_alive_pup = any(pup.cur_hp > 0 for pup in p.puppets)
@@ -1168,40 +1393,91 @@ def choose_ai_action(
                 revive_mac_puppet=not has_alive_pup,
                 safety_mult=1.0,
             )
-            _push("signature", None, p.cur_hp - wl, p.cur_hp - el, kind="free_def", bonus=135.0)
+            _push(
+                "signature",
+                None,
+                p.cur_hp - wl,
+                p.cur_hp - el,
+                kind="free_def",
+                bonus=135.0,
+            )
 
         if offhand_ready and off_cfg:
             os_cfg = off_cfg["skill"]
             if off_type == "shield":
                 sh = max(1, round(p.max_hp * float(os_cfg["shield_hp_pct"])))
-                wl, _, _ = _estimate_incoming_hp_loss(state, enemy_hits, extra_shield=sh, safety_mult=1.08)
-                el, _, _ = _estimate_incoming_hp_loss(state, enemy_hits, extra_shield=sh, safety_mult=1.0)
-                sh_bonus = 145.0 if "unique_tran_quoc_than_thuan" in p.effect_codes else 125.0
-                _push("offhand_skill", None, p.cur_hp - wl, p.cur_hp - el, kind="free_def", bonus=sh_bonus)
+                wl, _, _ = _estimate_incoming_hp_loss(
+                    state, enemy_hits, extra_shield=sh, safety_mult=1.08
+                )
+                el, _, _ = _estimate_incoming_hp_loss(
+                    state, enemy_hits, extra_shield=sh, safety_mult=1.0
+                )
+                sh_bonus = (
+                    145.0 if "unique_tran_quoc_than_thuan" in p.effect_codes else 125.0
+                )
+                _push(
+                    "offhand_skill",
+                    None,
+                    p.cur_hp - wl,
+                    p.cur_hp - el,
+                    kind="free_def",
+                    bonus=sh_bonus,
+                )
             elif off_type == "heal" and can_heal:
                 h_amt = round(p.max_hp * float(os_cfg["heal_hp_pct"]) * heal_mult)
                 hp_post = min(float(p.max_hp), p.cur_hp + h_amt)
-                _push("offhand_skill", None, hp_post - worst_loss_base, hp_post - exp_loss_base, kind="free_def", bonus=115.0)
+                _push(
+                    "offhand_skill",
+                    None,
+                    hp_post - worst_loss_base,
+                    hp_post - exp_loss_base,
+                    kind="free_def",
+                    bonus=115.0,
+                )
             elif off_type == "reflect" and has_charge_now:
                 # Bát Quái Kính phản 50% đòn Tụ Lực — chỉ đáng dùng nếu ta sống sót an toàn!
-                _push("offhand_skill", None, p.cur_hp - worst_loss_base, p.cur_hp - exp_loss_base, kind="free_reflect", bonus=110.0)
+                _push(
+                    "offhand_skill",
+                    None,
+                    p.cur_hp - worst_loss_base,
+                    p.cur_hp - exp_loss_base,
+                    kind="free_reflect",
+                    bonus=110.0,
+                )
             elif off_type == "debuff":
                 o_dir, _, _ = _offense("offhand_skill", None)
                 ref_l = _estimate_reflect_self_loss(state, o_dir)
                 wl, _, _ = _estimate_incoming_hp_loss(
-                    state, enemy_hits, enemy_extra_atk_down=float(os_cfg.get("atk_down", 0.20)), safety_mult=1.08
+                    state,
+                    enemy_hits,
+                    enemy_extra_atk_down=float(os_cfg.get("atk_down", 0.20)),
+                    safety_mult=1.08,
                 )
                 el, _, _ = _estimate_incoming_hp_loss(
-                    state, enemy_hits, enemy_extra_atk_down=float(os_cfg.get("atk_down", 0.20)), safety_mult=1.0
+                    state,
+                    enemy_hits,
+                    enemy_extra_atk_down=float(os_cfg.get("atk_down", 0.20)),
+                    safety_mult=1.0,
                 )
-                _push("offhand_skill", None, p.cur_hp - wl - ref_l, p.cur_hp - el - ref_l, kind="free_offense", bonus=100.0)
+                _push(
+                    "offhand_skill",
+                    None,
+                    p.cur_hp - wl - ref_l,
+                    p.cur_hp - el - ref_l,
+                    kind="free_offense",
+                    bonus=100.0,
+                )
 
         # 2.4. Thủ Thế (−50% sát thương nhận + hồi 5% SL) — chỉ có ý nghĩa khi địch thực sự đánh
         # Tránh vòng lặp Thủ Thế chết chậm: nếu không phải lượt Tụ Lực, hết đan, không có chiêu hồi/khiên
         # sắp hồi lượt sau và không có sát thương bị động/DoT đáng kể để kết liễu địch thì đánh liều tốt hơn thủ mãi!
         if enemy_hits >= 1:
-            wl_g, _, _ = _estimate_incoming_hp_loss(state, enemy_hits, guarding=True, safety_mult=1.08)
-            el_g, _, _ = _estimate_incoming_hp_loss(state, enemy_hits, guarding=True, safety_mult=1.0)
+            wl_g, _, _ = _estimate_incoming_hp_loss(
+                state, enemy_hits, guarding=True, safety_mult=1.08
+            )
+            el_g, _, _ = _estimate_incoming_hp_loss(
+                state, enemy_hits, guarding=True, safety_mult=1.0
+            )
             hp_g = min(float(p.max_hp), p.cur_hp + heal_guard)
             guard_net_positive = (hp_g - el_g) >= p.cur_hp
             has_passive_chip = (
@@ -1209,29 +1485,70 @@ def choose_ai_action(
                 or any(pup.cur_hp > 0 for pup in p.puppets)
                 or bool(b.dots)
                 or ("lv_phan_thu" in p.engraving_codes)
-                or ("unique_khai_thien_dao" in p.effect_codes and ((state.player_turn + 1) % 5 == 0))
+                or (
+                    "unique_khai_thien_dao" in p.effect_codes
+                    and ((state.player_turn + 1) % 5 == 0)
+                )
             )
             recovery_coming_next = (
                 can_potion
                 or can_big_potion
-                or (w_skill is not None and p.weapon_cd == 1 and bool(w_skill.get("heal_dmg_pct") or w_skill.get("heal_hp_pct")))
-                or (off_cfg is not None and p.offhand_cd == 1 and off_type in ("shield", "heal"))
+                or (
+                    w_skill is not None
+                    and p.weapon_cd == 1
+                    and bool(w_skill.get("heal_dmg_pct") or w_skill.get("heal_hp_pct"))
+                )
+                or (
+                    off_cfg is not None
+                    and p.offhand_cd == 1
+                    and off_type in ("shield", "heal")
+                )
                 or (p.school_id in ("binh_gia", "mac_gia") and p.sig_cd == 1)
-                or (p.school_id == "phu_luc" and p.talisman_cd == 1 and p.talismans.get("kim", 0) > 0)
+                or (
+                    p.school_id == "phu_luc"
+                    and p.talisman_cd == 1
+                    and p.talismans.get("kim", 0) > 0
+                )
             )
-            allow_guard_survival = has_charge_now or guard_net_positive or has_passive_chip or recovery_coming_next
+            allow_guard_survival = (
+                has_charge_now
+                or guard_net_positive
+                or has_passive_chip
+                or recovery_coming_next
+            )
             if allow_guard_survival:
-                _push("guard", None, hp_g - wl_g, hp_g - el_g, kind="guard", bonus=90.0 if has_charge_now else 40.0)
+                _push(
+                    "guard",
+                    None,
+                    hp_g - wl_g,
+                    hp_g - el_g,
+                    kind="guard",
+                    bonus=90.0 if has_charge_now else 40.0,
+                )
 
         # 2.5. Hồi Huyết Đan miễn phí (+30% SL)
         if can_potion:
             hp_p = min(float(p.max_hp), p.cur_hp + heal_potion)
-            _push("potion", None, hp_p - worst_loss_base, hp_p - exp_loss_base, kind="potion", bonus=70.0)
+            _push(
+                "potion",
+                None,
+                hp_p - worst_loss_base,
+                hp_p - exp_loss_base,
+                kind="potion",
+                bonus=70.0,
+            )
 
         # 2.6. Đại Hoàn Đan từ túi /shop (+50% SL, tối đa 1 viên/trận)
         if can_big_potion:
             hp_b = min(float(p.max_hp), p.cur_hp + heal_big)
-            _push("big_potion", None, hp_b - worst_loss_base, hp_b - exp_loss_base, kind="big_potion", bonus=50.0)
+            _push(
+                "big_potion",
+                None,
+                hp_b - worst_loss_base,
+                hp_b - exp_loss_base,
+                kind="big_potion",
+                bonus=50.0,
+            )
 
         return cands
 
@@ -1243,17 +1560,26 @@ def choose_ai_action(
 
         if surviving:
             # Ưu tiên kỹ năng tấn công/khống chế miễn phí nếu giúp sống khỏe (> 12% SL)
-            safe_offense = [c for c in surviving if c["kind"] == "free_offense" and c["hp_worst"] >= p.max_hp * 0.12]
+            safe_offense = [
+                c
+                for c in surviving
+                if c["kind"] == "free_offense" and c["hp_worst"] >= p.max_hp * 0.12
+            ]
             if safe_offense:
                 best = max(safe_offense, key=lambda c: (c["bonus"], c["hp_exp"]))
                 return best["act"], best["param"]
 
             # Tiếp theo: kỹ năng phòng thủ miễn phí (Khiên / Giáp Hoàn / Kim Giáp / Mặc Thủ / Hồ Lô) nếu sống ổn
             safe_free_def = [
-                c for c in surviving if c["kind"] == "free_def" and c["hp_worst"] >= p.max_hp * 0.10
+                c
+                for c in surviving
+                if c["kind"] == "free_def" and c["hp_worst"] >= p.max_hp * 0.10
             ]
             if safe_free_def:
-                best = max(safe_free_def, key=lambda c: (c["hp_exp"] + c["bonus"] * 0.5, c["hp_worst"]))
+                best = max(
+                    safe_free_def,
+                    key=lambda c: (c["hp_exp"] + c["bonus"] * 0.5, c["hp_worst"]),
+                )
                 return best["act"], best["param"]
 
             # So sánh Thủ Thế vs Hồi Huyết Đan miễn phí vs Đại Hoàn Đan
@@ -1291,7 +1617,10 @@ def choose_ai_action(
             big_c = next((c for c in exp_surviving if c["kind"] == "big_potion"), None)
             if non_big:
                 best_nb = max(non_big, key=lambda c: c["hp_exp"])
-                if big_c is None or best_nb["hp_exp"] >= big_c["hp_exp"] - p.max_hp * 0.08:
+                if (
+                    big_c is None
+                    or best_nb["hp_exp"] >= big_c["hp_exp"] - p.max_hp * 0.08
+                ):
                     return best_nb["act"], best_nb["param"]
             if big_c is not None:
                 return "big_potion", None
@@ -1315,12 +1644,20 @@ def choose_ai_action(
         # Nếu Khiên + Khôi Lỗi hiện tại đã gánh gần hết đòn Tụ Lực (<12% SL), không cần phòng thủ phí lượt
         if exp_loss_base >= p.max_hp * 0.12:
             # Bát Quái Kính phản 50% đòn Tụ Lực: cực mạnh NẾU sống sót thoải mái (>18% SL sau đòn)!
-            if offhand_ready and off_type == "reflect" and (p.cur_hp - worst_loss_base) >= p.max_hp * 0.18:
+            if (
+                offhand_ready
+                and off_type == "reflect"
+                and (p.cur_hp - worst_loss_base) >= p.max_hp * 0.18
+            ):
                 return "offhand_skill", None
             # Kỹ năng tạo khiên / hóa lũy (Binh Gia, Phù Lục Kim Giáp, Hộ Thuẫn, Mặc Thủ)
             if p.school_id == "binh_gia" and p.sig_cd == 0:
                 return "signature", None
-            if p.school_id == "phu_luc" and p.talisman_cd == 0 and p.talismans.get("kim", 0) > 0:
+            if (
+                p.school_id == "phu_luc"
+                and p.talisman_cd == 0
+                and p.talismans.get("kim", 0) > 0
+            ):
                 return "signature", "kim"
             if offhand_ready and off_type == "shield":
                 return "offhand_skill", None
@@ -1328,25 +1665,35 @@ def choose_ai_action(
                 return "signature", None
 
             # So sánh Túy Ẩm (18% SL + 15% Công) vs Thủ Thế (−50% sát thương + 5% SL)
-            wl_g, _, _ = _estimate_incoming_hp_loss(state, enemy_hits, guarding=True, safety_mult=1.08)
-            el_g, _, _ = _estimate_incoming_hp_loss(state, enemy_hits, guarding=True, safety_mult=1.0)
+            wl_g, _, _ = _estimate_incoming_hp_loss(
+                state, enemy_hits, guarding=True, safety_mult=1.08
+            )
+            el_g, _, _ = _estimate_incoming_hp_loss(
+                state, enemy_hits, guarding=True, safety_mult=1.0
+            )
             hp_after_guard_exp = min(float(p.max_hp), p.cur_hp + heal_guard) - el_g
             hp_after_guard_worst = min(float(p.max_hp), p.cur_hp + heal_guard) - wl_g
 
             if offhand_ready and off_type == "heal" and can_heal:
-                h_tuy = round(p.max_hp * float(off_cfg["skill"]["heal_hp_pct"]) * heal_mult)
+                h_tuy = round(
+                    p.max_hp * float(off_cfg["skill"]["heal_hp_pct"]) * heal_mult
+                )
                 hp_after_tuy = min(float(p.max_hp), p.cur_hp + h_tuy) - exp_loss_base
                 if (p.cur_hp + h_tuy - worst_loss_base) >= p.max_hp * 0.30 and (
                     hp_after_tuy >= hp_after_guard_exp - p.max_hp * 0.06
                 ):
                     return "offhand_skill", None
 
-            # Nếu Thủ Thế tiết kiệm được nhiều sát thương (>14% SL) và an toàn -> Thủ Thế
+            # Nếu Thủ Thế tiết kiệm được nhiều sát thương (>14% SL) và an toàn -> Thủ Thế;
+            # nhưng nếu đang cần phá Viêm Thuẫn / Thuốc Nổ gấp mà vẫn chịu nổi đòn Tụ Lực (>35% SL) -> ưu tiên đánh
             guard_saved = exp_loss_base - el_g + min(missing_hp, heal_guard)
-            if p.shield <= 0 and guard_saved >= p.max_hp * 0.14 and hp_after_guard_worst > 0:
-                # Nếu đang trong trạng thái cần phá Viêm Thuẫn / Thuốc Nổ gấp mà vẫn chịu nổi đòn Tụ Lực (>35% SL) -> ưu tiên đánh
-                if not (dps_race and (p.cur_hp - worst_loss_base) >= p.max_hp * 0.35):
-                    return "guard", None
+            if (
+                p.shield <= 0
+                and guard_saved >= p.max_hp * 0.14
+                and hp_after_guard_worst > 0
+                and not (dps_race and (p.cur_hp - worst_loss_base) >= p.max_hp * 0.35)
+            ):
+                return "guard", None
 
     # --- 2C. HỒI MÁU CHỦ ĐỘNG TRÁNH RƠI VÀO NGƯỠNG CHẾT (Hồi Huyết Đan & Đại Hoàn Đan) ---
     # Chừa Huyết Ma Đao (<50% SL nhận +25% Công & +10% Hấp Huyết): chỉ uống khi thực sự thấp hơn
@@ -1359,15 +1706,24 @@ def choose_ai_action(
     need_sustain_check = (enemy_hits >= 1) or (hp_ratio < 0.28)
     if need_sustain_check and can_heal and not has_charge_now:
         # Ưu tiên Hồi Huyết Đan miễn phí trước để tiết kiệm Đại Hoàn Đan từ /shop
-        if can_potion and (
-            hp_ratio < potion_hp_trigger or (enemy_hits >= 1 and hp_after_exp < p.max_hp * 0.20)
+        if (
+            can_potion
+            and (
+                hp_ratio < potion_hp_trigger
+                or (enemy_hits >= 1 and hp_after_exp < p.max_hp * 0.20)
+            )
+            and (missing_hp >= heal_potion * 0.75 or hp_after_exp < p.max_hp * 0.18)
         ):
-            if missing_hp >= heal_potion * 0.75 or hp_after_exp < p.max_hp * 0.18:
-                return "potion", None
+            return "potion", None
 
         # Khi đã hết Hồi Huyết Đan miễn phí và có Đại Hoàn Đan (được phép tự động dùng đồ!)
-        if (not can_potion) and can_big_potion and (
-            hp_ratio < big_hp_trigger or (enemy_hits >= 1 and hp_after_exp < p.max_hp * 0.18)
+        if (
+            (not can_potion)
+            and can_big_potion
+            and (
+                hp_ratio < big_hp_trigger
+                or (enemy_hits >= 1 and hp_after_exp < p.max_hp * 0.18)
+            )
         ):
             # Không đốt Đại Hoàn Đan nếu có thể dứt điểm boss trong 2 lượt tới mà vẫn sống an toàn
             _, basic_tot, _ = _offense("basic", None)
@@ -1380,8 +1736,12 @@ def choose_ai_action(
                 and (p.cur_hp - worst_loss_base) >= p.max_hp * 0.10
                 and enemy_eff_hp <= (max_turn_tot + basic_tot) * 0.95
             )
-            worth_heal = (missing_hp >= heal_big * 0.65) or (hp_after_exp < p.max_hp * 0.16)
-            survives_with_big = (min(float(p.max_hp), p.cur_hp + heal_big) - exp_loss_base) > 0
+            worth_heal = (missing_hp >= heal_big * 0.65) or (
+                hp_after_exp < p.max_hp * 0.16
+            )
+            survives_with_big = (
+                min(float(p.max_hp), p.cur_hp + heal_big) - exp_loss_base
+            ) > 0
             if (not safe_two_turn_kill) and worth_heal and survives_with_big:
                 return "big_potion", None
 
@@ -1396,7 +1756,11 @@ def choose_ai_action(
     )
     if heavy_boss_reflect and not dps_race:
         # Tận dụng lượt địch bật phản đòn để dựng khiên / hồi máu / gọi & cường hóa khôi lỗi (không bị phản!)
-        if p.school_id == "mac_gia" and p.sig_cd == 0 and (not p.puppets or p.puppets[0].cur_hp <= 0):
+        if (
+            p.school_id == "mac_gia"
+            and p.sig_cd == 0
+            and (not p.puppets or p.puppets[0].cur_hp <= 0)
+        ):
             return "signature", None
         if offhand_ready and off_type == "puppet":
             return "offhand_skill", None
@@ -1404,7 +1768,12 @@ def choose_ai_action(
             return "offhand_skill", None
         if p.school_id == "binh_gia" and p.sig_cd == 0 and p.shield <= 0:
             return "signature", None
-        if p.school_id == "phu_luc" and p.talisman_cd == 0 and p.talismans.get("kim", 0) > 0 and p.shield <= 0:
+        if (
+            p.school_id == "phu_luc"
+            and p.talisman_cd == 0
+            and p.talismans.get("kim", 0) > 0
+            and p.shield <= 0
+        ):
             return "signature", "kim"
         if offhand_ready and off_type == "shield" and p.shield <= 0:
             return "offhand_skill", None
@@ -1420,9 +1789,12 @@ def choose_ai_action(
     # (4) KHỞI TẠO & HỖ TRỢ ĐẶC THÙ (Khôi Lỗi Mặc Gia, Túy Ẩm, Khiên chủ động)
     # =========================================================================
     # 4.1. Mặc Gia: Khôi Lỗi đã vỡ -> lập tức dựng lại bằng Mặc Thủ để khôi phục 55%+ Công mỗi lượt & gánh 60%!
-    if p.school_id == "mac_gia" and p.sig_cd == 0:
-        if (not p.puppets) or p.puppets[0].cur_hp <= 0:
-            return "signature", None
+    if (
+        p.school_id == "mac_gia"
+        and p.sig_cd == 0
+        and ((not p.puppets) or p.puppets[0].cur_hp <= 0)
+    ):
+        return "signature", None
 
     # 4.2. Khôi Lỗi Ti: gọi sớm đầu trận hoặc cường hóa Khôi Lỗi vĩnh viễn khi nó còn đủ máu sống qua lượt
     if offhand_ready and off_type == "puppet" and not dps_race:
@@ -1432,23 +1804,39 @@ def choose_ai_action(
             return "offhand_skill", None
         if alive_pups and turns_left >= 4:
             lead = alive_pups[0]
-            est_pup_dmg = raw_direct_base * (lead.fort_share if lead.fort_turns > 0 else lead.share)
+            est_pup_dmg = raw_direct_base * (
+                lead.fort_share if lead.fort_turns > 0 else lead.share
+            )
             # Chỉ cường hóa nếu Khôi Lỗi là loại vĩnh viễn (temp_turns == 0) và không sắp vỡ ngay lượt này
             if lead.temp_turns == 0 and lead.cur_hp > est_pup_dmg * 1.15:
                 return "offhand_skill", None
 
     # 4.3. Dưỡng Kiếm Hồ Lô (Túy Ẩm: +18% SL & +15% Công 2 lượt) — dùng ngay trước chuỗi burst khi đã mất máu!
-    if offhand_ready and off_type == "heal" and can_heal and p.atk_up_turns == 0 and not dps_race:
-        burst_ready = weapon_ready or (
-            p.school_id in ("kiem_tu", "vo_phu", "nho_gia") and p.sig_cd == 0
-        ) or (p.school_id == "phu_luc" and p.talisman_cd == 0 and p.talismans.get("loi", 0) > 0)
+    if (
+        offhand_ready
+        and off_type == "heal"
+        and can_heal
+        and p.atk_up_turns == 0
+        and not dps_race
+    ):
+        burst_ready = (
+            weapon_ready
+            or (p.school_id in ("kiem_tu", "vo_phu", "nho_gia") and p.sig_cd == 0)
+            or (
+                p.school_id == "phu_luc"
+                and p.talisman_cd == 0
+                and p.talismans.get("loi", 0) > 0
+            )
+        )
         if (hp_ratio <= 0.78 and burst_ready) or (hp_ratio <= 0.58):
             return "offhand_skill", None
 
     # 4.4. Khiên chủ động khi không phải lượt Tụ Lực (Binh Gia / Trấn Quốc Thần Thuẫn / Phù Lục Kim Giáp)
     if enemy_hits >= 1 and p.shield <= 0 and not dps_race:
         charge_every = int(gd.bosses_cfg["charge_every_actions"])
-        acts_to_charge = (charge_every - ((b.actions_taken + 1) % charge_every)) % charge_every
+        acts_to_charge = (
+            charge_every - ((b.actions_taken + 1) % charge_every)
+        ) % charge_every
         # Trấn Quốc Thần Thuẫn: khiên vỡ phát nổ 100% -> cực lợi khi dùng chủ động!
         if "unique_tran_quoc_than_thuan" in p.effect_codes:
             if offhand_ready and off_type == "shield":
@@ -1456,9 +1844,16 @@ def choose_ai_action(
             if p.school_id == "binh_gia" and p.sig_cd == 0:
                 return "signature", None
         # Binh Gia: bật Giáp Hoàn Hóa Khải sớm nếu đang Cuồng Nộ hoặc máu < 62% và còn xa lượt Tụ Lực (hoặc trận Săn Yêu)
-        if p.school_id == "binh_gia" and p.sig_cd == 0:
-            if (not b.is_boss) or (state.player_turn >= state.enrage_turn) or (hp_ratio < 0.62 and acts_to_charge != 1):
-                return "signature", None
+        if (
+            p.school_id == "binh_gia"
+            and p.sig_cd == 0
+            and (
+                (not b.is_boss)
+                or (state.player_turn >= state.enrage_turn)
+                or (hp_ratio < 0.62 and acts_to_charge != 1)
+            )
+        ):
+            return "signature", None
         # Phù Lục Sư: Kim Giáp Phù (+25% Khiên +20% DR 3 lượt) hữu ích khi máu < 55% và chưa có DR
         if (
             p.school_id == "phu_luc"
@@ -1484,15 +1879,26 @@ def choose_ai_action(
             (_offense(a, pr)[1] for a, pr in offensive_candidates),
             default=0.0,
         )
-        if _tam_dau_approaching_threshold(state, max_est):
-            if offhand_ready and off_type == "dmg":
-                return "offhand_skill", None
+        if (
+            _tam_dau_approaching_threshold(state, max_est)
+            and offhand_ready
+            and off_type == "dmg"
+        ):
+            return "offhand_skill", None
 
     # 5.3. Thụ Yêu Ngàn Năm: giữ Bỏng hoặc Cấm hồi máu để triệt tiêu Hút Linh Mộc
-    if b.mechanic_code == "hut_linh_moc" and (not _is_burning(b)) and b.no_heal_turns == 0:
+    if (
+        b.mechanic_code == "hut_linh_moc"
+        and (not _is_burning(b))
+        and b.no_heal_turns == 0
+    ):
         if offhand_ready and off_type == "dmg":
             return "offhand_skill", None
-        if p.school_id == "phu_luc" and p.talisman_cd == 0 and p.talismans.get("cam", 0) > 0:
+        if (
+            p.school_id == "phu_luc"
+            and p.talisman_cd == 0
+            and p.talismans.get("cam", 0) > 0
+        ):
             return "signature", "cam"
 
     # =========================================================================
@@ -1514,7 +1920,9 @@ def choose_ai_action(
 
     # Chọn ứng viên tấn công có tổng giá trị (sát thương kỳ vọng + hiệu ứng chiến thuật) cao nhất
     best_choice: tuple[float, str, str | None] | None = None
-    force_first_crit = (p.first_attack and p.school_id == "kiem_tu") or p.guaranteed_crit_next
+    force_first_crit = (
+        p.first_attack and p.school_id == "kiem_tu"
+    ) or p.guaranteed_crit_next
     eff_atk = _effective_player_atk(p)
     basic_ref_dmg = max(1.0, _offense("basic", None)[0])
     debuff_amp_build = (
@@ -1524,7 +1932,9 @@ def choose_ai_action(
 
     for act, param in offensive_candidates:
         exp_dir, exp_tot, hits_n = _offense(act, param, conservative_min=False)
-        ref_loss = _estimate_reflect_self_loss(state, exp_dir, is_basic=(act == "basic"))
+        ref_loss = _estimate_reflect_self_loss(
+            state, exp_dir, is_basic=(act == "basic")
+        )
         # Tuyệt đối không tự sát vào phản đòn nếu đòn này chưa hạ gục địch
         if ref_loss >= p.cur_hp and (state.mode == "raid" or exp_tot < enemy_eff_hp):
             continue
@@ -1561,22 +1971,40 @@ def choose_ai_action(
 
         elif act == "weapon_skill" and w_skill is not None:
             if w_skill.get("heal_dmg_pct") and can_heal and missing_hp > 0:
-                healed = min(float(missing_hp), exp_dir * float(w_skill["heal_dmg_pct"]) * heal_mult)
+                healed = min(
+                    float(missing_hp),
+                    exp_dir * float(w_skill["heal_dmg_pct"]) * heal_mult,
+                )
                 score += healed * 0.65
             if w_skill.get("heal_hp_pct") and can_heal and missing_hp > 0:
-                healed = min(float(missing_hp), p.max_hp * float(w_skill["heal_hp_pct"]) * heal_mult)
+                healed = min(
+                    float(missing_hp),
+                    p.max_hp * float(w_skill["heal_hp_pct"]) * heal_mult,
+                )
                 score += healed * 0.65
             if w_skill.get("atk_down") and b.atk_down_turns == 0:
                 score += basic_ref_dmg * (0.35 if debuff_amp_build else 0.22)
-            if w_skill.get("spd_down") and b.spd_down_turns == 0 and b.cc_immune_turns == 0:
+            if (
+                w_skill.get("spd_down")
+                and b.spd_down_turns == 0
+                and b.cc_immune_turns == 0
+            ):
                 score += basic_ref_dmg * (0.30 if debuff_amp_build else 0.18)
-            if w_skill.get("cleanse_one") and (p.dots or p.spd_down_turns > 0 or p.atk_down_turns > 0):
+            if w_skill.get("cleanse_one") and (
+                p.dots or p.spd_down_turns > 0 or p.atk_down_turns > 0
+            ):
                 score += basic_ref_dmg * 0.30
             if w_skill.get("stun") and b.cc_immune_turns == 0:
-                score += basic_ref_dmg * float(w_skill["stun"]) * (1.2 if has_charge_now else 0.7)
+                score += (
+                    basic_ref_dmg
+                    * float(w_skill["stun"])
+                    * (1.2 if has_charge_now else 0.7)
+                )
             if w_skill.get("gauge_pull"):
                 pull = min(int(w_skill["gauge_pull"]), b.gauge)
-                score += basic_ref_dmg * (0.35 if gauge_pull_delays_boss else 0.15 * (pull / 200.0))
+                score += basic_ref_dmg * (
+                    0.35 if gauge_pull_delays_boss else 0.15 * (pull / 200.0)
+                )
             if "unique_am_da_song_kiem" in p.effect_codes and hits_n >= 3:
                 # Mỗi chí mạng -1 lượt hồi Binh Khí Kỹ & Thần Thông
                 score += basic_ref_dmg * 0.30
@@ -1585,8 +2013,12 @@ def choose_ai_action(
             os_cfg = off_cfg["skill"]
             if off_type == "dmg":
                 # Bỏng 15% Công × 2–3 lượt (+ Phần Thiên Phù Hạp / Set Viêm Ma)
-                burn_turns = int(os_cfg.get("burn_turns", 2)) + (1 if p.school_id == "nho_gia" else 0)
-                burn_val = eff_atk * float(os_cfg.get("burn_atk_pct", 0.15)) * burn_turns
+                burn_turns = int(os_cfg.get("burn_turns", 2)) + (
+                    1 if p.school_id == "nho_gia" else 0
+                )
+                burn_val = (
+                    eff_atk * float(os_cfg.get("burn_atk_pct", 0.15)) * burn_turns
+                )
                 if "unique_phan_thien_phu_hap" in p.effect_codes:
                     burn_val *= 1.35
                 if bang_tam_active:
@@ -1598,17 +2030,20 @@ def choose_ai_action(
                 score += burn_val
             elif off_type == "stun":
                 if b.cc_immune_turns == 0:
-                    score += basic_ref_dmg * float(os_cfg.get("stun", 0.40)) * (1.1 if has_charge_now else 0.65)
+                    score += (
+                        basic_ref_dmg
+                        * float(os_cfg.get("stun", 0.40))
+                        * (1.1 if has_charge_now else 0.65)
+                    )
             elif off_type == "debuff":
                 if b.atk_down_turns == 0:
                     score += basic_ref_dmg * (0.45 if debuff_amp_build else 0.25)
                 if b.spd_down_turns == 0 and b.cc_immune_turns == 0:
                     score += basic_ref_dmg * (0.35 if debuff_amp_build else 0.20)
 
-        elif act == "basic":
+        elif act == "basic" and p.school_id == "vo_phu" and p.stacks < 5:
             # Võ Phu đánh thường tích Quyền Ý (+3% Công/tầng và mở quyền thứ 4 ở mốc 4 tầng)
-            if p.school_id == "vo_phu" and p.stacks < 5:
-                score += basic_ref_dmg * (0.18 if p.stacks < 4 else 0.08)
+            score += basic_ref_dmg * (0.18 if p.stacks < 4 else 0.08)
 
         if best_choice is None or score > best_choice[0]:
             best_choice = (score, act, param)

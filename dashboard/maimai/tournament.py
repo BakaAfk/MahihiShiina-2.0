@@ -23,22 +23,28 @@ Upgrades:
 from __future__ import annotations
 
 import random
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
 
 from dashboard.maimai.recommender import (
-    MaimaiRecommenderV2,
     SERVER_B15_VERSIONS,
+    MaimaiRecommenderV2,
     ach_to_rank_label,
 )
 from dashboard.maimai.roulette import (
+    _chart_pool_versions,
     _get_player_skill_context,
     _is_blacklisted_for_random,
     build_played_lookup,
 )
-from dashboard.maimai.sega_fetcher import JST_TZ, SegaFetchError, fetch_recent_plays_live, parse_play_date_jst_to_ts
+from dashboard.maimai.sega_fetcher import (
+    JST_TZ,
+    SegaFetchError,
+    fetch_recent_plays_live,
+    parse_play_date_jst_to_ts,
+)
 
 VALID_FORMATS = {"credit4", "bo3", "bo5", "bo7"}
 
@@ -76,9 +82,7 @@ def build_draft_sequence(
     p2 = "B" if p1 == "A" else "A"
 
     if match_format == "credit4":
-        n_picks = min(4, pool_size - (pool_size % 2))
-        if n_picks < 2:
-            n_picks = 2
+        n_picks = max(min(4, pool_size - (pool_size % 2)), 2)
         n_bans = max(0, pool_size - n_picks)
         # If odd pool_size with credit4, leave 1 unused chart rather than making uneven bans
         if n_bans % 2 == 1:
@@ -102,7 +106,7 @@ def build_draft_sequence(
 
     # Extra opening ban pairs (e.g., Pool 12 + credit4 has 4 ban pairs, 2 pick pairs -> 2 opening ban pairs)
     for _ in range(extra_ban_pairs):
-        a_first = (round_idx % 2 == 0)
+        a_first = round_idx % 2 == 0
         b1, b2 = (p1, p2) if a_first else (p2, p1)
         steps.append({"player": b1, "action": "ban"})
         steps.append({"player": b2, "action": "ban"})
@@ -110,7 +114,7 @@ def build_draft_sequence(
 
     # Paired ABBA Snake rounds: (BAN, BAN, reversed PICK, PICK)
     for r in range(paired_rounds):
-        even_phase = ((round_idx + r) % 2 == 0)
+        even_phase = (round_idx + r) % 2 == 0
         if even_phase:
             steps.append({"player": p1, "action": "ban"})
             steps.append({"player": p2, "action": "ban"})
@@ -125,7 +129,7 @@ def build_draft_sequence(
     # Remaining picks if pool_size was tight (e.g. Pool 8 Bo7)
     extra_pick_pairs = max(0, pick_pairs - paired_rounds)
     for r in range(extra_pick_pairs):
-        even_phase = ((round_idx + paired_rounds + r) % 2 == 0)
+        even_phase = (round_idx + paired_rounds + r) % 2 == 0
         pk1, pk2 = (p2, p1) if even_phase else (p1, p2)
         steps.append({"player": pk1, "action": "pick"})
         steps.append({"player": pk2, "action": "pick"})
@@ -135,12 +139,26 @@ def build_draft_sequence(
     return steps
 
 
-def _summarize_player_quick(rec: MaimaiRecommenderV2, raw_b50: Any, name: str) -> dict[str, Any]:
+def _summarize_player_quick(
+    rec: MaimaiRecommenderV2, raw_b50: Any, name: str
+) -> dict[str, Any]:
     if not raw_b50:
-        return {"name": name, "loaded": False, "medianLevel": None, "levelRange": None, "topTags": []}
+        return {
+            "name": name,
+            "loaded": False,
+            "medianLevel": None,
+            "levelRange": None,
+            "topTags": [],
+        }
     parsed, _ = rec.parse_b50_payload(raw_b50)
     if not parsed:
-        return {"name": name, "loaded": False, "medianLevel": None, "levelRange": None, "topTags": []}
+        return {
+            "name": name,
+            "loaded": False,
+            "medianLevel": None,
+            "levelRange": None,
+            "topTags": [],
+        }
     lvs = np.array([p["internalLevelValue"] for p in parsed], dtype=np.float32)
     idxs = np.array([p["idx"] for p in parsed], dtype=np.int32)
     tag_counts = rec.tag_mat[idxs].sum(axis=0)
@@ -162,7 +180,9 @@ def _summarize_player_quick(rec: MaimaiRecommenderV2, raw_b50: Any, name: str) -
     }
 
 
-def _weighted_sample_one(candidates: list[dict[str, Any]], scores: np.ndarray, temperature: float = 4.0) -> dict[str, Any]:
+def _weighted_sample_one(
+    candidates: list[dict[str, Any]], scores: np.ndarray, temperature: float = 4.0
+) -> dict[str, Any]:
     s = np.asarray(scores, dtype=np.float64)
     s = s - np.max(s)
     w = np.exp(temperature * s)
@@ -217,25 +237,42 @@ def generate_tournament_pool(
     pool_size = max(8, min(16, int(pool_size)))
     eff_format = normalize_match_format(match_format, best_of)
     has_tiebreaker = eff_format != "credit4"
-    tracks_to_play = 4 if eff_format == "credit4" else {"bo3": 3, "bo5": 5, "bo7": 7}[eff_format]
+    tracks_to_play = (
+        4 if eff_format == "credit4" else {"bo3": 3, "bo5": 5, "bo7": 7}[eff_format]
+    )
 
-    eff_server = server if server in SERVER_B15_VERSIONS else ("intl" if server == "auto" else server)
-    b15_ver_set = set(SERVER_B15_VERSIONS.get(eff_server, SERVER_B15_VERSIONS["intl"]))
-    diff_set = set(d.lower() for d in difficulties) if difficulties else {"expert", "master", "remaster"}
+    eff_server, b15_ver_set = _chart_pool_versions(server, SERVER_B15_VERSIONS)
+    diff_set = (
+        {d.lower() for d in difficulties}
+        if difficulties
+        else {"expert", "master", "remaster"}
+    )
 
     pred_a, u_skill_a = _get_player_skill_context(rec, player_a_b50)
     pred_b, u_skill_b = _get_player_skill_context(rec, player_b_b50)
-    played_a = build_played_lookup(rec, raw_played=player_a_history, raw_b50=player_a_b50)
-    played_b = build_played_lookup(rec, raw_played=player_b_history, raw_b50=player_b_b50)
+    played_a = build_played_lookup(
+        rec, raw_played=player_a_history, raw_b50=player_a_b50
+    )
+    played_b = build_played_lookup(
+        rec, raw_played=player_b_history, raw_b50=player_b_b50
+    )
 
     sum_a = _summarize_player_quick(rec, player_a_b50, player_a_name)
     sum_b = _summarize_player_quick(rec, player_b_b50, player_b_name)
 
     if level_min is None or level_max is None:
-        meds = [m for m in (sum_a.get("medianLevel"), sum_b.get("medianLevel")) if m is not None]
+        meds = [
+            m
+            for m in (sum_a.get("medianLevel"), sum_b.get("medianLevel"))
+            if m is not None
+        ]
         center = float(np.mean(meds)) if meds else 13.3
-        eff_lv_min = level_min if level_min is not None else round(max(7.0, center - 0.6), 1)
-        eff_lv_max = level_max if level_max is not None else round(min(15.0, center + 0.7), 1)
+        eff_lv_min = (
+            level_min if level_min is not None else round(max(7.0, center - 0.6), 1)
+        )
+        eff_lv_max = (
+            level_max if level_max is not None else round(min(15.0, center + 0.7), 1)
+        )
     else:
         eff_lv_min = min(level_min, level_max)
         eff_lv_max = max(level_min, level_max)
@@ -265,8 +302,16 @@ def generate_tournament_pool(
         )
 
     cand_idxs = np.array([c["idx"] for c in candidates], dtype=np.int32)
-    sim_a = (rec.F_skill[cand_idxs] @ u_skill_a).astype(np.float32) if u_skill_a is not None else np.random.uniform(0.3, 0.7, len(candidates)).astype(np.float32)
-    sim_b = (rec.F_skill[cand_idxs] @ u_skill_b).astype(np.float32) if u_skill_b is not None else np.random.uniform(0.3, 0.7, len(candidates)).astype(np.float32)
+    sim_a = (
+        (rec.F_skill[cand_idxs] @ u_skill_a).astype(np.float32)
+        if u_skill_a is not None
+        else np.random.uniform(0.3, 0.7, len(candidates)).astype(np.float32)
+    )
+    sim_b = (
+        (rec.F_skill[cand_idxs] @ u_skill_b).astype(np.float32)
+        if u_skill_b is not None
+        else np.random.uniform(0.3, 0.7, len(candidates)).astype(np.float32)
+    )
 
     # Familiarity threshold for A/B lean slots:
     # >= 97.0% (Rank S+) = 1.0, any played chart (< 97%) = 0.75, unplayed = 0.0.
@@ -278,10 +323,18 @@ def generate_tournament_pool(
             return 0.0
         return 1.0 if float(info.get("achievementRate") or 0.0) >= 97.0 else 0.75
 
-    in_pa = np.array([1.0 if c["sheetId"] in played_a else 0.0 for c in candidates], dtype=np.float32)
-    in_pb = np.array([1.0 if c["sheetId"] in played_b else 0.0 for c in candidates], dtype=np.float32)
-    fam_a_arr = np.array([_fam_score(played_a, c["sheetId"]) for c in candidates], dtype=np.float32)
-    fam_b_arr = np.array([_fam_score(played_b, c["sheetId"]) for c in candidates], dtype=np.float32)
+    in_pa = np.array(
+        [1.0 if c["sheetId"] in played_a else 0.0 for c in candidates], dtype=np.float32
+    )
+    in_pb = np.array(
+        [1.0 if c["sheetId"] in played_b else 0.0 for c in candidates], dtype=np.float32
+    )
+    fam_a_arr = np.array(
+        [_fam_score(played_a, c["sheetId"]) for c in candidates], dtype=np.float32
+    )
+    fam_b_arr = np.array(
+        [_fam_score(played_b, c["sheetId"]) for c in candidates], dtype=np.float32
+    )
 
     # Exact 1/4 A + 1/4 B + 1/2 Overlap composition
     n_a = max(1, round(pool_size / 4))
@@ -293,7 +346,9 @@ def generate_tournament_pool(
     selected: list[dict[str, Any]] = []
 
     for slot_idx, role in enumerate(slot_roles, start=1):
-        avail_pos = [i for i, c in enumerate(candidates) if c["songId"] not in used_songs]
+        avail_pos = [
+            i for i, c in enumerate(candidates) if c["songId"] not in used_songs
+        ]
         if not avail_pos:
             break
         avail_cands = [candidates[i] for i in avail_pos]
@@ -320,55 +375,94 @@ def generate_tournament_pool(
             # 1/2 Giao thoa A & B: cân bằng giữa 2 người, giữ độ random rộng
             both_played = pa * pb
             neither_played = (1.0 - pa) * (1.0 - pb)
-            scores = 0.45 * np.minimum(sa, sb) + 0.25 * (1.0 - np.abs(sa - sb)) + 0.15 * both_played + 0.10 * neither_played
+            scores = (
+                0.45 * np.minimum(sa, sb)
+                + 0.25 * (1.0 - np.abs(sa - sb))
+                + 0.15 * both_played
+                + 0.10 * neither_played
+            )
             lean_label = "Giao thoa A & B"
             temp = 1.8
             top_k_n = min(120, len(avail_cands))
 
         top_local = np.argpartition(scores, -top_k_n)[-top_k_n:]
-        chosen = _weighted_sample_one([avail_cands[i] for i in top_local], scores[top_local], temperature=temp)
+        chosen = _weighted_sample_one(
+            [avail_cands[i] for i in top_local], scores[top_local], temperature=temp
+        )
         used_songs.add(chosen["songId"])
 
         sid = chosen["sheetId"]
         pa_info = played_a.get(sid)
         pb_info = played_b.get(sid)
-        pa_pred = round(float(np.clip(pred_a(chosen["internalLevelValue"]) + 0.4 * chosen["scoreability"], 80.0, 100.85)), 2) if pred_a else None
-        pb_pred = round(float(np.clip(pred_b(chosen["internalLevelValue"]) + 0.4 * chosen["scoreability"], 80.0, 100.85)), 2) if pred_b else None
+        pa_pred = (
+            round(
+                float(
+                    np.clip(
+                        pred_a(chosen["internalLevelValue"])
+                        + 0.4 * chosen["scoreability"],
+                        80.0,
+                        100.85,
+                    )
+                ),
+                2,
+            )
+            if pred_a
+            else None
+        )
+        pb_pred = (
+            round(
+                float(
+                    np.clip(
+                        pred_b(chosen["internalLevelValue"])
+                        + 0.4 * chosen["scoreability"],
+                        80.0,
+                        100.85,
+                    )
+                ),
+                2,
+            )
+            if pred_b
+            else None
+        )
 
-        selected.append({
-            "slot": slot_idx,
-            "lean": role,
-            "leanLabel": lean_label,
-            "sheetId": sid,
-            "songId": chosen["songId"],
-            "title": chosen["title"],
-            "artist": chosen["artist"],
-            "type": chosen["type"],
-            "difficulty": chosen["difficulty"],
-            "level": chosen["level"],
-            "internalLevelValue": chosen["internalLevelValue"],
-            "bpm": chosen["bpm"],
-            "version": chosen["version"],
-            "noteDesigner": chosen["noteDesigner"],
-            "noteCounts": chosen["noteCounts"],
-            "coverUrl": chosen["coverUrl"],
-            "tags": chosen["tags"],
-            "pool": "b15" if chosen["version"] in b15_ver_set else "b35",
-            "playerA": {
-                "pb": pa_info["achievementRate"] if pa_info else None,
-                "fc": pa_info.get("fc") if pa_info else None,
-                "predictedAch": pa_pred,
-            },
-            "playerB": {
-                "pb": pb_info["achievementRate"] if pb_info else None,
-                "fc": pb_info.get("fc") if pb_info else None,
-                "predictedAch": pb_pred,
-            },
-        })
+        selected.append(
+            {
+                "slot": slot_idx,
+                "lean": role,
+                "leanLabel": lean_label,
+                "sheetId": sid,
+                "songId": chosen["songId"],
+                "title": chosen["title"],
+                "artist": chosen["artist"],
+                "type": chosen["type"],
+                "difficulty": chosen["difficulty"],
+                "level": chosen["level"],
+                "internalLevelValue": chosen["internalLevelValue"],
+                "bpm": chosen["bpm"],
+                "version": chosen["version"],
+                "noteDesigner": chosen["noteDesigner"],
+                "noteCounts": chosen["noteCounts"],
+                "coverUrl": chosen["coverUrl"],
+                "tags": chosen["tags"],
+                "pool": "b15" if chosen["version"] in b15_ver_set else "b35",
+                "playerA": {
+                    "pb": pa_info["achievementRate"] if pa_info else None,
+                    "fc": pa_info.get("fc") if pa_info else None,
+                    "predictedAch": pa_pred,
+                },
+                "playerB": {
+                    "pb": pb_info["achievementRate"] if pb_info else None,
+                    "fc": pb_info.get("fc") if pb_info else None,
+                    "predictedAch": pb_pred,
+                },
+            }
+        )
 
-    draft_steps = build_draft_sequence(pool_size=len(selected), match_format=eff_format, first_player=first_player)
+    draft_steps = build_draft_sequence(
+        pool_size=len(selected), match_format=eff_format, first_player=first_player
+    )
 
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
     now_jst = now_utc.astimezone(JST_TZ).replace(second=0, microsecond=0)
 
     return {
@@ -437,7 +531,9 @@ def _match_player_scores_to_sheets(
         sid = _sheet_id_for_record(r)
         if sid is None:
             continue
-        if sid not in best_map or float(r.get("achievementRate", 0)) > float(best_map[sid].get("achievementRate", 0)):
+        if sid not in best_map or float(r.get("achievementRate", 0)) > float(
+            best_map[sid].get("achievementRate", 0)
+        ):
             best_map[sid] = r
 
     matched: dict[str, dict[str, Any]] = {}
@@ -533,7 +629,10 @@ def check_tournament_scores_sega(
     ]:
         if not auth:
             continue
-        has_any = any(auth.get(k) for k in ("sessionId", "clal", "userId", "rawCookie", "segaId", "cacheKey"))
+        has_any = any(
+            auth.get(k)
+            for k in ("sessionId", "clal", "userId", "rawCookie", "segaId", "cacheKey")
+        )
         if not has_any:
             continue
         try:

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import functools
 import json
 import math
-from pathlib import Path
 import random
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from pve.constants import RARITY_INDEX
@@ -54,7 +54,9 @@ class EnhanceOutcome:
     ho_phu_consumed: bool = False
 
 
-def enhance_step_cost(target_level: int, ilv: int, *, cost_mult: float = 1.0) -> tuple[int, int]:
+def enhance_step_cost(
+    target_level: int, ilv: int, *, cost_mult: float = 1.0
+) -> tuple[int, int]:
     """Chi phí Cường Hóa lên cấp `target_level` (1..15) ở `ilv`:
     - SC = `round(2 * n^2 * (1 + iLv/5) * cost_mult)`
     - Huyền Thiết = `ceil(n/2)` nếu n <= 10, ngược lại `n - 5`
@@ -64,7 +66,15 @@ def enhance_step_cost(target_level: int, ilv: int, *, cost_mult: float = 1.0) ->
     if n < 1 or n > int(gd.enhance["max_level"]):
         raise ForgeError(f"Cấp Cường Hóa đích không hợp lệ: +{n}")
     f = gd.enhance["sc_formula"]
-    sc = max(1, round(float(f["base_mult"]) * (n * n) * (1.0 + max(1, int(ilv)) / float(f["ilv_divisor"])) * max(0.1, float(cost_mult))))
+    sc = max(
+        1,
+        round(
+            float(f["base_mult"])
+            * (n * n)
+            * (1.0 + max(1, int(ilv)) / float(f["ilv_divisor"]))
+            * max(0.1, float(cost_mult))
+        ),
+    )
     stones = math.ceil(n / 2) if n <= 10 else (n - 5)
     return int(sc), int(stones)
 
@@ -82,7 +92,9 @@ def preview_enhance(
     rarity = str(item["rarity"])
     max_enh = int(gd.rarities[rarity]["max_enhance"])
     if cur >= max_enh:
-        raise ForgeError(f"Pháp Bảo phẩm {gd.rarities[rarity]['name']} đã đạt giới hạn Cường Hóa +{max_enh}.")
+        raise ForgeError(
+            f"Pháp Bảo phẩm {gd.rarities[rarity]['name']} đã đạt giới hạn Cường Hóa +{max_enh}."
+        )
 
     target = cur + 1
     rates: list[float] = gd.enhance["success_rates"]
@@ -90,10 +102,14 @@ def preview_enhance(
 
     pity_lv = int(item.get("pity_level", 0))
     pity_bonus = float(item.get("pity_bonus", 0.0)) if pity_lv == target else 0.0
-    talisman_bonus = float(gd.enhance["thien_cong_phu_flat_bonus"]) if use_thien_cong_phu else 0.0
+    talisman_bonus = (
+        float(gd.enhance["thien_cong_phu_flat_bonus"]) if use_thien_cong_phu else 0.0
+    )
     eff_rate = min(100.0, round(base_rate + pity_bonus + talisman_bonus, 2))
 
-    sc_cost, stone_cost = enhance_step_cost(target, int(item["ilv"]), cost_mult=cost_mult)
+    sc_cost, stone_cost = enhance_step_cost(
+        target, int(item["ilv"]), cost_mult=cost_mult
+    )
     downgrade_from = int(gd.enhance["downgrade_from_target"])
     eff_ho_phu = bool(use_ho_phu) and (target >= downgrade_from)
     can_downgrade = (target >= downgrade_from) and not eff_ho_phu
@@ -122,7 +138,12 @@ def attempt_enhance(
 ) -> EnhanceOutcome:
     """Thực hiện 1 lần đập Cường Hóa (cập nhật bảo hiểm Thiên Công Tích Lũy và lịch sử tiêu hao)."""
     gd = get_game_data()
-    prev = preview_enhance(item, use_thien_cong_phu=use_thien_cong_phu, use_ho_phu=use_ho_phu, cost_mult=cost_mult)
+    prev = preview_enhance(
+        item,
+        use_thien_cong_phu=use_thien_cong_phu,
+        use_ho_phu=use_ho_phu,
+        cost_mult=cost_mult,
+    )
     updated = clone_item(item)
 
     updated["sc_spent"] = int(updated.get("sc_spent", 0)) + prev.sc_cost
@@ -157,7 +178,9 @@ def attempt_enhance(
             new_lv = prev.current_level
             updated["enhance"] = new_lv
             updated["pity_level"] = prev.target_level
-            updated["pity_bonus"] = round(prev.pity_bonus + prev.base_rate * pity_frac, 2)
+            updated["pity_bonus"] = round(
+                prev.pity_bonus + prev.base_rate * pity_frac, 2
+            )
             return EnhanceOutcome(
                 success=False,
                 downgraded=False,
@@ -206,18 +229,22 @@ def attempt_enhance(
     )
 
 
-def dismantle_yield(item: dict[str, Any], *, refund_stones: bool = True) -> tuple[int, int]:
+def dismantle_yield(
+    item: dict[str, Any], *, refund_stones: bool = True
+) -> tuple[int, int]:
     """Tính `(linh_tran, huyen_thiet_hoan)` khi Luyện Hóa 1 Pháp Bảo."""
     gd = get_game_data()
     dust = int(gd.rarities[str(item["rarity"])]["dust"])
     if not refund_stones:
         return dust, 0
     ratio = float(gd.enhance["dismantle"]["stone_refund_ratio"])
-    stones = int(math.floor(int(item.get("stones_spent", 0)) * ratio))
+    stones = math.floor(int(item.get("stones_spent", 0)) * ratio)
     return dust, stones
 
 
-def transfer_cost(src_item: dict[str, Any], dst_item: dict[str, Any], *, cost_mult: float = 1.0) -> tuple[int, int, int]:
+def transfer_cost(
+    src_item: dict[str, Any], dst_item: dict[str, Any], *, cost_mult: float = 1.0
+) -> tuple[int, int, int]:
     """Tính `(sc_cost, dust_cost, transferred_level)` cho Kế Thừa cường hóa (SPEC §5)."""
     gd = get_game_data()
     if src_item.get("id") == dst_item.get("id"):
@@ -227,14 +254,18 @@ def transfer_cost(src_item: dict[str, Any], dst_item: dict[str, Any], *, cost_mu
     if src_item.get("locked"):
         raise ForgeError("Pháp Bảo nguồn đang bị khóa, hãy mở khóa trước khi Kế Thừa.")
     if src_item.get("equipped"):
-        raise ForgeError("Pháp Bảo nguồn đang được trang bị, hãy tháo ra trước khi Kế Thừa.")
+        raise ForgeError(
+            "Pháp Bảo nguồn đang được trang bị, hãy tháo ra trước khi Kế Thừa."
+        )
 
     src_enh = int(src_item.get("enhance", 0))
     dst_enh = int(dst_item.get("enhance", 0))
     if src_enh <= 0:
         raise ForgeError("Pháp Bảo nguồn chưa được Cường Hóa (+0).")
     if src_enh <= dst_enh:
-        raise ForgeError(f"Cấp Cường Hóa nguồn (+{src_enh}) phải cao hơn đích (+{dst_enh}).")
+        raise ForgeError(
+            f"Cấp Cường Hóa nguồn (+{src_enh}) phải cao hơn đích (+{dst_enh})."
+        )
 
     dst_rarity = str(dst_item["rarity"])
     max_dst_enh = int(gd.rarities[dst_rarity]["max_enhance"])
@@ -244,7 +275,10 @@ def transfer_cost(src_item: dict[str, Any], dst_item: dict[str, Any], *, cost_mu
         )
 
     dst_ilv = int(dst_item["ilv"])
-    nominal_sum = sum(enhance_step_cost(k, dst_ilv, cost_mult=cost_mult)[0] for k in range(1, src_enh + 1))
+    nominal_sum = sum(
+        enhance_step_cost(k, dst_ilv, cost_mult=cost_mult)[0]
+        for k in range(1, src_enh + 1)
+    )
     tcfg = gd.enhance["transfer"]
     sc_cost = max(1, round(float(tcfg["nominal_sc_ratio"]) * nominal_sum))
     dust_cost = int(tcfg["dust_per_level"]) * src_enh
@@ -270,7 +304,9 @@ def execute_transfer(
     return updated_dst, sc_cost, dust_cost, src_dust
 
 
-def reroll_cost(item: dict[str, Any], mode: str, *, cost_mult: float = 1.0) -> tuple[int, int]:
+def reroll_cost(
+    item: dict[str, Any], mode: str, *, cost_mult: float = 1.0
+) -> tuple[int, int]:
     """Tính `(sc_cost, dust_cost)` cho `mai_giua` hoặc `tay_luyen` (SPEC §5)."""
     gd = get_game_data()
     rcfg = gd.enhance["reroll"]
@@ -283,7 +319,11 @@ def reroll_cost(item: dict[str, Any], mode: str, *, cost_mult: float = 1.0) -> t
 
     mcfg = rcfg[mode]
     base_dust = int(mcfg["dust_by_rarity"][rarity])
-    base_sc = sc_hunt_base(int(item["ilv"])) * float(mcfg["sc_hunt_mult"]) * max(0.1, float(cost_mult))
+    base_sc = (
+        sc_hunt_base(int(item["ilv"]))
+        * float(mcfg["sc_hunt_mult"])
+        * max(0.1, float(cost_mult))
+    )
 
     if mode == "tay_luyen":
         rcount = max(0, int(item.get("reroll_count", 0)))
@@ -310,7 +350,9 @@ def execute_reroll(
 
     target_aff = affixes[affix_index]
     if target_aff.get("fixed"):
-        raise ForgeError("Không thể Tẩy Luyện dòng chỉ số cố định của Bộ Trang Phục (Set).")
+        raise ForgeError(
+            "Không thể Tẩy Luyện dòng chỉ số cố định của Bộ Trang Phục (Set)."
+        )
 
     rarity = str(item["rarity"])
     slot = str(item["slot"])
@@ -321,7 +363,9 @@ def execute_reroll(
         new_val = roll_affix_value(str(old_entry["id"]), rarity, rng)
         new_entry = {"id": str(old_entry["id"]), "val": new_val, "fixed": False}
     else:
-        other_ids = {str(a["id"]) for idx, a in enumerate(affixes) if idx != affix_index}
+        other_ids = {
+            str(a["id"]) for idx, a in enumerate(affixes) if idx != affix_index
+        }
         pool = [aid for aid in slot_affix_pool(slot) if aid not in other_ids]
         if not pool:
             raise ForgeError("Không còn dòng chỉ số hợp lệ để Tẩy Luyện.")
@@ -345,7 +389,14 @@ def hoanhinh_cost(item: dict[str, Any], *, cost_mult: float = 1.0) -> tuple[int,
         raise ForgeError("Pháp Bảo Cam/Đỏ có tên riêng không thể Hoán Hình.")
 
     r_idx = RARITY_INDEX[str(item["rarity"])]
-    sc_cost = max(1, round(sc_hunt_base(int(item["ilv"])) * float(hcfg["sc_hunt_mult"]) * max(0.1, float(cost_mult))))
+    sc_cost = max(
+        1,
+        round(
+            sc_hunt_base(int(item["ilv"]))
+            * float(hcfg["sc_hunt_mult"])
+            * max(0.1, float(cost_mult))
+        ),
+    )
     dust_cost = int(hcfg["dust_per_rarity_index"]) * max(1, r_idx)
     return int(sc_cost), int(dust_cost)
 
@@ -365,9 +416,8 @@ def execute_hoanhinh(
     if slot == "weapon":
         if new_base_type not in gd.weapons:
             raise ForgeError(f"Loại Vũ Khí Chính không tồn tại: {new_base_type}")
-    elif slot == "offhand":
-        if new_base_type not in gd.offhands:
-            raise ForgeError(f"Loại Vũ Khí Phụ không tồn tại: {new_base_type}")
+    elif slot == "offhand" and new_base_type not in gd.offhands:
+        raise ForgeError(f"Loại Vũ Khí Phụ không tồn tại: {new_base_type}")
 
     if str(item.get("base_type")) == new_base_type:
         raise ForgeError("Pháp Bảo đã thuộc loại binh khí này rồi.")
@@ -393,7 +443,9 @@ def execute_hoanhinh(
     for _ in range(min(reroll_slots, len(avail))):
         picked = weighted_pick_affix(avail, rng)
         avail.remove(picked)
-        kept_affixes.append({"id": picked, "val": roll_affix_value(picked, rarity, rng), "fixed": False})
+        kept_affixes.append(
+            {"id": picked, "val": roll_affix_value(picked, rarity, rng), "fixed": False}
+        )
 
     updated["affixes"] = kept_affixes
     return updated, sc_cost, dust_cost
@@ -411,14 +463,20 @@ def craft_mythic_item(
     gd = get_game_data()
     mythic_pool = gd.uniques_cfg["mythic_pool"]
     if unique_id not in mythic_pool:
-        raise ForgeError(f"Pháp Bảo Đỏ không nằm trong danh sách Luyện Chế: {unique_id}")
+        raise ForgeError(
+            f"Pháp Bảo Đỏ không nằm trong danh sách Luyện Chế: {unique_id}"
+        )
     cost = int(gd.economy["mythic_craft"]["manh_thien_dao_cost"])
     ilv = max(1, min(50, int(player_level)))
-    item = generate_item(ilv, "do", rng, unique_id=unique_id, item_id=item_id, now_ts=now_ts)
+    item = generate_item(
+        ilv, "do", rng, unique_id=unique_id, item_id=item_id, now_ts=now_ts
+    )
     return item, cost
 
 
-def inventory_expansion_cost(current_expansions: int, *, cost_mult: float = 1.0) -> tuple[int, int]:
+def inventory_expansion_cost(
+    current_expansions: int, *, cost_mult: float = 1.0
+) -> tuple[int, int]:
     """Trả về `(sc_cost, added_slots)` cho lần mở rộng kho kế tiếp."""
     gd = get_game_data()
     inv_cfg = gd.economy["inventory"]
@@ -426,7 +484,9 @@ def inventory_expansion_cost(current_expansions: int, *, cost_mult: float = 1.0)
     idx = max(0, int(current_expansions))
     if idx >= len(prices):
         raise ForgeError(f"Kho Pháp Bảo đã mở rộng tối đa ({len(prices)} lần).")
-    return max(1, round(int(prices[idx]) * max(0.1, float(cost_mult)))), int(inv_cfg["expansion_step"])
+    return max(1, round(int(prices[idx]) * max(0.1, float(cost_mult)))), int(
+        inv_cfg["expansion_step"]
+    )
 
 
 # =============================================================================
@@ -436,7 +496,12 @@ def inventory_expansion_cost(current_expansions: int, *, cost_mult: float = 1.0)
 
 @functools.lru_cache(maxsize=1)
 def _load_endgame_forge_fallback() -> dict[str, Any]:
-    path = Path(__file__).resolve().parent.parent / "game_data" / "pve" / "endgame_forge.json"
+    path = (
+        Path(__file__).resolve().parent.parent
+        / "game_data"
+        / "pve"
+        / "endgame_forge.json"
+    )
     if not path.is_file():
         raise FileNotFoundError(f"Thiếu file dữ liệu Endgame Forge: {path}")
     with path.open("r", encoding="utf-8") as fp:
@@ -458,7 +523,9 @@ def get_endgame_forge_config() -> dict[str, Any]:
 def slot_engraving_pool(slot: str) -> list[str]:
     """Danh sách ID Linh Văn hợp lệ cho vị trí trang bị `slot`."""
     engravings = get_endgame_forge_config().get("engravings") or {}
-    return [eid for eid, ecfg in engravings.items() if slot in (ecfg.get("slots") or [])]
+    return [
+        eid for eid, ecfg in engravings.items() if slot in (ecfg.get("slots") or [])
+    ]
 
 
 def get_engraving_info(engraving: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -494,7 +561,10 @@ def get_mythic_refine_params(unique_id: str, refine_level: int = 0) -> dict[str,
     base = ucfg.get("base") or {}
     per_lv = ucfg.get("per_level") or {}
     keys = set(base.keys()) | set(per_lv.keys())
-    return {k: round(float(base.get(k, 0.0)) + float(per_lv.get(k, 0.0)) * r, 6) for k in keys}
+    return {
+        k: round(float(base.get(k, 0.0)) + float(per_lv.get(k, 0.0)) * r, 6)
+        for k in keys
+    }
 
 
 def format_mythic_refine_description(unique_id: str, refine_level: int = 0) -> str:
@@ -507,7 +577,9 @@ def format_mythic_refine_description(unique_id: str, refine_level: int = 0) -> s
         return str(base_u.get("description", ""))
 
     params = get_mythic_refine_params(unique_id, refine_level)
-    base_spd = float(((gd.uniques.get(str(unique_id)) or {}).get("stats") or {}).get("spd", 30))
+    base_spd = float(
+        ((gd.uniques.get(str(unique_id)) or {}).get("stats") or {}).get("spd", 30)
+    )
     ctx: dict[str, float] = dict(params)
     if "strike_mult" in params:
         ctx["strike_pct"] = params["strike_mult"] * 100.0
@@ -543,7 +615,9 @@ def _roll_engraving_value(ecfg: dict[str, Any], rng: random.Random) -> int | flo
     return int(rng.randint(int(lo), int(hi)))
 
 
-def _weighted_pick_engraving(pool_ids: list[str], engravings: dict[str, dict[str, Any]], rng: random.Random) -> str:
+def _weighted_pick_engraving(
+    pool_ids: list[str], engravings: dict[str, dict[str, Any]], rng: random.Random
+) -> str:
     weights = [float(engravings[eid].get("weight", 10)) for eid in pool_ids]
     total = sum(weights)
     pick = rng.uniform(0.0, total)
@@ -577,7 +651,7 @@ def _upgrade_affix_value_to_cam(affix_entry: dict[str, Any]) -> int | float:
     upgraded = max(c_lo, min(c_hi, upgraded))
     if acfg.get("is_float"):
         return round(upgraded, 2)
-    return int(round(upgraded))
+    return round(upgraded)
 
 
 def ascend_ilv_cost(
@@ -591,24 +665,35 @@ def ascend_ilv_cost(
     rarity = str(item.get("rarity", ""))
     allowed = cfg.get("allowed_rarities") or ["tim", "cam", "do"]
     if rarity not in allowed:
-        raise ForgeError("Chỉ Pháp Bảo phẩm Tím, Cam hoặc Đỏ mới có thể Tế Luyện Thăng Cấp iLv.")
+        raise ForgeError(
+            "Chỉ Pháp Bảo phẩm Tím, Cam hoặc Đỏ mới có thể Tế Luyện Thăng Cấp iLv."
+        )
 
     max_target = int(cfg.get("target_ilv", 50))
     eff_target = int(target_ilv)
     if eff_target < 1 or eff_target > max_target:
-        raise ForgeError(f"Cấp vật phẩm đích không hợp lệ (1..{max_target}): iLv {eff_target}.")
+        raise ForgeError(
+            f"Cấp vật phẩm đích không hợp lệ (1..{max_target}): iLv {eff_target}."
+        )
 
     cur_ilv = int(item.get("ilv", 1))
     if cur_ilv >= eff_target:
-        raise ForgeError(f"Pháp Bảo đã đạt iLv {cur_ilv}, không cần Thăng Cấp lên iLv {eff_target}.")
+        raise ForgeError(
+            f"Pháp Bảo đã đạt iLv {cur_ilv}, không cần Thăng Cấp lên iLv {eff_target}."
+        )
 
     delta = eff_target - cur_ilv
     rm = float((cfg.get("rarity_mult") or {}).get(rarity, 1.0))
     mult = max(0.1, float(cost_mult))
 
     raw_sc = (float(cfg["base_sc"]) + float(cfg["sc_per_ilv"]) * delta) * rm * mult
-    raw_dust = (float(cfg["base_linh_tran"]) + float(cfg["linh_tran_per_ilv"]) * delta) * rm
-    raw_stones = (float(cfg["base_huyen_thiet"]) + math.ceil(delta * float(cfg["huyen_thiet_per_ilv"]))) * rm
+    raw_dust = (
+        float(cfg["base_linh_tran"]) + float(cfg["linh_tran_per_ilv"]) * delta
+    ) * rm
+    raw_stones = (
+        float(cfg["base_huyen_thiet"])
+        + math.ceil(delta * float(cfg["huyen_thiet_per_ilv"]))
+    ) * rm
     lv_step = max(1, int(cfg.get("ilv_per_linh_van_thach", 10)))
     raw_lvt = int(cfg["base_linh_van_thach"]) + math.ceil(delta / lv_step)
 
@@ -651,7 +736,9 @@ def ascend_set_rarity_cost(
     if rarity != from_rarity:
         if rarity == str(cfg.get("to_rarity", "cam")):
             raise ForgeError("Mảnh Bộ Trang Phục này đã được Thăng Phẩm lên Cam rồi.")
-        raise ForgeError("Chỉ mảnh Bộ Trang Phục phẩm Tím mới có thể Thăng Phẩm lên Cam.")
+        raise ForgeError(
+            "Chỉ mảnh Bộ Trang Phục phẩm Tím mới có thể Thăng Phẩm lên Cam."
+        )
 
     target_ilv = int(cfg.get("target_ilv", 50))
     mult = max(0.1, float(cost_mult))
@@ -710,7 +797,9 @@ def execute_ascend_set_rarity(
     slot = str(updated["slot"])
     pool = [aid for aid in slot_affix_pool(slot) if aid not in existing_ids]
     if not pool:
-        raise ForgeError("Không còn dòng chỉ số hợp lệ để mở khóa dòng thứ 4 cho mảnh Set.")
+        raise ForgeError(
+            "Không còn dòng chỉ số hợp lệ để mở khóa dòng thứ 4 cho mảnh Set."
+        )
 
     picked_id = weighted_pick_affix(pool, rng)
     new_affix: dict[str, Any] = {
@@ -739,7 +828,9 @@ def engrave_cost(
     min_enh = int(ecfg_meta.get("min_enhance", 12))
     cur_enh = int(item.get("enhance", 0) or 0)
     if cur_enh < min_enh:
-        raise ForgeError(f"Pháp Bảo phải đạt Cường Hóa +{min_enh} trở lên mới có thể Khắc Linh Văn (hiện +{cur_enh}).")
+        raise ForgeError(
+            f"Pháp Bảo phải đạt Cường Hóa +{min_enh} trở lên mới có thể Khắc Linh Văn (hiện +{cur_enh})."
+        )
 
     slot = str(item.get("slot", ""))
     pool = slot_engraving_pool(slot)
@@ -748,7 +839,10 @@ def engrave_cost(
 
     if mode == "mai_van":
         cur_eng = item.get("engraving")
-        if not isinstance(cur_eng, dict) or str(cur_eng.get("id", "")) not in engravings:
+        if (
+            not isinstance(cur_eng, dict)
+            or str(cur_eng.get("id", "")) not in engravings
+        ):
             raise ForgeError("Pháp Bảo chưa khắc Linh Văn để Mài Giũa chỉ số.")
 
     mcfg = ecfg_meta["modes"][mode]
@@ -774,7 +868,9 @@ def execute_engrave(
 
     updated = clone_item(item)
     raw_old = item.get("engraving")
-    old_engraving = dict(raw_old) if (isinstance(raw_old, dict) and raw_old.get("id")) else None
+    old_engraving = (
+        dict(raw_old) if (isinstance(raw_old, dict) and raw_old.get("id")) else None
+    )
 
     if mode == "mai_van":
         assert old_engraving is not None
@@ -783,7 +879,11 @@ def execute_engrave(
         new_engraving: dict[str, Any] = {"id": eid, "val": new_val}
     else:
         pool = slot_engraving_pool(str(updated["slot"]))
-        if old_engraving is not None and str(old_engraving["id"]) in pool and len(pool) > 1:
+        if (
+            old_engraving is not None
+            and str(old_engraving["id"]) in pool
+            and len(pool) > 1
+        ):
             pool = [eid for eid in pool if eid != str(old_engraving["id"])]
         picked_id = _weighted_pick_engraving(pool, engravings, rng)
         new_val = _roll_engraving_value(engravings[picked_id], rng)
@@ -847,13 +947,23 @@ def execute_refine_mythic(
 
     if sacrifice_item is not None:
         if item.get("id") is not None and sacrifice_item.get("id") == item.get("id"):
-            raise ForgeError("Không thể dùng chính Pháp Bảo đang Tinh Luyện làm vật dung hợp.")
-        if str(sacrifice_item.get("rarity", "")) != "do" or sacrifice_item.get("unique_id") != item.get("unique_id"):
-            raise ForgeError("Pháp Bảo dung hợp phải là Pháp Bảo Đỏ trùng tên cùng loại.")
+            raise ForgeError(
+                "Không thể dùng chính Pháp Bảo đang Tinh Luyện làm vật dung hợp."
+            )
+        if str(sacrifice_item.get("rarity", "")) != "do" or sacrifice_item.get(
+            "unique_id"
+        ) != item.get("unique_id"):
+            raise ForgeError(
+                "Pháp Bảo dung hợp phải là Pháp Bảo Đỏ trùng tên cùng loại."
+            )
         if sacrifice_item.get("equipped"):
-            raise ForgeError("Pháp Bảo dung hợp đang được trang bị, hãy tháo ra trước khi Tinh Luyện.")
+            raise ForgeError(
+                "Pháp Bảo dung hợp đang được trang bị, hãy tháo ra trước khi Tinh Luyện."
+            )
         if sacrifice_item.get("locked"):
-            raise ForgeError("Pháp Bảo dung hợp đang bị khóa, hãy mở khóa trước khi Tinh Luyện.")
+            raise ForgeError(
+                "Pháp Bảo dung hợp đang bị khóa, hãy mở khóa trước khi Tinh Luyện."
+            )
 
     updated = clone_item(item)
     updated["refine_level"] = costs["next_refine_level"]

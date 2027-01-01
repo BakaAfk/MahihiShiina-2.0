@@ -11,10 +11,11 @@ class VoicechatCommands(commands.Cog):
         """Safe disconnect and cleanup voice client"""
         vc = guild.voice_client
         if vc is not None:
-            try:
-                vc.stop()
-            except Exception:
-                pass
+            if isinstance(vc, disnake.VoiceClient):
+                try:
+                    vc.stop()
+                except Exception:
+                    pass
             try:
                 await vc.disconnect(force=True)
             except Exception:
@@ -31,9 +32,16 @@ class VoicechatCommands(commands.Cog):
         inter: disnake.ApplicationCommandInteraction,
         channel: disnake.VoiceChannel | None,
     ):
-        if not channel:
-            if inter.author.voice and inter.author.voice.channel:
-                channel = inter.author.voice.channel
+        guild = inter.guild
+        if guild is None:
+            await send_error(inter, "Lệnh chỉ hoạt động trong server.")
+            return
+
+        target_channel: disnake.VoiceChannel | disnake.StageChannel | None = channel
+        if target_channel is None:
+            voice_state = getattr(inter.author, "voice", None)
+            if voice_state and voice_state.channel:
+                target_channel = voice_state.channel
             else:
                 await send_error(
                     inter,
@@ -44,26 +52,34 @@ class VoicechatCommands(commands.Cog):
 
         await inter.response.defer(ephemeral=True)
 
-        vc = inter.guild.voice_client
-        if vc is not None and vc.is_connected() and vc.channel and vc.channel.id == channel.id:
+        vc = guild.voice_client
+        if (
+            isinstance(vc, disnake.VoiceClient)
+            and vc.is_connected()
+            and vc.channel
+            and vc.channel.id == target_channel.id
+        ):
             await inter.edit_original_message(
-                embed=info_embed("Bot đã ở trong kênh", f"Bot hiện đã kết nối trong {channel.mention} rồi.")
+                embed=info_embed(
+                    "Bot đã ở trong kênh",
+                    f"Bot hiện đã kết nối trong {target_channel.mention} rồi.",
+                )
             )
             return
 
-        await self._safe_disconnect(inter.guild)
+        await self._safe_disconnect(guild)
 
         try:
-            await asyncio.wait_for(channel.connect(), timeout=15.0)
+            await asyncio.wait_for(target_channel.connect(), timeout=15.0)
             embed = make_embed(
                 title="Đã tham gia kênh Voice",
-                description=f"Bot đã kết nối thành công vào {channel.mention}.",
+                description=f"Bot đã kết nối thành công vào {target_channel.mention}.",
                 color=Theme.VOICE,
                 requester=inter.author,
             )
             await inter.edit_original_message(embed=embed)
-        except asyncio.TimeoutError:
-            await self._safe_disconnect(inter.guild)
+        except TimeoutError:
+            await self._safe_disconnect(guild)
             await inter.edit_original_message(
                 embed=make_embed(
                     title="Quá thời gian kết nối",
@@ -72,7 +88,7 @@ class VoicechatCommands(commands.Cog):
                 )
             )
         except Exception as exc:
-            await self._safe_disconnect(inter.guild)
+            await self._safe_disconnect(guild)
             await inter.edit_original_message(
                 embed=make_embed(
                     title="Lỗi kết nối Voice",
@@ -82,19 +98,34 @@ class VoicechatCommands(commands.Cog):
             )
 
     async def _run_voiceleave(self, inter: disnake.ApplicationCommandInteraction):
+        guild = inter.guild
+        if guild is None:
+            await send_error(inter, "Lệnh chỉ hoạt động trong server.")
+            return
+
         await inter.response.defer(ephemeral=True)
-        vc = inter.guild.voice_client
-        me_channel = inter.guild.me.voice.channel if inter.guild.me and inter.guild.me.voice else None
+        vc = guild.voice_client
+        me_channel = guild.me.voice.channel if guild.me and guild.me.voice else None
         if vc is None and me_channel is None:
             await inter.edit_original_message(
-                embed=info_embed("Bot chưa kết nối Voice", "Bot hiện không ở trong kênh voice nào.")
+                embed=info_embed(
+                    "Bot chưa kết nối Voice", "Bot hiện không ở trong kênh voice nào."
+                )
             )
             return
 
-        channel_name = vc.channel.name if (vc and vc.channel) else (me_channel.name if me_channel else "Voice")
-        await self._safe_disconnect(inter.guild)
+        channel_name = (
+            getattr(vc.channel, "name", "Voice")
+            if (vc and vc.channel)
+            else (me_channel.name if me_channel else "Voice")
+        )
+        await self._safe_disconnect(guild)
         await inter.edit_original_message(
-            embed=success_embed("Đã rời kênh Voice", f"Bot đã ngắt kết nối khỏi **{channel_name}**.", requester=inter.author)
+            embed=success_embed(
+                "Đã rời kênh Voice",
+                f"Bot đã ngắt kết nối khỏi **{channel_name}**.",
+                requester=inter.author,
+            )
         )
 
     @commands.slash_command(name="voicejoin", description="Mời bot tham gia kênh voice")
@@ -107,7 +138,9 @@ class VoicechatCommands(commands.Cog):
     ):
         await self._run_voicejoin(inter, channel)
 
-    @commands.slash_command(name="join", description="Alias của /voicejoin — Mời bot tham gia kênh voice")
+    @commands.slash_command(
+        name="join", description="Alias của /voicejoin — Mời bot tham gia kênh voice"
+    )
     async def join(
         self,
         inter: disnake.ApplicationCommandInteraction,
@@ -117,15 +150,21 @@ class VoicechatCommands(commands.Cog):
     ):
         await self._run_voicejoin(inter, channel)
 
-    @commands.slash_command(name="voiceleave", description="Cho bot rời khỏi kênh voice hiện tại")
+    @commands.slash_command(
+        name="voiceleave", description="Cho bot rời khỏi kênh voice hiện tại"
+    )
     async def voiceleave(self, inter: disnake.ApplicationCommandInteraction):
         await self._run_voiceleave(inter)
 
-    @commands.slash_command(name="leave", description="Alias của /voiceleave — Cho bot rời kênh voice")
+    @commands.slash_command(
+        name="leave", description="Alias của /voiceleave — Cho bot rời kênh voice"
+    )
     async def leave(self, inter: disnake.ApplicationCommandInteraction):
         await self._run_voiceleave(inter)
 
-    @commands.slash_command(name="dc", description="Alias của /voiceleave — Ngắt kết nối voice")
+    @commands.slash_command(
+        name="dc", description="Alias của /voiceleave — Ngắt kết nối voice"
+    )
     async def dc(self, inter: disnake.ApplicationCommandInteraction):
         await self._run_voiceleave(inter)
 

@@ -1,18 +1,52 @@
 from __future__ import annotations
 
-from copy import deepcopy
 import json
 import math
 import os
-from pathlib import Path
 import threading
-from typing import Any
+from copy import deepcopy
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from utils.auto_reply import (
     MAX_AUTO_REPLY_RULES,
     normalize_auto_reply_rules,
     serialize_auto_reply_rules_web,
 )
+
+if TYPE_CHECKING:
+    LOG_CHANNEL_ID: int
+    DM_DUMP_CHANNEL_ID: int
+    HEX_CHANNEL_ID: int
+    POKETWO_CHANNEL_ID: int
+    MUTED_ROLE_ID: int
+    POKETWO_PING_ROLE_ID: int
+    GUILD_ID: int
+    ADMIN_ROLE_IDS: list[int]
+    MEMBER_COUNTER_CHANNEL_IDS: dict[str, int]
+    TRUONG_WORDS: list[str]
+    TRUONG_COUNTER_FILE: str
+    SERVER_RECORD_FILE: str
+    USER_RECORD_FILE: str
+    ACTIVITY_DB_FILE: str
+    BACKFILL_PAGE_DELAY: float
+    MODMAIL_DB_FILE: str
+    ECONOMY_DB_FILE: str
+    LOGS_DB_FILE: str
+    DASHBOARD_ENABLED: bool
+    DASHBOARD_HOST: str
+    DASHBOARD_PORT: int
+    DASHBOARD_PUBLIC_URL: str
+    FEATURE_FLAGS: dict[str, bool]
+    AUTO_REPLY_CONFIG: dict[str, Any]
+    STORY_CONFIG: dict[str, Any]
+    PET_CONFIG: dict[str, Any]
+    ECONOMY_CONFIG: dict[str, Any]
+    CCCD_CONFIG: dict[str, Any]
+    PATHWAY_CONFIG: dict[str, Any]
+    PVE_CONFIG: dict[str, Any]
+    LOGGING_CONFIG: dict[str, Any]
+    CASINO_CONFIG: dict[str, Any]
 
 
 CONFIG_FILE = Path(__file__).resolve().parent / "server_config.json"
@@ -35,13 +69,29 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "dnd": 1367503242958737478,
     },
     "TRUONG_WORDS": [
-        "truong loz", "truong lon", "em yeu truong em", "tron luong",
-        "trường loz", "trường lon", "em yêu trường em", "trốn lường",
-        "truờng lồn", "truờng lớn", "chồn lường",
-        "dm truong", "đm truong", "đm trường", "dm trường",
-        "l truong", "l trường", "truong l", "trường l",
+        "truong loz",
+        "truong lon",
+        "em yeu truong em",
+        "tron luong",
+        "trường loz",
+        "trường lon",
+        "em yêu trường em",
+        "trốn lường",
+        "truờng lồn",
+        "truờng lớn",
+        "chồn lường",
+        "dm truong",
+        "đm truong",
+        "đm trường",
+        "dm trường",
+        "l truong",
+        "l trường",
+        "truong l",
+        "trường l",
     ],
-    "TRUONG_COUNTER_FILE": str(_BASE_DIR / "cogs" / "Some fun tracking cmd" / "chuitruong.txt"),
+    "TRUONG_COUNTER_FILE": str(
+        _BASE_DIR / "cogs" / "Some fun tracking cmd" / "chuitruong.txt"
+    ),
     "SERVER_RECORD_FILE": str(_BASE_DIR / "KarutaRecord" / "server.json"),
     "USER_RECORD_FILE": str(_BASE_DIR / "KarutaRecord" / "user.json"),
     "ACTIVITY_DB_FILE": str(_BASE_DIR / "data" / "dashboard_stats.db"),
@@ -313,7 +363,9 @@ def is_log_exempt_channel(channel_id: int | str | None) -> bool:
         cid = int(channel_id)
     except (TypeError, ValueError):
         return False
-    return cid in LOG_EXEMPT_CHANNEL_IDS or cid in _parse_env_id_set("LOG_EXEMPT_CHANNEL_IDS")
+    return cid in LOG_EXEMPT_CHANNEL_IDS or cid in _parse_env_id_set(
+        "LOG_EXEMPT_CHANNEL_IDS"
+    )
 
 
 def is_log_exempt_user(user_id: int | str | None) -> bool:
@@ -324,6 +376,7 @@ def is_log_exempt_user(user_id: int | str | None) -> bool:
     except (TypeError, ValueError):
         return False
     return uid in LOG_EXEMPT_USER_IDS or uid in _parse_env_id_set("LOG_EXEMPT_USER_IDS")
+
 
 # Keys that are read-only filesystem/infrastructure paths (never editable from web/commands)
 NON_EDITABLE_KEYS = {
@@ -376,7 +429,10 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     # Auto-Reply / Trigger Rules
     "AUTO_REPLY_CONFIG.default_cooldown_sec": {"type": "int", "min": 0, "max": 86400},
     "AUTO_REPLY_CONFIG.ignored_channel_ids": {"type": "id_list"},
-    "AUTO_REPLY_CONFIG.rules": {"type": "auto_reply_rules", "max_items": MAX_AUTO_REPLY_RULES},
+    "AUTO_REPLY_CONFIG.rules": {
+        "type": "auto_reply_rules",
+        "max_items": MAX_AUTO_REPLY_RULES,
+    },
     # ORV Story System (v1)
     "STORY_CONFIG.min_bet_mines": {"type": "int", "min": 1, "max": 100000},
     "STORY_CONFIG.min_bet_bj": {"type": "int", "min": 1, "max": 100000},
@@ -482,8 +538,16 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "PATHWAY_CONFIG.lotm_drop_chance": {"type": "float", "min": 0.0, "max": 1.0},
     "PATHWAY_CONFIG.special_drop_chance": {"type": "float", "min": 0.0, "max": 1.0},
     "PATHWAY_CONFIG.affinity_drop_bonus": {"type": "float", "min": 0.0, "max": 0.5},
-    "PATHWAY_CONFIG.beyonder_lotm_drop_chance": {"type": "float", "min": 0.0, "max": 1.0},
-    "PATHWAY_CONFIG.beyonder_special_drop_chance": {"type": "float", "min": 0.0, "max": 1.0},
+    "PATHWAY_CONFIG.beyonder_lotm_drop_chance": {
+        "type": "float",
+        "min": 0.0,
+        "max": 1.0,
+    },
+    "PATHWAY_CONFIG.beyonder_special_drop_chance": {
+        "type": "float",
+        "min": 0.0,
+        "max": 1.0,
+    },
     "PATHWAY_CONFIG.beyonder_affinity_bonus": {"type": "float", "min": 0.0, "max": 0.5},
     "PATHWAY_CONFIG.potion_pity_works": {"type": "int", "min": 1, "max": 500},
     "PATHWAY_CONFIG.digestion_chance": {"type": "float", "min": 0.05, "max": 1.0},
@@ -491,7 +555,11 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "PATHWAY_CONFIG.digestion_gain_max": {"type": "int", "min": 1, "max": 100},
     "PATHWAY_CONFIG.material_drop_chance": {"type": "float", "min": 0.05, "max": 1.0},
     "PATHWAY_CONFIG.material_pity_works": {"type": "int", "min": 1, "max": 50},
-    "PATHWAY_CONFIG.lose_control_digestion_penalty": {"type": "int", "min": 0, "max": 100},
+    "PATHWAY_CONFIG.lose_control_digestion_penalty": {
+        "type": "int",
+        "min": 0,
+        "max": 100,
+    },
     "CCCD_CONFIG.pawn_pct": {"type": "int", "min": 1, "max": 50},
     "CCCD_CONFIG.redeem_pct": {"type": "int", "min": 100, "max": 300},
     "CCCD_CONFIG.due_seconds": {"type": "int", "min": 60, "max": 86400},
@@ -528,12 +596,20 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "ECONOMY_CONFIG.rob_steal_max_pct": {"type": "int", "min": 1, "max": 90},
     "ECONOMY_CONFIG.rob_fine_pct": {"type": "int", "min": 1, "max": 80},
     "ECONOMY_CONFIG.rob_cooldown_sec": {"type": "int", "min": 60, "max": 172800},
-    "ECONOMY_CONFIG.rob_shield_block_chance": {"type": "float", "min": 0.05, "max": 1.0},
+    "ECONOMY_CONFIG.rob_shield_block_chance": {
+        "type": "float",
+        "min": 0.05,
+        "max": 1.0,
+    },
     "ECONOMY_CONFIG.bank_max_balance": {"type": "int", "min": 0, "max": 1000000000},
     "ECONOMY_CONFIG.bank_max_pct": {"type": "int", "min": 0, "max": 100},
     "ECONOMY_CONFIG.bank_min_safe_floor": {"type": "int", "min": 0, "max": 100000},
     "ECONOMY_CONFIG.bank_withdraw_fee_pct": {"type": "int", "min": 0, "max": 25},
-    "ECONOMY_CONFIG.bank_withdraw_cooldown_sec": {"type": "int", "min": 0, "max": 86400},
+    "ECONOMY_CONFIG.bank_withdraw_cooldown_sec": {
+        "type": "int",
+        "min": 0,
+        "max": 86400,
+    },
     "ECONOMY_CONFIG.transfer_tax_pct": {"type": "int", "min": 0, "max": 30},
     "ECONOMY_CONFIG.allowed_channel_ids": {"type": "id_list"},
     "ECONOMY_CONFIG.blocked_channel_ids": {"type": "id_list"},
@@ -624,7 +700,9 @@ def validate_setting_value(dotted_key: str, value: Any) -> Any:
     """Validate and coerce a setting value against CONFIG_VALIDATION_RULES."""
     top_key = dotted_key.split(".", 1)[0]
     if top_key in NON_EDITABLE_KEYS:
-        raise ValueError(f"Thiết lập '{dotted_key}' không được phép chỉnh sửa từ runtime.")
+        raise ValueError(
+            f"Thiết lập '{dotted_key}' không được phép chỉnh sửa từ runtime."
+        )
 
     rule = CONFIG_VALIDATION_RULES.get(dotted_key)
     if rule is None:
@@ -665,7 +743,9 @@ def validate_setting_value(dotted_key: str, value: Any) -> Any:
         seen_s: set[str] = set()
         for s in raw_items:
             if len(s) > max_item_len:
-                raise ValueError(f"Phần tử '{s[:20]}...' vượt quá {max_item_len} ký tự.")
+                raise ValueError(
+                    f"Phần tử '{s[:20]}...' vượt quá {max_item_len} ký tự."
+                )
             low = s.lower()
             if low not in seen_s:
                 seen_s.add(low)
@@ -691,7 +771,9 @@ def validate_setting_value(dotted_key: str, value: Any) -> Any:
         except (TypeError, ValueError) as exc:
             raise ValueError(f"'{dotted_key}' phải là số hợp lệ.") from exc
         if not math.isfinite(raw_fv):
-            raise ValueError(f"'{dotted_key}' phải là số hữu hạn hợp lệ (không được là NaN hoặc vô cực).")
+            raise ValueError(
+                f"'{dotted_key}' phải là số hữu hạn hợp lệ (không được là NaN hoặc vô cực)."
+            )
         fv = round(raw_fv, 4)
         if "min" in rule and fv < rule["min"]:
             raise ValueError(f"'{dotted_key}' phải >= {rule['min']}.")
@@ -701,12 +783,16 @@ def validate_setting_value(dotted_key: str, value: Any) -> Any:
     if kind == "str":
         sv = str(value if value is not None else "").strip()
         if "min_len" in rule and len(sv) < rule["min_len"]:
-            raise ValueError(f"'{dotted_key}' phải dài ít nhất {rule['min_len']} ký tự.")
+            raise ValueError(
+                f"'{dotted_key}' phải dài ít nhất {rule['min_len']} ký tự."
+            )
         if "max_len" in rule and len(sv) > rule["max_len"]:
             raise ValueError(f"'{dotted_key}' không vượt quá {rule['max_len']} ký tự.")
         return sv
     if kind == "auto_reply_rules":
-        return normalize_auto_reply_rules(value, max_items=int(rule.get("max_items", MAX_AUTO_REPLY_RULES)))
+        return normalize_auto_reply_rules(
+            value, max_items=int(rule.get("max_items", MAX_AUTO_REPLY_RULES))
+        )
 
     raise ValueError(f"Kiểu cấu hình chưa hỗ trợ: {kind}")
 
@@ -739,7 +825,9 @@ def save_settings() -> None:
         CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
         tmp_file = CONFIG_FILE.with_suffix(".json.tmp")
         with tmp_file.open("w", encoding="utf-8") as file:
-            json.dump(RUNTIME_SETTINGS, file, indent=4, ensure_ascii=False, allow_nan=False)
+            json.dump(
+                RUNTIME_SETTINGS, file, indent=4, ensure_ascii=False, allow_nan=False
+            )
         os.replace(tmp_file, CONFIG_FILE)
 
 
@@ -797,11 +885,19 @@ def check_economy_channel_access(channel: Any) -> str | None:
 
     def _fmt_allowed_list() -> str:
         mentions = ", ".join(f"<#{cid}>" for cid in effective_allowed[:5])
-        extra = f" (+{len(effective_allowed) - 5} kênh khác)" if len(effective_allowed) > 5 else ""
+        extra = (
+            f" (+{len(effective_allowed) - 5} kênh khác)"
+            if len(effective_allowed) > 5
+            else ""
+        )
         return f"{mentions}{extra}"
 
     if ch_id in blocked_set or (parent_id and parent_id in blocked_set):
-        hint = f" Bạn có thể dùng lệnh tại: {_fmt_allowed_list()}." if effective_allowed else ""
+        hint = (
+            f" Bạn có thể dùng lệnh tại: {_fmt_allowed_list()}."
+            if effective_allowed
+            else ""
+        )
         return f"Kênh này không được phép sử dụng lệnh Economy.{hint}"
 
     if allowed:
@@ -821,10 +917,14 @@ def set_setting(key: str, value: Any) -> None:
         save_settings()
 
 
-def set_nested(dotted_key: str, value: Any, *, validate: bool = True) -> tuple[Any, Any]:
+def set_nested(
+    dotted_key: str, value: Any, *, validate: bool = True
+) -> tuple[Any, Any]:
     """Set a dotted config path, persist atomically, and return (old_value, new_value)."""
     with _CONFIG_LOCK:
-        coerced = validate_setting_value(dotted_key, value) if validate else deepcopy(value)
+        coerced = (
+            validate_setting_value(dotted_key, value) if validate else deepcopy(value)
+        )
         parts = dotted_key.split(".")
         cur: Any = RUNTIME_SETTINGS
         for part in parts[:-1]:
@@ -863,11 +963,15 @@ def _flatten_patch(patch: dict[str, Any], prefix: str = "") -> dict[str, Any]:
 def _validate_cross_field_invariants(settings: dict[str, Any]) -> None:
     eco = settings.get("ECONOMY_CONFIG", {})
     if eco.get("msg_reward_min", 0) > eco.get("msg_reward_max", 0):
-        raise ValueError("ECONOMY_CONFIG.msg_reward_min không được lớn hơn msg_reward_max.")
+        raise ValueError(
+            "ECONOMY_CONFIG.msg_reward_min không được lớn hơn msg_reward_max."
+        )
     if eco.get("work_min", 0) > eco.get("work_max", 0):
         raise ValueError("ECONOMY_CONFIG.work_min không được lớn hơn work_max.")
     if eco.get("rob_steal_min_pct", 0) > eco.get("rob_steal_max_pct", 0):
-        raise ValueError("ECONOMY_CONFIG.rob_steal_min_pct không được lớn hơn rob_steal_max_pct.")
+        raise ValueError(
+            "ECONOMY_CONFIG.rob_steal_min_pct không được lớn hơn rob_steal_max_pct."
+        )
     casino = settings.get("CASINO_CONFIG", {})
     if casino.get("min_bet", 1) > casino.get("max_bet", 1):
         raise ValueError("CASINO_CONFIG.min_bet không được lớn hơn max_bet.")
@@ -875,10 +979,14 @@ def _validate_cross_field_invariants(settings: dict[str, Any]) -> None:
         raise ValueError("CASINO_CONFIG.min_bet không được lớn hơn pvp_max_bet.")
     pathway = settings.get("PATHWAY_CONFIG", {})
     if pathway.get("digestion_gain_min", 1) > pathway.get("digestion_gain_max", 1):
-        raise ValueError("PATHWAY_CONFIG.digestion_gain_min không được lớn hơn digestion_gain_max.")
+        raise ValueError(
+            "PATHWAY_CONFIG.digestion_gain_min không được lớn hơn digestion_gain_max."
+        )
     cccd = settings.get("CCCD_CONFIG", {})
     if cccd.get("min_due_seconds", 60) > cccd.get("max_due_seconds", 300):
-        raise ValueError("CCCD_CONFIG.min_due_seconds không được lớn hơn max_due_seconds.")
+        raise ValueError(
+            "CCCD_CONFIG.min_due_seconds không được lớn hơn max_due_seconds."
+        )
     story = settings.get("STORY_CONFIG", {})
     if story:
         story_defaults = DEFAULT_SETTINGS["STORY_CONFIG"]
@@ -895,7 +1003,10 @@ def _validate_cross_field_invariants(settings: dict[str, Any]) -> None:
             "lie_eater_save_cap",
             "daily_casino_cap",
         ):
-            vals = [int(story.get(f"{prefix}_t{tier}", story_defaults[f"{prefix}_t{tier}"])) for tier in (1, 2, 3, 4)]
+            vals = [
+                int(story.get(f"{prefix}_t{tier}", story_defaults[f"{prefix}_t{tier}"]))
+                for tier in (1, 2, 3, 4)
+            ]
             if not (vals[0] <= vals[1] <= vals[2] <= vals[3]):
                 raise ValueError(
                     f"STORY_CONFIG.{prefix}_t1..t4 phải tăng dần hoặc bằng nhau (t1 <= t2 <= t3 <= t4)."
@@ -916,7 +1027,9 @@ def _validate_cross_field_invariants(settings: dict[str, Any]) -> None:
         + float(pet.get("rate_mythic", 0.1))
     )
     if not math.isfinite(total_rate) or abs(total_rate - 100.0) > 0.05:
-        raise ValueError(f"Tổng 5 tỉ lệ rơi trong PET_CONFIG phải bằng đúng 100.0% (hiện tại: {total_rate:.2f}%).")
+        raise ValueError(
+            f"Tổng 5 tỉ lệ rơi trong PET_CONFIG phải bằng đúng 100.0% (hiện tại: {total_rate:.2f}%)."
+        )
     if int(pet.get("pity_epic", 15)) > int(pet.get("pity_legendary", 80)):
         raise ValueError("PET_CONFIG.pity_epic không được lớn hơn pity_legendary.")
     if int(pet.get("pity_legendary", 80)) > int(pet.get("pity_mythic", 400)):
@@ -951,7 +1064,9 @@ def update_config_patch(patch: dict[str, Any]) -> list[dict[str, Any]]:
             old_val = deepcopy(cur[leaf])
             if old_val != coerced:
                 cur[leaf] = coerced
-                changes.append({"key": dotted_key, "old": old_val, "new": deepcopy(coerced)})
+                changes.append(
+                    {"key": dotted_key, "old": old_val, "new": deepcopy(coerced)}
+                )
 
         _validate_cross_field_invariants(candidate)
 
@@ -1020,7 +1135,9 @@ def reset_setting(key: str | None = None) -> list[dict[str, Any]]:
             new_snapshot = get_editable_config()
             for k in new_snapshot:
                 if old_snapshot.get(k) != new_snapshot[k]:
-                    changes.append({"key": k, "old": old_snapshot.get(k), "new": new_snapshot[k]})
+                    changes.append(
+                        {"key": k, "old": old_snapshot.get(k), "new": new_snapshot[k]}
+                    )
         else:
             parts = key.split(".")
             if parts[0] in NON_EDITABLE_KEYS:

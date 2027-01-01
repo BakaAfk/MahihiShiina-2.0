@@ -10,12 +10,18 @@ class ConvertHex(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    async def _run_hex(self, inter: disnake.ApplicationCommandInteraction, hex_string: str):
+    async def _run_hex(
+        self, inter: disnake.ApplicationCommandInteraction, hex_string: str
+    ):
         try:
             raw = bytes.fromhex(hex_string.strip())
             text = raw.decode("utf-8")
         except (ValueError, UnicodeDecodeError):
-            await send_error(inter, "Chuỗi Hex không hợp lệ hoặc không thể giải mã UTF-8.", title="Hex không hợp lệ")
+            await send_error(
+                inter,
+                "Chuỗi Hex không hợp lệ hoặc không thể giải mã UTF-8.",
+                title="Hex không hợp lệ",
+            )
             return
 
         safe_text = truncate(text.replace("```", "'''"), 1800)
@@ -29,7 +35,9 @@ class ConvertHex(commands.Cog):
         embed.add_field(name="Độ dài chuỗi", value=f"`{len(text)} ký tự`", inline=True)
         await inter.response.send_message(embed=embed)
 
-    @commands.slash_command(name="hex2text", description="Chuyển đổi chuỗi Hex sang văn bản")
+    @commands.slash_command(
+        name="hex2text", description="Chuyển đổi chuỗi Hex sang văn bản"
+    )
     async def hex2text(
         self,
         inter: disnake.ApplicationCommandInteraction,

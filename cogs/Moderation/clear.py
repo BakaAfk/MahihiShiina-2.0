@@ -18,30 +18,39 @@ class Clear(commands.Cog):
         amount: int,
         member: disnake.Member | None,
     ):
+        purge_fn = getattr(inter.channel, "purge", None)
+        if not callable(purge_fn):
+            await send_error(
+                inter, "Kênh hiện tại không hỗ trợ xóa tin nhắn hàng loạt."
+            )
+            return
+
         await inter.response.defer(ephemeral=True)
 
-        def _check(message):
-            if member:
+        if member:
+            matched = 0
+
+            def _check(message: disnake.Message) -> bool:
+                nonlocal matched
                 if message.author != member:
                     return False
-                _check.count += 1
-                return _check.count <= amount
-            return True
+                matched += 1
+                return matched <= amount
 
-        _check.count = 0
-
-        if member:
-            deleted_messages = await inter.channel.purge(limit=1000, check=_check)
+            deleted_messages = await purge_fn(limit=1000, check=_check)
         else:
-            deleted_messages = await inter.channel.purge(limit=amount)
+            deleted_messages = await purge_fn(limit=amount)
 
+        channel_mention = getattr(inter.channel, "mention", f"<#{inter.channel.id}>")
         summary = success_embed(
             "Đã dọn dẹp tin nhắn",
-            f"Đã xóa thành công **{len(deleted_messages)}** tin nhắn trong {inter.channel.mention}.",
+            f"Đã xóa thành công **{len(deleted_messages)}** tin nhắn trong {channel_mention}.",
             requester=inter.author,
         )
         if member:
-            summary.add_field(name="Bộ lọc thành viên", value=member.mention, inline=True)
+            summary.add_field(
+                name="Bộ lọc thành viên", value=member.mention, inline=True
+            )
         summary.add_field(name="Số lượng yêu cầu", value=f"`{amount}`", inline=True)
 
         try:
@@ -51,7 +60,9 @@ class Clear(commands.Cog):
 
         self.bot.dispatch("clear_messages", inter, deleted_messages)
 
-        if inter.guild is not None and not config.is_log_exempt_channel(inter.channel.id):
+        if inter.guild is not None and not config.is_log_exempt_channel(
+            inter.channel.id
+        ):
             await emit_log(
                 self.bot,
                 guild_id=inter.guild.id,
@@ -67,20 +78,30 @@ class Clear(commands.Cog):
                 respect_ignore_user=False,
             )
 
-    @commands.slash_command(name="clear", description="Xóa nhanh tin nhắn trong kênh hiện tại")
+    @commands.slash_command(
+        name="clear", description="Xóa nhanh tin nhắn trong kênh hiện tại"
+    )
     @commands.has_permissions(manage_messages=True)
     async def clear(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        amount: int = commands.Param(ge=1, le=1000, description="Số lượng tin nhắn muốn xóa"),
-        member: disnake.Member = commands.Param(default=None, description="Chỉ xóa tin nhắn của thành viên này (tùy chọn)"),
+        amount: int = commands.Param(
+            ge=1, le=1000, description="Số lượng tin nhắn muốn xóa"
+        ),
+        member: disnake.Member = commands.Param(
+            default=None, description="Chỉ xóa tin nhắn của thành viên này (tùy chọn)"
+        ),
     ):
         await self._run_clear(inter, amount, member)
 
     @clear.error
     async def clear_error(self, inter: disnake.ApplicationCommandInteraction, error):
         if isinstance(error, commands.MissingPermissions):
-            await send_error(inter, "Bạn cần quyền `Manage Messages` để sử dụng lệnh này.", title="Thiếu quyền hạn")
+            await send_error(
+                inter,
+                "Bạn cần quyền `Manage Messages` để sử dụng lệnh này.",
+                title="Thiếu quyền hạn",
+            )
         else:
             await send_error(inter, f"Không thể xóa tin nhắn: `{error}`")
 

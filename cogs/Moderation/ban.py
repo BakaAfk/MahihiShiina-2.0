@@ -31,15 +31,20 @@ class BanCommands(commands.Cog):
         *,
         reason: str = commands.Param(description="Lý do ban"),
     ):
+        guild = inter.guild
+        if guild is None:
+            await send_error(inter, "Lệnh chỉ hoạt động trong server.")
+            return
+
         dm_embed = make_embed(
-            title=f"Bạn đã bị ban khỏi {inter.guild.name}",
+            title=f"Bạn đã bị ban khỏi {guild.name}",
             description=f"**Lý do:** {reason}",
             color=Theme.MODERATION,
-            thumbnail=inter.guild.icon.url if inter.guild.icon else None,
+            thumbnail=guild.icon.url if guild.icon else None,
         )
         dm_sent = await try_send_dm_embed(user, dm_embed)
 
-        await inter.guild.ban(user, reason=reason)
+        await guild.ban(user, reason=reason)
 
         embed = make_embed(
             title="Đã Ban Thành Viên",
@@ -50,7 +55,11 @@ class BanCommands(commands.Cog):
             requester=inter.author,
         )
         embed.add_field(name="Moderator", value=inter.author.mention, inline=True)
-        embed.add_field(name="Thông báo DM", value="Đã gửi" if dm_sent else "Không gửi được", inline=True)
+        embed.add_field(
+            name="Thông báo DM",
+            value="Đã gửi" if dm_sent else "Không gửi được",
+            inline=True,
+        )
         embed.add_field(name="Lý do", value=truncate(reason, 1000), inline=False)
 
         await inter.response.send_message(embed=embed)
@@ -58,7 +67,7 @@ class BanCommands(commands.Cog):
         same_ch = is_same_log_channel(inter, config.LOG_CHANNEL_ID)
         await emit_log(
             self.bot,
-            guild_id=inter.guild.id,
+            guild_id=guild.id,
             category="moderation",
             action="ban",
             level="warn",
@@ -76,7 +85,11 @@ class BanCommands(commands.Cog):
     @ban.error
     async def ban_error(self, inter: disnake.ApplicationCommandInteraction, error):
         if isinstance(error, commands.MissingPermissions):
-            await send_error(inter, "Bạn cần quyền `Ban Members` để sử dụng lệnh này.", title="Thiếu quyền hạn")
+            await send_error(
+                inter,
+                "Bạn cần quyền `Ban Members` để sử dụng lệnh này.",
+                title="Thiếu quyền hạn",
+            )
         else:
             await send_error(inter, f"Không thể ban thành viên: `{error}`")
 
@@ -87,7 +100,12 @@ class BanCommands(commands.Cog):
         inter: disnake.ApplicationCommandInteraction,
         user: disnake.User = commands.Param(description="Người dùng cần gỡ ban"),
     ):
-        await inter.guild.unban(user)
+        guild = inter.guild
+        if guild is None:
+            await send_error(inter, "Lệnh chỉ hoạt động trong server.")
+            return
+
+        await guild.unban(user)
 
         embed = make_embed(
             title="Đã Gỡ Ban Thành Viên",
@@ -104,7 +122,7 @@ class BanCommands(commands.Cog):
         same_ch = is_same_log_channel(inter, config.LOG_CHANNEL_ID)
         await emit_log(
             self.bot,
-            guild_id=inter.guild.id,
+            guild_id=guild.id,
             category="moderation",
             action="unban",
             level="info",
@@ -121,17 +139,29 @@ class BanCommands(commands.Cog):
     @unban.error
     async def unban_error(self, inter: disnake.ApplicationCommandInteraction, error):
         if isinstance(error, commands.MissingPermissions):
-            await send_error(inter, "Bạn cần quyền `Ban Members` để sử dụng lệnh này.", title="Thiếu quyền hạn")
+            await send_error(
+                inter,
+                "Bạn cần quyền `Ban Members` để sử dụng lệnh này.",
+                title="Thiếu quyền hạn",
+            )
         else:
             await send_error(inter, f"Không thể gỡ ban: `{error}`")
 
     async def _run_banlist(self, inter: disnake.ApplicationCommandInteraction):
+        guild = inter.guild
+        if guild is None:
+            await send_error(inter, "Lệnh chỉ hoạt động trong server.")
+            return
+
         await inter.response.defer()
-        bans = await inter.guild.bans().flatten()
+        bans = await guild.bans().flatten()
 
         if not bans:
             await inter.edit_original_message(
-                embed=info_embed("Danh sách Ban trống", "Hiện không có thành viên nào bị ban trong server này.")
+                embed=info_embed(
+                    "Danh sách Ban trống",
+                    "Hiện không có thành viên nào bị ban trong server này.",
+                )
             )
             return
 
@@ -145,7 +175,9 @@ class BanCommands(commands.Cog):
             for offset, ban_entry in enumerate(entries):
                 user = ban_entry.user
                 reason = truncate(ban_entry.reason or "Không có lý do", 120)
-                lines.append(f"**{start_num + offset}.** **{user}** (`{user.id}`)\n> Lý do: {reason}")
+                lines.append(
+                    f"**{start_num + offset}.** **{user}** (`{user.id}`)\n> Lý do: {reason}"
+                )
 
             embed = make_embed(
                 title=f"Danh sách Ban ({total} thành viên)",
@@ -163,7 +195,9 @@ class BanCommands(commands.Cog):
             view = EmbedPaginatorView(embeds, author_id=inter.author.id)
             await inter.edit_original_message(embed=embeds[0], view=view)
 
-    @commands.slash_command(name="banlist", description="Xem danh sách thành viên đang bị ban")
+    @commands.slash_command(
+        name="banlist", description="Xem danh sách thành viên đang bị ban"
+    )
     async def banlist(self, inter: disnake.ApplicationCommandInteraction):
         await self._run_banlist(inter)
 

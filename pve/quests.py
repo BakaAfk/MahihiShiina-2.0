@@ -10,14 +10,18 @@ from pve.data import get_game_data
 from pve.progression import sc_hunt_base, tuvi_hunt_base
 
 
-def generate_daily_quests(guild_id: str | int, user_id: str | int, date_str: str) -> list[dict[str, Any]]:
+def generate_daily_quests(
+    guild_id: str | int, user_id: str | int, date_str: str
+) -> list[dict[str, Any]]:
     """Chọn 3 Nhiệm Vụ Tông Môn xác định theo `(guild_id, user_id, date_str)` để idempotent."""
     gd = get_game_data()
     qcfg = gd.quests
     templates: list[dict[str, Any]] = qcfg["templates"]
     pick_cnt = min(len(templates), int(qcfg["daily_pick_count"]))
 
-    seed_bytes = hashlib.sha256(f"pve_daily:{guild_id}:{user_id}:{date_str}".encode("utf-8")).digest()
+    seed_bytes = hashlib.sha256(
+        f"pve_daily:{guild_id}:{user_id}:{date_str}".encode()
+    ).digest()
     rng = random.Random(int.from_bytes(seed_bytes[:8], "big"))
     picked = rng.sample(templates, pick_cnt)
     return [
@@ -32,7 +36,9 @@ def generate_daily_quests(guild_id: str | int, user_id: str | int, date_str: str
     ]
 
 
-def advance_quest_progress(quests: list[dict[str, Any]], event_id: str, amount: int = 1) -> tuple[list[dict[str, Any]], bool]:
+def advance_quest_progress(
+    quests: list[dict[str, Any]], event_id: str, amount: int = 1
+) -> tuple[list[dict[str, Any]], bool]:
     """Tăng tiến độ nhiệm vụ khớp `event_id`. Trả về `(updated_quests, changed)`."""
     if amount <= 0:
         return quests, False

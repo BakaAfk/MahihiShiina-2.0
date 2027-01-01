@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import re
 import secrets
-from typing import Any
 import unicodedata
+from typing import Any
 
 VALID_ACTION_TYPES = ("message", "reaction", "member_join", "voice_join")
 VALID_MATCH_MODES = ("contains", "exact", "starts_with", "ends_with", "word", "regex")
@@ -67,7 +67,9 @@ def _coerce_id_list(value: Any, field_name: str) -> list[int]:
     return cleaned
 
 
-def _coerce_int_range(value: Any, field_name: str, *, default: int, min_val: int, max_val: int) -> int:
+def _coerce_int_range(
+    value: Any, field_name: str, *, default: int, min_val: int, max_val: int
+) -> int:
     if value in (None, ""):
         return default
     if isinstance(value, bool):
@@ -103,25 +105,36 @@ def normalize_auto_reply_rule(
     raw_id = str(raw.get("id") or fallback_id or "").strip()
     if raw_id:
         if not re.fullmatch(r"[A-Za-z0-9_-]{2,40}", raw_id):
-            raise ValueError("Mã quy tắc (id) chỉ được gồm chữ, số, '_' hoặc '-' (2-40 ký tự).")
+            raise ValueError(
+                "Mã quy tắc (id) chỉ được gồm chữ, số, '_' hoặc '-' (2-40 ký tự)."
+            )
         rule_id = raw_id
     else:
         rule_id = generate_rule_id(existing_ids)
 
     action_type = str(raw.get("action_type") or "message").strip().lower()
     if action_type not in VALID_ACTION_TYPES:
-        raise ValueError(f"Loại hành động không hợp lệ: '{action_type}'. Hỗ trợ: {', '.join(VALID_ACTION_TYPES)}.")
+        raise ValueError(
+            f"Loại hành động không hợp lệ: '{action_type}'. Hỗ trợ: {', '.join(VALID_ACTION_TYPES)}."
+        )
 
     match_mode = str(raw.get("match_mode") or "contains").strip().lower()
     if match_mode not in VALID_MATCH_MODES:
-        raise ValueError(f"Kiểu so khớp không hợp lệ: '{match_mode}'. Hỗ trợ: {', '.join(VALID_MATCH_MODES)}.")
+        raise ValueError(
+            f"Kiểu so khớp không hợp lệ: '{match_mode}'. Hỗ trợ: {', '.join(VALID_MATCH_MODES)}."
+        )
 
     reply_mode_default = "reply" if action_type == "message" else "send"
     reply_mode = str(raw.get("reply_mode") or reply_mode_default).strip().lower()
     if reply_mode not in VALID_REPLY_MODES:
-        raise ValueError(f"Kiểu phản hồi không hợp lệ: '{reply_mode}'. Hỗ trợ: {', '.join(VALID_REPLY_MODES)}.")
+        raise ValueError(
+            f"Kiểu phản hồi không hợp lệ: '{reply_mode}'. Hỗ trợ: {', '.join(VALID_REPLY_MODES)}."
+        )
 
-    if action_type in ("member_join", "voice_join") and reply_mode in ("reply", "react"):
+    if action_type in ("member_join", "voice_join") and reply_mode in (
+        "reply",
+        "react",
+    ):
         reply_mode = "send"
 
     name = str(raw.get("name") or "").strip()
@@ -130,9 +143,13 @@ def normalize_auto_reply_rule(
 
     trigger = str(raw.get("trigger") or "").strip()
     if len(trigger) > MAX_TRIGGER_LEN:
-        raise ValueError(f"Nội dung kích hoạt không được vượt quá {MAX_TRIGGER_LEN} ký tự.")
+        raise ValueError(
+            f"Nội dung kích hoạt không được vượt quá {MAX_TRIGGER_LEN} ký tự."
+        )
     if action_type == "message" and not trigger:
-        raise ValueError("Quy tắc theo tin nhắn bắt buộc phải có từ khóa / cụm từ kích hoạt.")
+        raise ValueError(
+            "Quy tắc theo tin nhắn bắt buộc phải có từ khóa / cụm từ kích hoạt."
+        )
 
     case_sensitive = _coerce_bool(raw.get("case_sensitive"), default=False)
     ignore_accents = _coerce_bool(raw.get("ignore_accents"), default=False)
@@ -148,12 +165,18 @@ def normalize_auto_reply_rule(
     if not response:
         raise ValueError("Nội dung bot trả lời không được để trống.")
     if len(response) > MAX_RESPONSE_LEN:
-        raise ValueError(f"Nội dung trả lời không được vượt quá {MAX_RESPONSE_LEN} ký tự.")
+        raise ValueError(
+            f"Nội dung trả lời không được vượt quá {MAX_RESPONSE_LEN} ký tự."
+        )
 
     enabled = _coerce_bool(raw.get("enabled"), default=True)
     mention_author = _coerce_bool(raw.get("mention_author"), default=True)
-    cooldown_sec = _coerce_int_range(raw.get("cooldown_sec"), "cooldown_sec", default=5, min_val=0, max_val=86400)
-    chance_pct = _coerce_int_range(raw.get("chance_pct"), "chance_pct", default=100, min_val=1, max_val=100)
+    cooldown_sec = _coerce_int_range(
+        raw.get("cooldown_sec"), "cooldown_sec", default=5, min_val=0, max_val=86400
+    )
+    chance_pct = _coerce_int_range(
+        raw.get("chance_pct"), "chance_pct", default=100, min_val=1, max_val=100
+    )
 
     channel_ids = _coerce_id_list(raw.get("channel_ids"), "channel_ids")
     user_ids = _coerce_id_list(raw.get("user_ids"), "user_ids")
@@ -179,13 +202,17 @@ def normalize_auto_reply_rule(
     }
 
 
-def normalize_auto_reply_rules(raw_rules: Any, *, max_items: int = MAX_AUTO_REPLY_RULES) -> list[dict[str, Any]]:
+def normalize_auto_reply_rules(
+    raw_rules: Any, *, max_items: int = MAX_AUTO_REPLY_RULES
+) -> list[dict[str, Any]]:
     if raw_rules is None:
         return []
     if not isinstance(raw_rules, list):
         raise ValueError("Danh sách quy tắc Auto-Reply phải là một mảng (list).")
     if len(raw_rules) > max_items:
-        raise ValueError(f"Số quy tắc Auto-Reply vượt quá giới hạn tối đa ({max_items}).")
+        raise ValueError(
+            f"Số quy tắc Auto-Reply vượt quá giới hạn tối đa ({max_items})."
+        )
 
     normalized: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
@@ -201,14 +228,17 @@ def normalize_auto_reply_rules(raw_rules: Any, *, max_items: int = MAX_AUTO_REPL
 def serialize_auto_reply_rule_web(rule: dict[str, Any]) -> dict[str, Any]:
     """Serialize a rule dict with 64-bit Snowflake IDs as strings for lossless JS JSON."""
     out = dict(rule)
-    out["channel_ids"] = [str(x) for x in (rule.get("channel_ids") or []) if x]
-    out["user_ids"] = [str(x) for x in (rule.get("user_ids") or []) if x]
-    out["role_ids"] = [str(x) for x in (rule.get("role_ids") or []) if x]
+    for field in ("channel_ids", "user_ids", "role_ids"):
+        out[field] = [str(value) for value in (rule.get(field) or []) if value]
     return out
 
 
-def serialize_auto_reply_rules_web(rules: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    return [serialize_auto_reply_rule_web(r) for r in (rules or []) if isinstance(r, dict)]
+def serialize_auto_reply_rules_web(
+    rules: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    return [
+        serialize_auto_reply_rule_web(r) for r in (rules or []) if isinstance(r, dict)
+    ]
 
 
 def _prepare_text(text: str, *, case_sensitive: bool, ignore_accents: bool) -> str:
@@ -241,8 +271,12 @@ def match_message_trigger(content: str, rule: dict[str, Any]) -> bool:
         except re.error:
             return False
 
-    haystack = _prepare_text(content, case_sensitive=case_sensitive, ignore_accents=ignore_accents)
-    needle = _prepare_text(trigger, case_sensitive=case_sensitive, ignore_accents=ignore_accents)
+    haystack = _prepare_text(
+        content, case_sensitive=case_sensitive, ignore_accents=ignore_accents
+    )
+    needle = _prepare_text(
+        trigger, case_sensitive=case_sensitive, ignore_accents=ignore_accents
+    )
 
     if mode == "exact":
         return haystack.strip() == needle.strip()
@@ -257,7 +291,9 @@ def match_message_trigger(content: str, rule: dict[str, Any]) -> bool:
     return needle in haystack
 
 
-def match_reaction_trigger(emoji_str: str, emoji_name: str, rule: dict[str, Any]) -> bool:
+def match_reaction_trigger(
+    emoji_str: str, emoji_name: str, rule: dict[str, Any]
+) -> bool:
     """Return True if an added reaction matches a reaction-action rule."""
     trigger = str(rule.get("trigger") or "").strip()
     if not trigger:
@@ -265,7 +301,11 @@ def match_reaction_trigger(emoji_str: str, emoji_name: str, rule: dict[str, Any]
     case_sensitive = bool(rule.get("case_sensitive", False))
     if not case_sensitive:
         t = trigger.lower()
-        return t == emoji_str.lower() or t == emoji_name.lower() or t == f":{emoji_name.lower()}:"
+        return (
+            t == emoji_str.lower()
+            or t == emoji_name.lower()
+            or t == f":{emoji_name.lower()}:"
+        )
     return trigger == emoji_str or trigger == emoji_name or trigger == f":{emoji_name}:"
 
 
@@ -301,9 +341,7 @@ def matches_channel_scope(
     allowed_set = {int(x) for x in allowed_channels}
     if int(channel_id) in allowed_set:
         return True
-    if parent_channel_id and int(parent_channel_id) in allowed_set:
-        return True
-    return False
+    return bool(parent_channel_id and int(parent_channel_id) in allowed_set)
 
 
 def render_response_template(

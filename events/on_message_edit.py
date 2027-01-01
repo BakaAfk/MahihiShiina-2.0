@@ -18,10 +18,14 @@ class MessageEdit(commands.Cog):
             parts.append(message.content)
         if message.attachments:
             parts.append(
-                "(Attachments: " + ", ".join(a.filename for a in message.attachments) + ")"
+                "(Attachments: "
+                + ", ".join(a.filename for a in message.attachments)
+                + ")"
             )
         if message.stickers:
-            parts.append("(Stickers: " + ", ".join(s.name for s in message.stickers) + ")")
+            parts.append(
+                "(Stickers: " + ", ".join(s.name for s in message.stickers) + ")"
+            )
         return "\n".join(parts) or "(Không có nội dung)"
 
     @commands.Cog.listener()
@@ -36,7 +40,9 @@ class MessageEdit(commands.Cog):
 
         if before.guild is None:
             return
-        if config.is_log_exempt_channel(before.channel.id) or config.is_log_exempt_user(before.author.id):
+        if config.is_log_exempt_channel(before.channel.id) or config.is_log_exempt_user(
+            before.author.id
+        ):
             return
 
         before_text = self._describe_message(before)
@@ -48,11 +54,21 @@ class MessageEdit(commands.Cog):
             author=before.author,
             footer=f"Message ID: {before.id}",
         )
-        embed.add_field(name="Trước khi sửa", value=truncate(before_text, 1024), inline=False)
-        embed.add_field(name="Sau khi sửa", value=truncate(after_text, 1024), inline=False)
+        embed.add_field(
+            name="Trước khi sửa", value=truncate(before_text, 1024), inline=False
+        )
+        embed.add_field(
+            name="Sau khi sửa", value=truncate(after_text, 1024), inline=False
+        )
         embed.add_field(name="Người gửi", value=before.author.mention, inline=True)
-        embed.add_field(name="Kênh", value=before.channel.mention, inline=True)
-        embed.add_field(name="Liên kết", value=f"[Jump to message]({after.jump_url})", inline=True)
+        embed.add_field(
+            name="Kênh",
+            value=getattr(before.channel, "mention", f"<#{before.channel.id}>"),
+            inline=True,
+        )
+        embed.add_field(
+            name="Liên kết", value=f"[Jump to message]({after.jump_url})", inline=True
+        )
 
         await emit_log(
             self.bot,
@@ -63,7 +79,10 @@ class MessageEdit(commands.Cog):
             actor=before.author,
             channel=before.channel,
             title="Tin nhắn bị chỉnh sửa",
-            summary=truncate(f"{before.author.display_name} sửa tin nhắn tại #{getattr(before.channel, 'name', before.channel.id)}", 500),
+            summary=truncate(
+                f"{before.author.display_name} sửa tin nhắn tại #{getattr(before.channel, 'name', before.channel.id)}",
+                500,
+            ),
             details={
                 "message_id": str(before.id),
                 "before": truncate(before_text, 1500),

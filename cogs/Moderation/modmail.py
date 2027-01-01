@@ -46,7 +46,9 @@ class ModmailCommands(commands.Cog):
             await send_error(inter, thread_error)
             return None
 
-        ticket = await asyncio.to_thread(self.db.get_ticket_by_thread, inter.channel.id, open_only=True)
+        ticket = await asyncio.to_thread(
+            self.db.get_ticket_by_thread, inter.channel.id, open_only=True
+        )
         if not ticket:
             await send_error(inter, "Thread này không phải một Modmail ticket đang mở.")
             return None
@@ -64,7 +66,11 @@ class ModmailCommands(commands.Cog):
         reason: str | None,
     ):
         if not self._check_staff(inter):
-            await send_error(inter, "Bạn cần quyền Moderator/Admin để mở Modmail.", title="Thiếu quyền hạn")
+            await send_error(
+                inter,
+                "Bạn cần quyền Moderator/Admin để mở Modmail.",
+                title="Thiếu quyền hạn",
+            )
             return
         if user.bot:
             await send_error(inter, "Không thể mở Modmail với tài khoản bot.")
@@ -86,7 +92,11 @@ class ModmailCommands(commands.Cog):
             await send_error(inter, f"Không thể mở Modmail: `{exc}`")
             return
 
-        title = f"Đã mở Modmail Ticket #{ticket['id']}" if created else f"Ticket #{ticket['id']} đã tồn tại"
+        title = (
+            f"Đã mở Modmail Ticket #{ticket['id']}"
+            if created
+            else f"Ticket #{ticket['id']} đã tồn tại"
+        )
         embed = success_embed(
             title,
             f"Thread hỗ trợ cho {user.mention}: {thread.mention}",
@@ -94,7 +104,9 @@ class ModmailCommands(commands.Cog):
         )
         await inter.edit_original_message(embed=embed)
 
-    async def _run_close(self, inter: disnake.ApplicationCommandInteraction, reason: str):
+    async def _run_close(
+        self, inter: disnake.ApplicationCommandInteraction, reason: str
+    ):
         resolved = await self._require_active_thread_ticket(
             inter,
             staff_error="Bạn cần quyền Moderator/Admin để đóng Modmail.",
@@ -114,14 +126,18 @@ class ModmailCommands(commands.Cog):
         )
         try:
             await inter.edit_original_message(
-                embed=success_embed(f"Đã đóng Ticket #{ticket['id']}", "Đã gửi thông báo cho user và lưu transcript.")
+                embed=success_embed(
+                    f"Đã đóng Ticket #{ticket['id']}",
+                    "Đã gửi thông báo cho user và lưu transcript.",
+                )
             )
         except disnake.HTTPException:
             pass
-        try:
-            await inter.channel.edit(archived=True, locked=True)
-        except disnake.HTTPException:
-            pass
+        if isinstance(inter.channel, disnake.Thread):
+            try:
+                await inter.channel.edit(archived=True, locked=True)
+            except disnake.HTTPException:
+                pass
 
     async def _run_reply(
         self,
@@ -162,18 +178,30 @@ class ModmailCommands(commands.Cog):
         )
         await inter.channel.send(embed=log_in_thread)
         await inter.edit_original_message(
-            embed=success_embed("Đã gửi phản hồi", f"Tin nhắn đã được gửi qua DM tới <@{ticket['user_id']}>.")
+            embed=success_embed(
+                "Đã gửi phản hồi",
+                f"Tin nhắn đã được gửi qua DM tới <@{ticket['user_id']}>.",
+            )
         )
 
     async def _run_list(self, inter: disnake.ApplicationCommandInteraction):
         if not self._check_staff(inter):
-            await send_error(inter, "Bạn cần quyền Moderator/Admin để xem danh sách Modmail.", title="Thiếu quyền hạn")
+            await send_error(
+                inter,
+                "Bạn cần quyền Moderator/Admin để xem danh sách Modmail.",
+                title="Thiếu quyền hạn",
+            )
             return
 
-        tickets = await asyncio.to_thread(self.db.list_open_tickets, inter.guild.id if inter.guild else None)
+        tickets = await asyncio.to_thread(
+            self.db.list_open_tickets, inter.guild.id if inter.guild else None
+        )
         if not tickets:
             await inter.response.send_message(
-                embed=info_embed("Không có Modmail đang mở", "Tất cả các ticket Modmail hiện đã được xử lý."),
+                embed=info_embed(
+                    "Không có Modmail đang mở",
+                    "Tất cả các ticket Modmail hiện đã được xử lý.",
+                ),
                 ephemeral=True,
             )
             return
@@ -193,11 +221,25 @@ class ModmailCommands(commands.Cog):
         )
         await inter.response.send_message(embed=embed, ephemeral=True)
 
-    async def _run_block(self, inter: disnake.ApplicationCommandInteraction, user: disnake.User, reason: str):
+    async def _run_block(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        user: disnake.User,
+        reason: str,
+    ):
         if not self._check_staff(inter):
-            await send_error(inter, "Bạn cần quyền Moderator/Admin để chặn Modmail.", title="Thiếu quyền hạn")
+            await send_error(
+                inter,
+                "Bạn cần quyền Moderator/Admin để chặn Modmail.",
+                title="Thiếu quyền hạn",
+            )
             return
-        await asyncio.to_thread(self.db.block_user, user.id, reason, f"{inter.author.display_name} ({inter.author.id})")
+        await asyncio.to_thread(
+            self.db.block_user,
+            user.id,
+            reason,
+            f"{inter.author.display_name} ({inter.author.id})",
+        )
         await inter.response.send_message(
             embed=success_embed(
                 "Đã chặn Modmail",
@@ -207,19 +249,32 @@ class ModmailCommands(commands.Cog):
             ephemeral=True,
         )
 
-    async def _run_unblock(self, inter: disnake.ApplicationCommandInteraction, user: disnake.User):
+    async def _run_unblock(
+        self, inter: disnake.ApplicationCommandInteraction, user: disnake.User
+    ):
         if not self._check_staff(inter):
-            await send_error(inter, "Bạn cần quyền Moderator/Admin để gỡ chặn Modmail.", title="Thiếu quyền hạn")
+            await send_error(
+                inter,
+                "Bạn cần quyền Moderator/Admin để gỡ chặn Modmail.",
+                title="Thiếu quyền hạn",
+            )
             return
         removed = await asyncio.to_thread(self.db.unblock_user, user.id)
         if not removed:
             await inter.response.send_message(
-                embed=info_embed("Không nằm trong danh sách chặn", f"{user.mention} hiện không bị chặn Modmail."),
+                embed=info_embed(
+                    "Không nằm trong danh sách chặn",
+                    f"{user.mention} hiện không bị chặn Modmail.",
+                ),
                 ephemeral=True,
             )
             return
         await inter.response.send_message(
-            embed=success_embed("Đã gỡ chặn Modmail", f"{user.mention} đã có thể sử dụng Modmail trở lại.", requester=inter.author),
+            embed=success_embed(
+                "Đã gỡ chặn Modmail",
+                f"{user.mention} đã có thể sử dụng Modmail trở lại.",
+                requester=inter.author,
+            ),
             ephemeral=True,
         )
 
@@ -231,20 +286,34 @@ class ModmailCommands(commands.Cog):
         content: str | None,
     ):
         if not self._check_staff(inter):
-            await send_error(inter, "Bạn cần quyền Moderator/Admin để quản lý snippet Modmail.", title="Thiếu quyền hạn")
+            await send_error(
+                inter,
+                "Bạn cần quyền Moderator/Admin để quản lý snippet Modmail.",
+                title="Thiếu quyền hạn",
+            )
             return
 
         if action == "list":
             snippets = await asyncio.to_thread(self.db.list_snippets)
             if not snippets:
                 await inter.response.send_message(
-                    embed=info_embed("Chưa có mẫu trả lời (Snippet)", "Dùng `/modmail snippet save` để tạo mẫu mới."),
+                    embed=info_embed(
+                        "Chưa có mẫu trả lời (Snippet)",
+                        "Dùng `/modmail snippet save` để tạo mẫu mới.",
+                    ),
                     ephemeral=True,
                 )
                 return
-            lines = [f"- **`{s['name']}`**: {truncate(s['content'], 120)}" for s in snippets[:20]]
+            lines = [
+                f"- **`{s['name']}`**: {truncate(s['content'], 120)}"
+                for s in snippets[:20]
+            ]
             await inter.response.send_message(
-                embed=make_embed(title=f"Danh sách Snippet Modmail ({len(snippets)})", description="\n".join(lines), color=Theme.INFO),
+                embed=make_embed(
+                    title=f"Danh sách Snippet Modmail ({len(snippets)})",
+                    description="\n".join(lines),
+                    color=Theme.INFO,
+                ),
                 ephemeral=True,
             )
             return
@@ -255,11 +324,17 @@ class ModmailCommands(commands.Cog):
 
         if action == "save":
             if not content:
-                await send_error(inter, "Vui lòng nhập nội dung `content` cần lưu cho snippet.")
+                await send_error(
+                    inter, "Vui lòng nhập nội dung `content` cần lưu cho snippet."
+                )
                 return
-            await asyncio.to_thread(self.db.save_snippet, name, content, inter.author.display_name)
+            await asyncio.to_thread(
+                self.db.save_snippet, name, content, inter.author.display_name
+            )
             await inter.response.send_message(
-                embed=success_embed("Đã lưu Snippet", f"Đã lưu mẫu **`{name.lower()}`**."),
+                embed=success_embed(
+                    "Đã lưu Snippet", f"Đã lưu mẫu **`{name.lower()}`**."
+                ),
                 ephemeral=True,
             )
             return
@@ -270,7 +345,9 @@ class ModmailCommands(commands.Cog):
                 await send_error(inter, f"Không tìm thấy snippet `{name}`.")
                 return
             await inter.response.send_message(
-                embed=success_embed("Đã xóa Snippet", f"Đã xóa mẫu **`{name.lower()}`**."),
+                embed=success_embed(
+                    "Đã xóa Snippet", f"Đã xóa mẫu **`{name.lower()}`**."
+                ),
                 ephemeral=True,
             )
             return
@@ -283,47 +360,70 @@ class ModmailCommands(commands.Cog):
             await self._run_reply(inter, snippet["content"], None, None)
 
     # Primary command group: /modmail
-    @commands.slash_command(name="modmail", description="Quản lý hệ thống Modmail dạng Thread")
+    @commands.slash_command(
+        name="modmail", description="Quản lý hệ thống Modmail dạng Thread"
+    )
     async def modmail(self, inter: disnake.ApplicationCommandInteraction):
         pass
 
-    @modmail.sub_command(name="open", description="Mở một thread Modmail mới với người dùng")
+    @modmail.sub_command(
+        name="open", description="Mở một thread Modmail mới với người dùng"
+    )
     async def modmail_open(
         self,
         inter: disnake.ApplicationCommandInteraction,
         user: disnake.User = commands.Param(description="Người dùng cần liên hệ"),
-        reason: str = commands.Param(default=None, description="Chủ đề / lý do mở ticket"),
+        reason: str = commands.Param(
+            default=None, description="Chủ đề / lý do mở ticket"
+        ),
     ):
         await self._run_open(inter, user, reason)
 
-    @modmail.sub_command(name="close", description="Đóng thread Modmail hiện tại và lưu transcript")
+    @modmail.sub_command(
+        name="close", description="Đóng thread Modmail hiện tại và lưu transcript"
+    )
     async def modmail_close(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        reason: str = commands.Param(default="Đã giải quyết xong", description="Lý do đóng ticket"),
+        reason: str = commands.Param(
+            default="Đã giải quyết xong", description="Lý do đóng ticket"
+        ),
     ):
         await self._run_close(inter, reason)
 
-    @modmail.sub_command(name="reply", description="Trả lời người dùng trong thread Modmail (hỗ trợ ẩn danh)")
+    @modmail.sub_command(
+        name="reply",
+        description="Trả lời người dùng trong thread Modmail (hỗ trợ ẩn danh)",
+    )
     async def modmail_reply(
         self,
         inter: disnake.ApplicationCommandInteraction,
         message: str = commands.Param(description="Nội dung phản hồi"),
-        anonymous: bool = commands.Param(default=None, description="Gửi ẩn danh dưới tên Ban quản trị"),
-        attachment: disnake.Attachment = commands.Param(default=None, description="Tệp đính kèm (tùy chọn)"),
+        anonymous: bool = commands.Param(
+            default=None, description="Gửi ẩn danh dưới tên Ban quản trị"
+        ),
+        attachment: disnake.Attachment = commands.Param(
+            default=None, description="Tệp đính kèm (tùy chọn)"
+        ),
     ):
         await self._run_reply(inter, message, anonymous, attachment)
 
-    @modmail.sub_command(name="list", description="Xem danh sách các Modmail ticket đang mở")
+    @modmail.sub_command(
+        name="list", description="Xem danh sách các Modmail ticket đang mở"
+    )
     async def modmail_list(self, inter: disnake.ApplicationCommandInteraction):
         await self._run_list(inter)
 
-    @modmail.sub_command(name="block", description="Chặn một người dùng gửi tin nhắn Modmail")
+    @modmail.sub_command(
+        name="block", description="Chặn một người dùng gửi tin nhắn Modmail"
+    )
     async def modmail_block(
         self,
         inter: disnake.ApplicationCommandInteraction,
         user: disnake.User = commands.Param(description="Người dùng cần chặn"),
-        reason: str = commands.Param(default="Spam / lạm dụng Modmail", description="Lý do chặn"),
+        reason: str = commands.Param(
+            default="Spam / lạm dụng Modmail", description="Lý do chặn"
+        ),
     ):
         await self._run_block(inter, user, reason)
 
@@ -335,13 +435,20 @@ class ModmailCommands(commands.Cog):
     ):
         await self._run_unblock(inter, user)
 
-    @modmail.sub_command(name="snippet", description="Quản lý hoặc gửi mẫu trả lời nhanh (Snippet)")
+    @modmail.sub_command(
+        name="snippet", description="Quản lý hoặc gửi mẫu trả lời nhanh (Snippet)"
+    )
     async def modmail_snippet(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        action: str = commands.Param(choices=["list", "save", "send", "delete"], description="Thao tác với snippet"),
+        action: str = commands.Param(
+            choices=["list", "save", "send", "delete"],
+            description="Thao tác với snippet",
+        ),
         name: str = commands.Param(default=None, description="Tên snippet"),
-        content: str = commands.Param(default=None, description="Nội dung snippet (khi chọn save)"),
+        content: str = commands.Param(
+            default=None, description="Nội dung snippet (khi chọn save)"
+        ),
     ):
         await self._run_snippet(inter, action, name, content)
 

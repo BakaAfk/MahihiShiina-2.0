@@ -25,7 +25,9 @@ class MemberUpdate(commands.Cog):
         role_names = [role.name for role in roles]
         embed = make_embed(
             title="Cập nhật Role thành viên",
-            description=f"Đã thêm role cho {member.mention}." if added else f"Đã gỡ role khỏi {member.mention}.",
+            description=f"Đã thêm role cho {member.mention}."
+            if added
+            else f"Đã gỡ role khỏi {member.mention}.",
             color=Theme.SUCCESS if added else Theme.WARNING,
             author=member,
             footer=f"User ID: {member.id}",
@@ -50,7 +52,10 @@ class MemberUpdate(commands.Cog):
             target=member,
             title="Thêm Role thành viên" if added else "Gỡ Role thành viên",
             summary=summary,
-            details={detail_key: role_names, "role_ids": [str(role.id) for role in roles]},
+            details={
+                detail_key: role_names,
+                "role_ids": [str(role.id) for role in roles],
+            },
             discord_embed=embed,
             respect_ignore_user=False,
         )
@@ -62,8 +67,16 @@ class MemberUpdate(commands.Cog):
         if after.guild is None:
             return
 
-        added_roles = [role for role in after.roles if role not in before.roles and not role.is_default()]
-        removed_roles = [role for role in before.roles if role not in after.roles and not role.is_default()]
+        added_roles = [
+            role
+            for role in after.roles
+            if role not in before.roles and not role.is_default()
+        ]
+        removed_roles = [
+            role
+            for role in before.roles
+            if role not in after.roles and not role.is_default()
+        ]
 
         await self._log_role_diff(after, added_roles, added=True)
         await self._log_role_diff(after, removed_roles, added=False)
@@ -78,7 +91,9 @@ class MemberUpdate(commands.Cog):
                 author=after,
                 footer=f"User ID: {after.id}",
             )
-            embed.add_field(name="Nickname", value=f"`{old_nick}` -> `{new_nick}`", inline=False)
+            embed.add_field(
+                name="Nickname", value=f"`{old_nick}` -> `{new_nick}`", inline=False
+            )
             await emit_log(
                 self.bot,
                 guild_id=after.guild.id,
@@ -114,7 +129,10 @@ class MemberUpdate(commands.Cog):
                 target=after,
                 title="Đổi Avatar",
                 summary=f"{after.display_name} đã thay đổi ảnh đại diện.",
-                details={"before": before.display_avatar.url, "after": after.display_avatar.url},
+                details={
+                    "before": before.display_avatar.url,
+                    "after": after.display_avatar.url,
+                },
                 discord_embed=embed,
             )
 
@@ -159,7 +177,9 @@ class MemberUpdate(commands.Cog):
                     target=after,
                     title="Gỡ Timeout thành viên",
                     summary=f"{after.display_name} đã được gỡ timeout.",
-                    details={"previous_until": before_to.isoformat() if before_to else None},
+                    details={
+                        "previous_until": before_to.isoformat() if before_to else None
+                    },
                     discord_embed=embed,
                     respect_ignore_user=False,
                 )

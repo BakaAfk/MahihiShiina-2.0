@@ -6,6 +6,7 @@ import config
 
 class MessagePoketwo(commands.Cog):
     """Automatically detect poketwo spawn messages and ping a specific role in the channel"""
+
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
@@ -22,7 +23,9 @@ class MessagePoketwo(commands.Cog):
         for embed in message.embeds:
             embed_text = f"{embed.title} {embed.description}".lower()
             if "wild pokémon has appeared" in embed_text:
-                await message.channel.send(f"<@&{config.POKETWO_PING_ROLE_ID}> A wild pokemon has appeared!!!")
+                await message.channel.send(
+                    f"<@&{config.POKETWO_PING_ROLE_ID}> A wild pokemon has appeared!!!"
+                )
                 break
 
 

@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import disnake
 from disnake.ext import commands
@@ -12,11 +12,15 @@ class OutsideUserInfo(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @commands.slash_command(description="Tra cứu thông tin tài khoản Discord bất kỳ bằng User ID")
+    @commands.slash_command(
+        description="Tra cứu thông tin tài khoản Discord bất kỳ bằng User ID"
+    )
     async def info(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        id: str = commands.Param(default=None, description="Discord User ID (để trống để xem của chính bạn)"),
+        id: str = commands.Param(
+            default=None, description="Discord User ID (để trống để xem của chính bạn)"
+        ),
     ):
         try:
             if not id:
@@ -31,14 +35,18 @@ class OutsideUserInfo(commands.Cog):
             await send_error(inter, str(ve), title="ID không hợp lệ")
             return
         except disnake.NotFound:
-            await send_error(inter, f"Không tìm thấy người dùng Discord nào với ID `{id}`.", title="Không tìm thấy User")
+            await send_error(
+                inter,
+                f"Không tìm thấy người dùng Discord nào với ID `{id}`.",
+                title="Không tìm thấy User",
+            )
             return
         except Exception as exc:
             await send_error(inter, f"Không thể tra cứu người dùng: `{exc}`")
             return
 
         acc_created = int(user.created_at.timestamp())
-        age_days = max(0, (datetime.now(timezone.utc) - user.created_at).days)
+        age_days = max(0, (datetime.now(UTC) - user.created_at).days)
         in_guild = inter.guild.get_member(user.id) is not None if inter.guild else False
 
         accent_color = user.accent_color if user.accent_color else Theme.INFO
@@ -51,8 +59,14 @@ class OutsideUserInfo(commands.Cog):
             requester=inter.author,
         )
         embed.add_field(name="User ID", value=f"`{user.id}`", inline=True)
-        embed.add_field(name="Loại tài khoản", value="Bot" if user.bot else "Người dùng", inline=True)
-        embed.add_field(name="Trong server này", value="Có" if in_guild else "Không", inline=True)
+        embed.add_field(
+            name="Loại tài khoản",
+            value="Bot" if user.bot else "Người dùng",
+            inline=True,
+        )
+        embed.add_field(
+            name="Trong server này", value="Có" if in_guild else "Không", inline=True
+        )
         embed.add_field(
             name="Ngày tạo tài khoản",
             value=f"<t:{acc_created}:F> (<t:{acc_created}:R> • **{age_days:,} ngày**)",

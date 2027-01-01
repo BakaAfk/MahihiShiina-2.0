@@ -6,6 +6,7 @@ import config
 
 class MessageHex(commands.Cog):
     """Automatically decode hex messages in a specific channel and send the decoded text back to the channel"""
+
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
@@ -17,7 +18,7 @@ class MessageHex(commands.Cog):
             return
 
         hex_channel = self.bot.get_channel(config.HEX_CHANNEL_ID)
-        if not hex_channel:
+        if not isinstance(hex_channel, disnake.abc.Messageable):
             return
 
         try:

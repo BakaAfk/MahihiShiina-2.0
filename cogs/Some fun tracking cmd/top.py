@@ -5,7 +5,15 @@ from disnake.ext import commands
 
 import config
 from utils.data_files import load_truong_counts
-from utils.ui import Theme, info_embed, make_embed, progress_bar, rank_label, resolve_user_display_name, send_error
+from utils.ui import (
+    Theme,
+    info_embed,
+    make_embed,
+    progress_bar,
+    rank_label,
+    resolve_user_display_name,
+    send_error,
+)
 
 
 class Tops(commands.Cog):
@@ -15,11 +23,16 @@ class Tops(commands.Cog):
     async def _run_top(self, inter: disnake.ApplicationCommandInteraction):
         await inter.response.defer()
         try:
-            count_dict = await asyncio.to_thread(load_truong_counts, config.TRUONG_COUNTER_FILE)
+            count_dict = await asyncio.to_thread(
+                load_truong_counts, config.TRUONG_COUNTER_FILE
+            )
 
             if not count_dict:
                 await inter.edit_original_message(
-                    embed=info_embed("Bảng xếp hạng trống", "Chưa có dữ liệu yêu trường nào được ghi nhận.")
+                    embed=info_embed(
+                        "Bảng xếp hạng trống",
+                        "Chưa có dữ liệu yêu trường nào được ghi nhận.",
+                    )
                 )
                 return
 
@@ -37,9 +50,18 @@ class Tops(commands.Cog):
                     fallback=f"<@{user_id}>",
                 )
                 pct = val / max_val * 100
-                lines.append(f"{rank_label(index)} **{display}** — `{val:,}` lần\n`{progress_bar(pct, 10)}`")
+                lines.append(
+                    f"{rank_label(index)} **{display}** — `{val:,}` lần\n`{progress_bar(pct, 10)}`"
+                )
 
-            my_rank = next((i for i, (uid, _) in enumerate(ranked, start=1) if uid == str(inter.author.id)), None)
+            my_rank = next(
+                (
+                    i
+                    for i, (uid, _) in enumerate(ranked, start=1)
+                    if uid == str(inter.author.id)
+                ),
+                None,
+            )
             my_val = count_dict.get(str(inter.author.id), 0)
             footer = (
                 f"Hạng của bạn: #{my_rank} ({my_val:,} lần) • Tổng toàn server: {total_sum:,} lần"
@@ -51,7 +73,9 @@ class Tops(commands.Cog):
                 title="Bảng Xếp Hạng Yêu Trường",
                 description="\n".join(lines),
                 color=Theme.GOLD,
-                thumbnail=inter.guild.icon.url if inter.guild and inter.guild.icon else None,
+                thumbnail=inter.guild.icon.url
+                if inter.guild and inter.guild.icon
+                else None,
                 footer=footer,
                 footer_icon=inter.author.display_avatar.url,
             )
