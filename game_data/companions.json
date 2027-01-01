@@ -1,0 +1,540 @@
+{
+  "ararycan": {
+    "name": "Ararycan",
+    "tier": "common",
+    "stats": {
+      "work_cd_reduce_pct": 2
+    }
+  },
+  "indescribable_distance": {
+    "name": "Indescribable Distance",
+    "tier": "mythic",
+    "stats": {
+      "companion_exp_pct": 8,
+      "def": 28,
+      "spd": 8,
+      "hp": 250,
+      "atk": 25
+    }
+  },
+  "rong_trang_mat_xanh": {
+    "name": "Rồng trắng mắt xanh",
+    "tier": "epic",
+    "stats": {
+      "exp_pct": 5,
+      "spd": 4,
+      "hp": 125
+    }
+  },
+  "ryuk": {
+    "name": "Ryuk",
+    "tier": "rare",
+    "stats": {
+      "linh_tran_pct": 5,
+      "hp": 62
+    }
+  },
+  "olaf": {
+    "name": "Olaf",
+    "tier": "common",
+    "stats": {
+      "huyen_thiet_pct": 5
+    }
+  },
+  "sven": {
+    "name": "Sven",
+    "tier": "common",
+    "stats": {
+      "linh_van_thach_pct": 5
+    }
+  },
+  "hilichurl": {
+    "name": "Hilichurl",
+    "tier": "common",
+    "stats": {
+      "pet_work_pct": 5
+    }
+  },
+  "ghidorah": {
+    "name": "Ghidorah",
+    "tier": "epic",
+    "stats": {
+      "work_cd_reduce_pct": 2,
+      "hp": 125,
+      "atk": 12
+    }
+  },
+  "mem": {
+    "name": "Mem",
+    "tier": "legendary",
+    "stats": {
+      "companion_exp_pct": 8,
+      "atk": 19,
+      "def": 21,
+      "spd": 6
+    }
+  },
+  "reze": {
+    "name": "Reze",
+    "tier": "epic",
+    "stats": {
+      "exp_pct": 5,
+      "def": 14,
+      "spd": 4
+    }
+  },
+  "irontomb": {
+    "name": "Irontomb",
+    "tier": "legendary",
+    "stats": {
+      "linh_tran_pct": 5,
+      "spd": 6,
+      "hp": 188,
+      "atk": 19
+    }
+  },
+  "the_truth": {
+    "name": "The Truth",
+    "tier": "legendary",
+    "stats": {
+      "huyen_thiet_pct": 5,
+      "hp": 188,
+      "atk": 19,
+      "def": 21
+    }
+  },
+  "warden": {
+    "name": "Warden",
+    "tier": "rare",
+    "stats": {
+      "linh_van_thach_pct": 5,
+      "atk": 6
+    }
+  },
+  "yuumi": {
+    "name": "Yuumi",
+    "tier": "rare",
+    "stats": {
+      "pet_work_pct": 5,
+      "def": 7
+    }
+  },
+  "chan_lo": {
+    "name": "Chan lò",
+    "tier": "legendary",
+    "stats": {
+      "work_cd_reduce_pct": 2,
+      "spd": 6,
+      "hp": 188,
+      "atk": 19
+    }
+  },
+  "little_ica": {
+    "name": "Little Ica",
+    "tier": "rare",
+    "stats": {
+      "companion_exp_pct": 8,
+      "hp": 62
+    }
+  },
+  "eevee": {
+    "name": "Eevee",
+    "tier": "rare",
+    "stats": {
+      "exp_pct": 5,
+      "atk": 6
+    }
+  },
+  "bangboo": {
+    "name": "Bangboo",
+    "tier": "common",
+    "stats": {
+      "linh_tran_pct": 5
+    }
+  },
+  "gordo_slime": {
+    "name": "Gordo Slime",
+    "tier": "rare",
+    "stats": {
+      "huyen_thiet_pct": 5,
+      "spd": 2
+    }
+  },
+  "pea_shooter": {
+    "name": "Pea shooter",
+    "tier": "rare",
+    "stats": {
+      "linh_van_thach_pct": 5,
+      "hp": 62
+    }
+  },
+  "ran_doc": {
+    "name": "Rắn độc",
+    "tier": "common",
+    "stats": {
+      "pet_work_pct": 5
+    }
+  },
+  "penguin_tft": {
+    "name": "Penguin tft",
+    "tier": "common",
+    "stats": {
+      "work_cd_reduce_pct": 2
+    }
+  },
+  "catcake": {
+    "name": "Catcake",
+    "tier": "rare",
+    "stats": {
+      "companion_exp_pct": 8,
+      "spd": 2
+    }
+  },
+  "gun_devil": {
+    "name": "Gun Devil",
+    "tier": "epic",
+    "stats": {
+      "exp_pct": 5,
+      "hp": 125,
+      "atk": 12
+    }
+  },
+  "panda_jjk": {
+    "name": "Panda jjk",
+    "tier": "rare",
+    "stats": {
+      "linh_tran_pct": 5,
+      "atk": 6
+    }
+  },
+  "cuu_vi": {
+    "name": "Cửu vĩ",
+    "tier": "legendary",
+    "stats": {
+      "huyen_thiet_pct": 5,
+      "def": 21,
+      "spd": 6,
+      "hp": 188
+    }
+  },
+  "bihyung": {
+    "name": "Bihyung",
+    "tier": "epic",
+    "stats": {
+      "linh_van_thach_pct": 5,
+      "spd": 4,
+      "hp": 125
+    }
+  },
+  "ber": {
+    "name": "Ber",
+    "tier": "epic",
+    "stats": {
+      "pet_work_pct": 5,
+      "hp": 125,
+      "atk": 12
+    }
+  },
+  "chibi_elysia": {
+    "name": "Chibi Elysia",
+    "tier": "epic",
+    "stats": {
+      "work_cd_reduce_pct": 2,
+      "atk": 12,
+      "def": 14
+    }
+  },
+  "dung_bel": {
+    "name": "Dũng bel",
+    "tier": "epic",
+    "stats": {
+      "companion_exp_pct": 8,
+      "def": 14,
+      "spd": 4
+    }
+  },
+  "zunesha": {
+    "name": "Zunesha",
+    "tier": "epic",
+    "stats": {
+      "exp_pct": 5,
+      "spd": 4,
+      "hp": 125
+    }
+  },
+  "aquila": {
+    "name": "Aquila",
+    "tier": "rare",
+    "stats": {
+      "linh_tran_pct": 5,
+      "hp": 62
+    }
+  },
+  "acid": {
+    "name": "Acid",
+    "tier": "mythic",
+    "stats": {
+      "huyen_thiet_pct": 5,
+      "atk": 25,
+      "def": 28,
+      "spd": 8,
+      "hp": 250
+    }
+  },
+  "robe": {
+    "name": "Robe",
+    "tier": "common",
+    "stats": {
+      "linh_van_thach_pct": 5
+    }
+  },
+  "cyrup": {
+    "name": "Cyrup",
+    "tier": "common",
+    "stats": {
+      "pet_work_pct": 5
+    }
+  },
+  "pollux": {
+    "name": "Pollux",
+    "tier": "common",
+    "stats": {
+      "work_cd_reduce_pct": 2
+    }
+  },
+  "lunar_slime": {
+    "name": "Lunar Slime",
+    "tier": "common",
+    "stats": {
+      "companion_exp_pct": 8
+    }
+  },
+  "wubbaboo": {
+    "name": "Wubbaboo",
+    "tier": "common",
+    "stats": {
+      "exp_pct": 5
+    }
+  },
+  "paimon": {
+    "name": "Paimon",
+    "tier": "epic",
+    "stats": {
+      "linh_tran_pct": 5,
+      "spd": 4,
+      "hp": 125
+    }
+  },
+  "pompom": {
+    "name": "Pompom",
+    "tier": "rare",
+    "stats": {
+      "huyen_thiet_pct": 5,
+      "hp": 62
+    }
+  },
+  "final_dragon_apocalypse": {
+    "name": "Final Dragon of Apocalypse",
+    "tier": "mythic",
+    "stats": {
+      "linh_van_thach_pct": 5,
+      "atk": 25,
+      "def": 28,
+      "spd": 8,
+      "hp": 250
+    }
+  },
+  "thu_dai_dia": {
+    "name": "Thú đại địa",
+    "tier": "common",
+    "stats": {
+      "pet_work_pct": 5
+    }
+  },
+  "garmentmaker": {
+    "name": "Garmentmaker",
+    "tier": "common",
+    "stats": {
+      "work_cd_reduce_pct": 2
+    }
+  },
+  "kaisel": {
+    "name": "Kaisel",
+    "tier": "rare",
+    "stats": {
+      "companion_exp_pct": 8,
+      "hp": 62
+    }
+  },
+  "gromp": {
+    "name": "Gromp",
+    "tier": "common",
+    "stats": {
+      "exp_pct": 5
+    }
+  },
+  "replica": {
+    "name": "Replica",
+    "tier": "common",
+    "stats": {
+      "linh_tran_pct": 5
+    }
+  },
+  "shenron": {
+    "name": "Shenron",
+    "tier": "common",
+    "stats": {
+      "huyen_thiet_pct": 5
+    }
+  },
+  "super_shenron": {
+    "name": "Super Shenron",
+    "tier": "epic",
+    "stats": {
+      "linh_van_thach_pct": 5,
+      "hp": 125,
+      "atk": 12
+    }
+  },
+  "kakuja_dragon": {
+    "name": "Kakuja Dragon",
+    "tier": "legendary",
+    "stats": {
+      "pet_work_pct": 5,
+      "atk": 19,
+      "def": 21,
+      "spd": 6
+    }
+  },
+  "acnologia": {
+    "name": "Acnologia",
+    "tier": "epic",
+    "stats": {
+      "work_cd_reduce_pct": 2,
+      "def": 14,
+      "spd": 4
+    }
+  },
+  "divine_skull_indulgence": {
+    "name": "Divine Skull of Indulgence",
+    "tier": "mythic",
+    "stats": {
+      "companion_exp_pct": 8,
+      "spd": 8,
+      "hp": 250,
+      "atk": 25,
+      "def": 28
+    }
+  },
+  "perpetual_matrix": {
+    "name": "Ma trận điều hành vĩnh cửu",
+    "tier": "mythic",
+    "stats": {
+      "exp_pct": 5,
+      "hp": 250,
+      "atk": 25,
+      "def": 28,
+      "spd": 8
+    }
+  },
+  "rift_herald": {
+    "name": "Rift Herald",
+    "tier": "legendary",
+    "stats": {
+      "linh_tran_pct": 5,
+      "atk": 19,
+      "def": 21,
+      "spd": 6
+    }
+  },
+  "scuttle_crab": {
+    "name": "Scuttle Crab",
+    "tier": "legendary",
+    "stats": {
+      "huyen_thiet_pct": 5,
+      "def": 21,
+      "spd": 6,
+      "hp": 188
+    }
+  },
+  "voidgrubs": {
+    "name": "Voidgrubs",
+    "tier": "rare",
+    "stats": {
+      "linh_van_thach_pct": 5,
+      "spd": 2
+    }
+  },
+  "eous": {
+    "name": "Eous",
+    "tier": "common",
+    "stats": {
+      "pet_work_pct": 5
+    }
+  },
+  "kuuhenki": {
+    "name": "Kuuhenki",
+    "tier": "rare",
+    "stats": {
+      "work_cd_reduce_pct": 2,
+      "atk": 6
+    }
+  },
+  "seelie": {
+    "name": "Seelie",
+    "tier": "common",
+    "stats": {
+      "companion_exp_pct": 8
+    }
+  },
+  "axolotl": {
+    "name": "Axolotl",
+    "tier": "common",
+    "stats": {
+      "exp_pct": 5
+    }
+  },
+  "baron_nashor": {
+    "name": "Baron Nashor",
+    "tier": "rare",
+    "stats": {
+      "linh_tran_pct": 5,
+      "hp": 62
+    }
+  },
+  "black_egg": {
+    "name": "Black Egg",
+    "tier": "common",
+    "stats": {
+      "huyen_thiet_pct": 5
+    }
+  },
+  "hai_thu_bong_benh": {
+    "name": "Hải thú bồng bềnh",
+    "tier": "common",
+    "stats": {
+      "linh_van_thach_pct": 5
+    }
+  },
+  "kuuvahki": {
+    "name": "Kuuvahki",
+    "tier": "common",
+    "stats": {
+      "pet_work_pct": 5
+    }
+  },
+  "happy": {
+    "name": "Happy",
+    "tier": "common",
+    "stats": {
+      "work_cd_reduce_pct": 2
+    }
+  },
+  "bui_linh_vo_danh": {
+    "name": "Bụi linh vô danh",
+    "tier": "common",
+    "stats": {
+      "companion_exp_pct": 8
+    }
+  }
+}
