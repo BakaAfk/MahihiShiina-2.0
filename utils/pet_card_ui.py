@@ -32,9 +32,11 @@ from utils.story_pet_data import (
 )
 
 ARTWORK_DIR = Path(__file__).resolve().parents[1] / "game_data" / "companions_img"
+BUNDLED_FONT_DIR = Path(__file__).resolve().parents[1] / "game_data" / "fonts"
 
 _BOLD_FONT_CANDIDATES: tuple[str, ...] = (
     r"C:\Windows\Fonts\segoeuib.ttf",
+    str(BUNDLED_FONT_DIR / "DejaVuSans-Bold.ttf"),
     r"C:\Windows\Fonts\arialbd.ttf",
     r"C:\Windows\Fonts\calibrib.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
@@ -44,6 +46,7 @@ _BOLD_FONT_CANDIDATES: tuple[str, ...] = (
 
 _REGULAR_FONT_CANDIDATES: tuple[str, ...] = (
     r"C:\Windows\Fonts\segoeui.ttf",
+    str(BUNDLED_FONT_DIR / "DejaVuSans.ttf"),
     r"C:\Windows\Fonts\arial.ttf",
     r"C:\Windows\Fonts\calibri.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",

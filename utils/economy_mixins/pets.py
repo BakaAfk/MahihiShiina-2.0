@@ -18,13 +18,13 @@ from utils.story_pet_data import (
     MYTHIC_PET_IDS,
     PET_DEFS,
     PET_IDS_BY_TIER,
-    SALVAGE,
     TIERS,
     compute_effective_roll_rates,
     compute_pet_effects,
     compute_roll_cost,
     costs,
     grow,
+    salvage_value,
 )
 
 _PROFILE_EXTRA_COLS: tuple[tuple[str, str], ...] = (
@@ -763,10 +763,7 @@ class PetsMixin(_EconomyMixinBase):
             if action == "dismantle":
                 if iid in slots or pet["locked"]:
                     raise EconomyError("Hãy tháo và mở khóa trước khi tách.")
-                value = (
-                    SALVAGE[TIERS.index(tier)]
-                    + sum(costs(tier, i)[0] for i in range(stage)) // 2
-                )
+                value = salvage_value(tier, stage)
                 conn.execute("DELETE FROM user_companion_instances WHERE id=?", (iid,))
                 conn.execute(
                     "UPDATE user_pet_profile SET essence=essence+?,updated_at=? WHERE guild_id=? AND user_id=?",
@@ -803,6 +800,235 @@ class PetsMixin(_EconomyMixinBase):
                 )
                 return f"Đã dùng thức ăn. Cấp hiện tại {lv}."
             raise EconomyError("Thao tác không hợp lệ.")
+
+    @staticmethod
+    def _select_bulk_dismantle_targets_locked(
+        conn: sqlite3.Connection,
+        gid: str,
+        uid: str,
+        *,
+        instance_ids: list[int] | None = None,
+        tiers: tuple[str, ...] | list[str] | None = None,
+        keep_duplicates: int = 0,
+        exclude_leveled: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Resolve unlocked, unequipped companions eligible for bulk dismantle."""
+        slots = set(PetsMixin._slots(conn, gid, uid))
+        all_pets = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM user_companion_instances WHERE guild_id=? AND user_id=? ORDER BY id",
+                (gid, uid),
+            ).fetchall()
+        ]
+        if not all_pets:
+            return []
+
+        if instance_ids is not None:
+            wanted = {int(i) for i in instance_ids}
+            return [
+                p
+                for p in all_pets
+                if int(p["id"]) in wanted
+                and int(p["id"]) not in slots
+                and not int(p["locked"])
+            ]
+
+        allowed_tiers = set(tiers) if tiers is not None else set(TIERS)
+        if keep_duplicates > 0:
+            by_species: dict[str, list[dict[str, Any]]] = {}
+            for p in all_pets:
+                by_species.setdefault(str(p["pet_id"]), []).append(p)
+            targets: list[dict[str, Any]] = []
+            for group in by_species.values():
+                if len(group) <= keep_duplicates:
+                    continue
+                # Preserve equipped, locked, highest-level, highest-ascension, oldest copies first
+                group.sort(
+                    key=lambda p: (
+                        int(int(p["id"]) in slots),
+                        int(bool(p["locked"])),
+                        int(p["level"]),
+                        int(p["ascension_stage"]),
+                        -int(p["id"]),
+                    ),
+                    reverse=True,
+                )
+                for p in group[keep_duplicates:]:
+                    if str(p["tier"]) not in allowed_tiers:
+                        continue
+                    if int(p["id"]) in slots or int(p["locked"]):
+                        continue
+                    if exclude_leveled and (
+                        int(p["level"]) > 1 or int(p["ascension_stage"]) > 0
+                    ):
+                        continue
+                    targets.append(p)
+            return targets
+
+        return [
+            p
+            for p in all_pets
+            if str(p["tier"]) in allowed_tiers
+            and int(p["id"]) not in slots
+            and not int(p["locked"])
+            and (
+                not exclude_leveled
+                or (int(p["level"]) == 1 and int(p["ascension_stage"]) == 0)
+            )
+        ]
+
+    def preview_bulk_dismantle(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        *,
+        instance_ids: list[int] | None = None,
+        tiers: tuple[str, ...] | list[str] | None = None,
+        keep_duplicates: int = 0,
+        exclude_leveled: bool = True,
+    ) -> dict[str, Any]:
+        """Read-only preview of how many companions and how much Tinh Hoa a bulk dismantle yields."""
+        gid, uid = str(guild_id), str(user_id)
+        with self._lock, self._connect(write=False) as conn:
+            targets = self._select_bulk_dismantle_targets_locked(
+                conn,
+                gid,
+                uid,
+                instance_ids=instance_ids,
+                tiers=tiers,
+                keep_duplicates=keep_duplicates,
+                exclude_leveled=exclude_leveled,
+            )
+            by_tier: dict[str, int] = {}
+            total_essence = 0
+            for p in targets:
+                t = str(p["tier"])
+                by_tier[t] = by_tier.get(t, 0) + 1
+                total_essence += salvage_value(t, int(p["ascension_stage"]))
+            return {
+                "count": len(targets),
+                "essence_gain": total_essence,
+                "by_tier": by_tier,
+                "instance_ids": [int(p["id"]) for p in targets],
+                "sample_names": [
+                    f"#{p['id']} {PET_DEFS[p['pet_id']]['name']}" for p in targets[:10]
+                ],
+            }
+
+    def bulk_dismantle_companions(
+        self,
+        guild_id: int | str,
+        user_id: int | str,
+        *,
+        instance_ids: list[int] | None = None,
+        tiers: tuple[str, ...] | list[str] | None = None,
+        keep_duplicates: int = 0,
+        exclude_leveled: bool = True,
+    ) -> dict[str, Any]:
+        """Atomically dismantle multiple unlocked, unequipped companions and credit Tinh Hoa."""
+        gid, uid, now = str(guild_id), str(user_id), int(time.time())
+        with self._lock, self._connect(write=True) as conn:
+            targets = self._select_bulk_dismantle_targets_locked(
+                conn,
+                gid,
+                uid,
+                instance_ids=instance_ids,
+                tiers=tiers,
+                keep_duplicates=keep_duplicates,
+                exclude_leveled=exclude_leveled,
+            )
+            if not targets:
+                raise EconomyError(
+                    "Không có bạn đồng hành nào đủ điều kiện tách (đang trang bị, đã khóa hoặc không khớp bộ lọc)."
+                )
+            by_tier: dict[str, int] = {}
+            total_essence = 0
+            ids_to_delete: list[int] = []
+            for p in targets:
+                t = str(p["tier"])
+                by_tier[t] = by_tier.get(t, 0) + 1
+                total_essence += salvage_value(t, int(p["ascension_stage"]))
+                ids_to_delete.append(int(p["id"]))
+
+            placeholders = ",".join("?" for _ in ids_to_delete)
+            conn.execute(
+                f"DELETE FROM user_companion_instances WHERE guild_id=? AND user_id=? AND id IN ({placeholders})",
+                (gid, uid, *ids_to_delete),
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO user_pet_profile(guild_id,user_id,updated_at) VALUES(?,?,?)",
+                (gid, uid, now),
+            )
+            conn.execute(
+                "UPDATE user_pet_profile SET essence=essence+?,updated_at=? WHERE guild_id=? AND user_id=?",
+                (total_essence, now, gid, uid),
+            )
+            row = conn.execute(
+                "SELECT essence FROM user_pet_profile WHERE guild_id=? AND user_id=?",
+                (gid, uid),
+            ).fetchone()
+            return {
+                "removed_count": len(ids_to_delete),
+                "removed_ids": ids_to_delete,
+                "essence_gained": total_essence,
+                "essence_total": int(row["essence"]) if row else total_essence,
+                "by_tier": by_tier,
+            }
+
+    def get_pet_party_summary(
+        self, guild_id: int | str, user_id: int | str
+    ) -> dict[str, Any]:
+        """Read-only summary of the active Companion party, slot cap, synergies, and bonuses."""
+        gid, uid, now = str(guild_id), str(user_id), int(time.time())
+        with self._lock, self._connect(write=False) as conn:
+            fx = self._get_pet_bonuses_locked(conn, gid, uid)
+            codes = (
+                set(self._get_active_destiny_codes_locked(conn, gid, uid, now))
+                if config.is_feature_enabled("cultivation", True)
+                else set()
+            )
+            slot_cap = 2 if "cap_doi_hoan_hao" in codes else 3
+            story_tier = (
+                self._get_unlocked_story_tiers_locked(conn, gid, uid).get(
+                    "beast_call", 0
+                )
+                if config.is_feature_enabled("stories", True)
+                else 0
+            )
+            synergies: list[str] = []
+            equipped = fx["equipped"]
+            species = {p["pet_id"] for p in equipped}
+            if story_tier > 0:
+                pct = (0, 5, 15, 25, 40)[story_tier]
+                synergies.append(f"Story Muôn thú hiệu triệu: +{pct}%")
+            if "cap_doi_hoan_hao" in codes:
+                pct = 50 if len(equipped) == 2 and len(species) == 1 else 30
+                synergies.append(f"Cặp đôi hoàn hảo (tối đa 2 ô): +{pct}%")
+            if "chung_tay_gop_suc" in codes and len({p["tier"] for p in equipped}) == 3:
+                synergies.append("Chung tay góp sức (3 bậc khác nhau): +25%")
+            if (
+                "chien_huu_tot_nhat" in codes
+                and len(equipped) == 3
+                and len(species) == 1
+            ):
+                synergies.append("Chiến hữu tốt nhất (3 bản sao giống nhau): +25%")
+            row = conn.execute(
+                "SELECT essence FROM user_pet_profile WHERE guild_id=? AND user_id=?",
+                (gid, uid),
+            ).fetchone()
+            stats = {
+                k: v
+                for k, v in fx.items()
+                if k != "equipped" and isinstance(v, (int, float)) and v > 0
+            }
+            return {
+                "equipped": equipped,
+                "slot_cap": slot_cap,
+                "essence": int(row["essence"]) if row else 0,
+                "synergies": synergies,
+                "stats": stats,
+            }
 
     @staticmethod
     def _consume_companion_resource(
