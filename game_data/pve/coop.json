@@ -1,4 +1,11 @@
 {
+  "resource_trials": [
+    {"tier": "I", "level": 1, "hp": 480, "atk": 22, "def": 6, "linh_tran": 10, "id": "farm_1", "huyen_thiet": 1, "linh_van_thach": 1},
+    {"tier": "II", "level": 15, "hp": 3600, "atk": 180, "def": 50, "linh_tran": 20, "id": "farm_2", "huyen_thiet": 3, "linh_van_thach": 2},
+    {"tier": "III", "level": 25, "hp": 7000, "atk": 330, "def": 100, "linh_tran": 35, "id": "farm_3", "huyen_thiet": 5, "linh_van_thach": 3},
+    {"tier": "IV", "level": 35, "hp": 10500, "atk": 470, "def": 160, "linh_tran": 50, "id": "farm_4", "huyen_thiet": 7, "linh_van_thach": 4},
+    {"tier": "V", "level": 45, "hp": 16500, "atk": 660, "def": 225, "linh_tran": 70, "id": "farm_5", "huyen_thiet": 9, "linh_van_thach": 5}
+  ],
   "unlock_min_level": 40,
   "unlock_cleared_floor": 40,
   "min_party_size": 2,

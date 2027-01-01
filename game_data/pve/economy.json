@@ -53,6 +53,34 @@
     "manh_thien_dao_cost": 15
   },
   "cong_hien_shop": {
+      "hat_giong_ky_uc": {
+        "id": "hat_giong_ky_uc",
+        "name": "Hạt Giống Ký Ức",
+        "cost": 60,
+        "weekly_limit": 2,
+        "description": "Nguyên liệu đột phá Companion ở cấp 60 và 80."
+      },
+      "pet_food_small": {
+        "id": "pet_food_small",
+        "name": "Thức Ăn Linh Thú Nhỏ",
+        "cost": 10,
+        "weekly_limit": 10,
+        "description": "Tăng 100 EXP cho Companion."
+      },
+      "pet_food_large": {
+        "id": "pet_food_large",
+        "name": "Linh Quả Tụ Hồn Lớn",
+        "cost": 40,
+        "weekly_limit": 5,
+        "description": "Tăng 500 EXP cho Companion."
+      },
+      "linh_van_thach": {
+        "id": "linh_van_thach",
+        "name": "Linh Văn Thạch",
+        "cost": 30,
+        "weekly_limit": 5,
+        "description": "Nguyên liệu khắc Linh Văn lên Pháp Bảo."
+      },
     "ho_phu": {
       "id": "ho_phu",
       "name": "Hộ Phù",

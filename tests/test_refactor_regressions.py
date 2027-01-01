@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-from copy import deepcopy
-from pathlib import Path
 import tempfile
 import time
 import types
 import unittest
+from copy import deepcopy
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import disnake
@@ -46,7 +46,9 @@ from utils.pathway_data import (
 from utils.ui import disable_all_buttons, resolve_user_display_name
 
 
-def _make_member(user_id: int, display_name: str, *, guild=None, roles=None) -> types.SimpleNamespace:
+def _make_member(
+    user_id: int, display_name: str, *, guild=None, roles=None
+) -> types.SimpleNamespace:
     return types.SimpleNamespace(
         id=user_id,
         bot=False,
@@ -87,7 +89,9 @@ class TestDataFilesAndUiHelpers(unittest.TestCase):
         # Truong counter ignores malformed lines and round-trips valid counts
         counter_path = self.tmp / "counts" / "chuitruong.txt"
         counter_path.parent.mkdir(parents=True, exist_ok=True)
-        counter_path.write_text("111 5\nbad_line\n222 not_an_int\n333 12\n", encoding="utf-8")
+        counter_path.write_text(
+            "111 5\nbad_line\n222 not_an_int\n333 12\n", encoding="utf-8"
+        )
         loaded = load_truong_counts(counter_path)
         self.assertEqual(loaded, {"111": 5, "333": 12})
 
@@ -126,7 +130,10 @@ class TestDataFilesAndUiHelpers(unittest.TestCase):
 
         cached_member = _make_member(10, "CachedGuildMember")
         fetched_user = _make_member(20, "FetchedApiUser")
-        guild = types.SimpleNamespace(get_member=lambda uid: cached_member if uid == 10 else None)
+        guild = types.SimpleNamespace(
+            get_member=lambda uid: cached_member if uid == 10 else None
+        )
+
         async def _fake_fetch_user(uid: int):
             if uid == 20:
                 return fetched_user
@@ -138,10 +145,24 @@ class TestDataFilesAndUiHelpers(unittest.TestCase):
         )
 
         async def _run():
-            self.assertEqual(await resolve_user_display_name(bot, guild, "10", fallback="FB"), "CachedGuildMember")
-            self.assertEqual(await resolve_user_display_name(bot, guild, "20", fallback="FB"), "FetchedApiUser")
-            self.assertEqual(await resolve_user_display_name(bot, guild, "99", fallback="<@99>"), "<@99>")
-            self.assertEqual(await resolve_user_display_name(bot, guild, "not_int", fallback="Invalid"), "Invalid")
+            self.assertEqual(
+                await resolve_user_display_name(bot, guild, "10", fallback="FB"),
+                "CachedGuildMember",
+            )
+            self.assertEqual(
+                await resolve_user_display_name(bot, guild, "20", fallback="FB"),
+                "FetchedApiUser",
+            )
+            self.assertEqual(
+                await resolve_user_display_name(bot, guild, "99", fallback="<@99>"),
+                "<@99>",
+            )
+            self.assertEqual(
+                await resolve_user_display_name(
+                    bot, guild, "not_int", fallback="Invalid"
+                ),
+                "Invalid",
+            )
 
         asyncio.run(_run())
 
@@ -247,21 +268,24 @@ class TestKhivanAndKvPreservation(unittest.TestCase):
                 "4. Tổng chỉ số Khí Vận / Nghịch Thiên / Kỳ Ngộ",
             ]
             self.assertEqual([f.name for f in emb_khivan.fields], expected_field_names)
-            self.assertEqual([(f.name, f.value) for f in emb_kv.fields], [(f.name, f.value) for f in emb_khivan.fields])
+            self.assertEqual(
+                [(f.name, f.value) for f in emb_kv.fields],
+                [(f.name, f.value) for f in emb_khivan.fields],
+            )
 
             # Field 3 lists active Kỳ Ngộ and excludes expired Kỳ Ngộ
             self.assertIn("Tài Thần Chiếu Cố", emb_khivan.fields[2].value)
             self.assertNotIn("Đạo Tâm Bất Ổn", emb_khivan.fields[2].value)
 
-            # Field 4 reflects combined Tiên Thiên + Nghịch Thiên + active Kỳ Ngộ (with Hard Caps),
-            # excluding expired Kỳ Ngộ and excluding viewer's own modifiers
+            # Field 4 reflects combined Tiên Thiên (+10% from great_fortune Story for 3 orange innates)
+            # + Nghịch Thiên + active Kỳ Ngộ (with Hard Caps), excluding expired Kỳ Ngộ and viewer's own modifiers
             totals_txt = emb_khivan.fields[3].value
             self.assertIn("+45% coin Chat/Voice/Reaction", totals_txt)
             self.assertIn("+45% thưởng /work", totals_txt)
-            self.assertIn("+20% thưởng /daily", totals_txt)
-            self.assertIn("+33% giảm hồi chiêu /work", totals_txt)
+            self.assertIn("+22% thưởng /daily", totals_txt)
+            self.assertIn("+34% giảm hồi chiêu /work", totals_txt)
             self.assertIn("+15% giảm hồi chiêu /rob", totals_txt)
-            self.assertIn("+10% giảm giá Shop", totals_txt)
+            self.assertIn("+11% giảm giá Shop", totals_txt)
             self.assertNotIn("trần Ngân hàng", totals_txt)
             self.assertNotIn("% Tu Vi nhận được", totals_txt)
 
@@ -286,20 +310,36 @@ class TestKarutaEventsAndModmailHelpers(unittest.TestCase):
             cog = KarutaFilter(bot=types.SimpleNamespace())
 
         sent_texts: list[str] = []
-        channel = types.SimpleNamespace(send=AsyncMock(side_effect=lambda txt: sent_texts.append(txt)))
-        msg1 = types.SimpleNamespace(jump_url="https://discord.com/channels/1/2/10", channel=channel)
-        msg2 = types.SimpleNamespace(jump_url="https://discord.com/channels/1/2/20", channel=channel)
+        channel = types.SimpleNamespace(
+            send=AsyncMock(side_effect=lambda txt: sent_texts.append(txt))
+        )
+        msg1 = types.SimpleNamespace(
+            jump_url="https://discord.com/channels/1/2/10", channel=channel
+        )
+        msg2 = types.SimpleNamespace(
+            jump_url="https://discord.com/channels/1/2/20", channel=channel
+        )
 
         async def _run():
             # Initial grab: 1.25s sets both fastest_grab and slowest_grab
             await cog.kci_record(
                 msg1,
-                ["Card Details", "`abc123`", "Grabbed by <@77777777777777777>", "Taken in 1.25 seconds"],
+                [
+                    "Card Details",
+                    "`abc123`",
+                    "Grabbed by <@77777777777777777>",
+                    "Taken in 1.25 seconds",
+                ],
             )
             # Faster grab: 0.48s updates fastest_grab ("min") but NOT slowest_grab ("max")
             await cog.kci_record(
                 msg2,
-                ["Card Details", "`xyz789`", "Grabbed by <@88888888888888888>", "Taken in 0.48 seconds"],
+                [
+                    "Card Details",
+                    "`xyz789`",
+                    "Grabbed by <@88888888888888888>",
+                    "Taken in 0.48 seconds",
+                ],
             )
 
         asyncio.run(_run())
@@ -353,26 +393,41 @@ class TestKarutaEventsAndModmailHelpers(unittest.TestCase):
         )
 
         member_cog = MemberUpdate(bot=types.SimpleNamespace())
-        fake_modmail_db = types.SimpleNamespace(get_ticket_by_thread=lambda *_a, **_kw: None)
-        with patch("cogs.Moderation.modmail.get_modmail_db", return_value=fake_modmail_db):
-            modmail_cog = ModmailCommands(bot=types.SimpleNamespace(get_cog=lambda _name: None))
+        fake_modmail_db = types.SimpleNamespace(
+            get_ticket_by_thread=lambda *_a, **_kw: None
+        )
+        with patch(
+            "cogs.Moderation.modmail.get_modmail_db", return_value=fake_modmail_db
+        ):
+            modmail_cog = ModmailCommands(
+                bot=types.SimpleNamespace(get_cog=lambda _name: None)
+            )
 
         async def _run():
             logged_calls: list[dict] = []
             with (
                 patch("config.is_log_exempt_user", return_value=False),
-                patch("events.on_user_update.emit_log", new=AsyncMock(side_effect=lambda *_a, **kw: logged_calls.append(kw))),
+                patch(
+                    "events.on_user_update.emit_log",
+                    new=AsyncMock(
+                        side_effect=lambda *_a, **kw: logged_calls.append(kw)
+                    ),
+                ),
             ):
                 await member_cog.on_member_update(before, after)
 
             self.assertEqual(len(logged_calls), 2)
             add_call, rem_call = logged_calls[0], logged_calls[1]
             self.assertEqual(add_call["action"], "member_role_add")
-            self.assertEqual(add_call["details"], {"added_roles": ["VIP"], "role_ids": ["2"]})
+            self.assertEqual(
+                add_call["details"], {"added_roles": ["VIP"], "role_ids": ["2"]}
+            )
             self.assertEqual(add_call["discord_embed"].fields[0].name, "Role đã thêm")
 
             self.assertEqual(rem_call["action"], "member_role_remove")
-            self.assertEqual(rem_call["details"], {"removed_roles": ["Muted"], "role_ids": ["3"]})
+            self.assertEqual(
+                rem_call["details"], {"removed_roles": ["Muted"], "role_ids": ["3"]}
+            )
             self.assertEqual(rem_call["discord_embed"].fields[0].name, "Role đã gỡ")
 
             # Modmail thread guard preserves exact Vietnamese error messages for close vs reply
@@ -382,7 +437,9 @@ class TestKarutaEventsAndModmailHelpers(unittest.TestCase):
                 channel=types.SimpleNamespace(id=123),  # Not a disnake.Thread
                 response=types.SimpleNamespace(
                     is_done=lambda: False,
-                    send_message=AsyncMock(side_effect=lambda **kw: sent_errors.append(kw)),
+                    send_message=AsyncMock(
+                        side_effect=lambda **kw: sent_errors.append(kw)
+                    ),
                 ),
             )
             with patch("cogs.Moderation.modmail.is_modmail_staff", return_value=True):
@@ -390,8 +447,12 @@ class TestKarutaEventsAndModmailHelpers(unittest.TestCase):
                 await modmail_cog._run_reply(non_thread_inter, "Hello", None, None)
 
             self.assertEqual(len(sent_errors), 2)
-            self.assertIn("ngay bên trong một thread Modmail", sent_errors[0]["embed"].description)
-            self.assertIn("bên trong một thread Modmail", sent_errors[1]["embed"].description)
+            self.assertIn(
+                "ngay bên trong một thread Modmail", sent_errors[0]["embed"].description
+            )
+            self.assertIn(
+                "bên trong một thread Modmail", sent_errors[1]["embed"].description
+            )
 
         asyncio.run(_run())
 
@@ -416,16 +477,22 @@ class TestKarutaEventsAndModmailHelpers(unittest.TestCase):
                 cog = EconomyActivityEngine(bot)
             try:
                 # Chat / solo voice: 10 * (1 + 0.20) = 12, extra_exp_pct = 0
-                coin_solo, exp_solo = cog._compute_activity_reward(gid, uid, 10, cult_on=True, is_group3=False)
+                coin_solo, exp_solo = cog._compute_activity_reward(
+                    gid, uid, 10, cult_on=True, is_group3=False
+                )
                 self.assertEqual((coin_solo, exp_solo), (12, 0))
 
                 # Group >=3 voice: 10 * (1 + (20 + 25)/100) = round(14.5) = 14, extra_exp_pct = 25
-                coin_grp, exp_grp = cog._compute_activity_reward(gid, uid, 10, cult_on=True, is_group3=True)
+                coin_grp, exp_grp = cog._compute_activity_reward(
+                    gid, uid, 10, cult_on=True, is_group3=True
+                )
                 self.assertEqual((coin_grp, exp_grp), (14, 25))
 
                 # With x2 activity_boost buff active: multiplied by 2 after rounding
                 temp_db.set_timed_buff(gid, uid, "activity_boost", 3600)
-                coin_boosted, _ = cog._compute_activity_reward(gid, uid, 10, cult_on=True, is_group3=False)
+                coin_boosted, _ = cog._compute_activity_reward(
+                    gid, uid, 10, cult_on=True, is_group3=False
+                )
                 self.assertEqual(coin_boosted, 24)
             finally:
                 cog.cog_unload()
@@ -479,18 +546,26 @@ class TestSixBugFixes(unittest.TestCase):
 
         async def _run():
             inter1, sent1, _ = self._make_inter(admin, guild)
-            await pw_cog.pathway_config.callback(pw_cog, inter1, setting="potion_pity_works", value="75")
+            await pw_cog.pathway_config.callback(
+                pw_cog, inter1, setting="potion_pity_works", value="75"
+            )
             self.assertEqual(config.get_nested("PATHWAY_CONFIG.potion_pity_works"), 75)
             self.assertEqual(sent1[0]["embed"].title, "Đã cập nhật cấu hình Pathway")
 
             inter2, sent2, _ = self._make_inter(admin, guild)
-            await eco_cog.id_config.callback(eco_cog, inter2, setting="steal_success_chance", value="0.35")
-            self.assertEqual(config.get_nested("CCCD_CONFIG.steal_success_chance"), 0.35)
+            await eco_cog.id_config.callback(
+                eco_cog, inter2, setting="steal_success_chance", value="0.35"
+            )
+            self.assertEqual(
+                config.get_nested("CCCD_CONFIG.steal_success_chance"), 0.35
+            )
             self.assertEqual(sent2[0]["embed"].title, "Đã cập nhật cấu hình CCCD")
 
             # Cross-field invariant: digestion_gain_min > digestion_gain_max (default max is 30)
             inter3, sent3, _ = self._make_inter(admin, guild)
-            await pw_cog.pathway_config.callback(pw_cog, inter3, setting="digestion_gain_min", value="50")
+            await pw_cog.pathway_config.callback(
+                pw_cog, inter3, setting="digestion_gain_min", value="50"
+            )
             self.assertEqual(config.get_nested("PATHWAY_CONFIG.digestion_gain_min"), 20)
             self.assertTrue(sent3[0]["ephemeral"])
             self.assertIn("digestion_gain_min", sent3[0]["embed"].description)
@@ -498,7 +573,9 @@ class TestSixBugFixes(unittest.TestCase):
             # Cross-field invariant: min_due_seconds > max_due_seconds
             config.update_config_patch({"CCCD_CONFIG.max_due_seconds": 3600})
             inter4, sent4, _ = self._make_inter(admin, guild)
-            await eco_cog.id_config.callback(eco_cog, inter4, setting="min_due_seconds", value="7200")
+            await eco_cog.id_config.callback(
+                eco_cog, inter4, setting="min_due_seconds", value="7200"
+            )
             self.assertEqual(config.get_nested("CCCD_CONFIG.min_due_seconds"), 60)
             self.assertTrue(sent4[0]["ephemeral"])
             self.assertIn("min_due_seconds", sent4[0]["embed"].description)
@@ -510,7 +587,9 @@ class TestSixBugFixes(unittest.TestCase):
         uid_a = 6101
         self.db.add_acquired_destiny(self.gid, uid_a, "hong_phuc_te_thien")
         self.db.credit(self.gid, uid_a, 30000)
-        res_a = self.db.play_instant_pve(self.gid, uid_a, "coinflip", bet=20000, payout=0, won=False)
+        res_a = self.db.play_instant_pve(
+            self.gid, uid_a, "coinflip", bet=20000, payout=0, won=False
+        )
         self.assertEqual(res_a["insurance_refund"], 1500)
 
         # Case B: Only Đổ Thần Tái Thế (8%, cap 2,500) -> 8% of 40,000 = 3,200 -> capped at 2,500
@@ -523,7 +602,9 @@ class TestSixBugFixes(unittest.TestCase):
             pity_action="none",
         )
         self.db.credit(self.gid, uid_b, 50000)
-        res_b = self.db.play_instant_pve(self.gid, uid_b, "coinflip", bet=40000, payout=0, won=False)
+        res_b = self.db.play_instant_pve(
+            self.gid, uid_b, "coinflip", bet=40000, payout=0, won=False
+        )
         self.assertEqual(res_b["insurance_refund"], 2500)
 
         # Case C: Shop casino_insurance_24h (25%, cap 5,000) + Hồng Phúc Tề Thiên (15%, cap 1,500)
@@ -532,15 +613,23 @@ class TestSixBugFixes(unittest.TestCase):
         self.db.set_timed_buff(self.gid, uid_c, "casino_insurance_24h", 86400)
         self.db.credit(self.gid, uid_c, 60000)
         # Loss 12,000 -> Shop 3,000 + Destiny min(1,500, 1,800) = 4,500
-        res_c1 = self.db.play_instant_pve(self.gid, uid_c, "coinflip", bet=12000, payout=0, won=False)
+        res_c1 = self.db.play_instant_pve(
+            self.gid, uid_c, "coinflip", bet=12000, payout=0, won=False
+        )
         self.assertEqual(res_c1["insurance_refund"], 4500)
         # Loss 25,000 -> Shop 5,000 + Destiny 1,500, combined capped at 5,000
-        res_c2 = self.db.play_instant_pve(self.gid, uid_c, "coinflip", bet=25000, payout=0, won=False)
+        res_c2 = self.db.play_instant_pve(
+            self.gid, uid_c, "coinflip", bet=25000, payout=0, won=False
+        )
         self.assertEqual(res_c2["insurance_refund"], 5000)
 
     def test_cai_menh_slot_select_view_renders_six_slots_across_two_rows(self):
         bt_list = [
-            {"slot_idx": idx, "code": "tu_linh_tran", "name": f"Nghịch Thiên #{idx + 1}"}
+            {
+                "slot_idx": idx,
+                "code": "tu_linh_tran",
+                "name": f"Nghịch Thiên #{idx + 1}",
+            }
             for idx in range(6)
         ]
 
@@ -570,7 +659,9 @@ class TestSixBugFixes(unittest.TestCase):
         categories = _collect_categories(fake_bot)
         self.assertIn("Economy & Shop", categories)
         self.assertNotIn("Tiện ích", categories)
-        self.assertIn("pathway", [cmd.qualified_name for cmd in categories["Economy & Shop"]])
+        self.assertIn(
+            "pathway", [cmd.qualified_name for cmd in categories["Economy & Shop"]]
+        )
 
     def test_first_time_khivan_draft_preserves_rerolls_and_blocks_reopen_exploit(self):
         guild = types.SimpleNamespace(id=self.gid, name="DraftGuild")
@@ -591,7 +682,9 @@ class TestSixBugFixes(unittest.TestCase):
             prof_draft = self.db.get_cultivation_profile(self.gid, newbie.id)
             self.assertFalse(prof_draft["has_initialized_innate"])
             self.assertEqual(prof_draft["innate"], [])
-            self.assertEqual([d["code"] for d in prof_draft["innate_draft"]], first_codes)
+            self.assertEqual(
+                [d["code"] for d in prof_draft["innate_draft"]], first_codes
+            )
             # Draft destinies must NOT grant any active modifiers before confirmation
             active_mods = self.db.get_destiny_modifiers(self.gid, newbie.id)
             self.assertTrue(all(v in (0, False) for v in active_mods.values()))
@@ -604,17 +697,30 @@ class TestSixBugFixes(unittest.TestCase):
             self.assertEqual(view2.rolls_left, 3)
 
             # 3) Clicking Reroll decrements free_rerolls_left by 1 and keeps profile unconfirmed
-            reroll_child = next(b for b in view2.children if b.label and b.label.startswith("Roll lại"))
+            reroll_child = next(
+                b for b in view2.children if b.label and b.label.startswith("Roll lại")
+            )
             btn_inter_reroll, _, edited_reroll = self._make_inter(newbie, guild)
             await reroll_child.callback(btn_inter_reroll)
             self.assertEqual(view2.rolls_left, 2)
             self.assertEqual(len(edited_reroll), 1)
-            self.assertFalse(self.db.get_cultivation_profile(self.gid, newbie.id)["has_initialized_innate"])
-            self.assertEqual(self.db.get_cultivation_profile(self.gid, newbie.id)["free_rerolls_left"], 2)
+            self.assertFalse(
+                self.db.get_cultivation_profile(self.gid, newbie.id)[
+                    "has_initialized_innate"
+                ]
+            )
+            self.assertEqual(
+                self.db.get_cultivation_profile(self.gid, newbie.id)[
+                    "free_rerolls_left"
+                ],
+                2,
+            )
 
             # 4) Clicking Confirm promotes draft to active innate destinies and clears draft
             chosen_codes = [d.code for d in view2.candidates]
-            confirm_child = next(b for b in view2.children if b.label == "Chốt bộ Khí Vận này")
+            confirm_child = next(
+                b for b in view2.children if b.label == "Chốt bộ Khí Vận này"
+            )
             btn_inter_confirm, _, edited_confirm = self._make_inter(newbie, guild)
             await confirm_child.callback(btn_inter_confirm)
             self.assertEqual(len(edited_confirm), 1)
@@ -640,7 +746,9 @@ class TestSixBugFixes(unittest.TestCase):
             (1, "tu_bao_bon", "red", False),
             (2, "ban_tay_vang", "purple", False),
         ]
-        self.db.save_innate_destinies(self.gid, user.id, old_entries, decrement_free=False, pity_action="none")
+        self.db.save_innate_destinies(
+            self.gid, user.id, old_entries, decrement_free=False, pity_action="none"
+        )
         self.db.seed_default_shop_items(self.gid)
         self.db.grant_inventory_by_effect(self.gid, user.id, "tay_tuy_dan", 2)
         self.db.grant_inventory_by_effect(self.gid, user.id, "dinh_menh_thach", 1)
@@ -660,34 +768,59 @@ class TestSixBugFixes(unittest.TestCase):
         r1 = self.db.begin_tay_tuy_reroll(self.gid, user.id, rolled_entries=bad_entries)
         self.assertFalse(r1["resumed"])
         self.assertEqual(r1["pity_after"], 1)
-        self.assertEqual(self.db.count_inventory_by_effect(self.gid, user.id, "tay_tuy_dan"), 1)
+        self.assertEqual(
+            self.db.count_inventory_by_effect(self.gid, user.id, "tay_tuy_dan"), 1
+        )
         prof_pending = self.db.get_cultivation_profile(self.gid, user.id)
-        self.assertEqual([d["code"] for d in prof_pending["innate"]], [e[1] for e in old_entries])
-        self.assertEqual([d["code"] for d in prof_pending["innate_reroll"]], [e[1] for e in bad_entries])
+        self.assertEqual(
+            [d["code"] for d in prof_pending["innate"]], [e[1] for e in old_entries]
+        )
+        self.assertEqual(
+            [d["code"] for d in prof_pending["innate_reroll"]],
+            [e[1] for e in bad_entries],
+        )
         # Active modifiers must still come from OLD innate destinies, NOT pending roll
-        self.assertEqual(self.db.get_destiny_modifiers(self.gid, user.id)["work_cd_reduce_pct"], 25)
+        self.assertEqual(
+            self.db.get_destiny_modifiers(self.gid, user.id)["work_cd_reduce_pct"], 25
+        )
 
         # 2) Re-calling begin_tay_tuy_reroll resumes pending choice without consuming 2nd pill or changing pity
         r1_resume = self.db.begin_tay_tuy_reroll(self.gid, user.id)
         self.assertTrue(r1_resume["resumed"])
         self.assertEqual(r1_resume["pity_after"], 1)
-        self.assertEqual(self.db.count_inventory_by_effect(self.gid, user.id, "tay_tuy_dan"), 1)
-        self.assertEqual([d["code"] for d in r1_resume["new_innate"]], [e[1] for e in bad_entries])
+        self.assertEqual(
+            self.db.count_inventory_by_effect(self.gid, user.id, "tay_tuy_dan"), 1
+        )
+        self.assertEqual(
+            [d["code"] for d in r1_resume["new_innate"]], [e[1] for e in bad_entries]
+        )
 
         # 3) Test ShopCommands /use interaction: Dinh Menh Thach blocked while pending; Keep Old preserves old set
-        fake_bot = types.SimpleNamespace(get_cog=lambda _name: None, wait_until_ready=AsyncMock())
+        fake_bot = types.SimpleNamespace(
+            get_cog=lambda _name: None, wait_until_ready=AsyncMock()
+        )
 
         async def _run():
             with patch("cogs.Economy.shop.get_economy_db", return_value=self.db):
                 shop_cog = ShopCommands(bot=fake_bot)
             try:
                 inter_lock, sent_lock, _ = self._make_inter(user, guild)
-                await shop_cog.use_item.callback(shop_cog, inter_lock, item="dinh_menh_thach", member=None, nickname="")
+                await shop_cog.use_item.callback(
+                    shop_cog,
+                    inter_lock,
+                    item="dinh_menh_thach",
+                    member=None,
+                    nickname="",
+                )
                 self.assertIn("chưa quyết định", sent_lock[0]["embed"].description)
 
                 inter_resume, sent_resume, _ = self._make_inter(user, guild)
-                inter_resume.original_message = AsyncMock(return_value=types.SimpleNamespace(edit=AsyncMock()))
-                await shop_cog.use_item.callback(shop_cog, inter_resume, item="tay_tuy_dan", member=None, nickname="")
+                inter_resume.original_message = AsyncMock(
+                    return_value=types.SimpleNamespace(edit=AsyncMock())
+                )
+                await shop_cog.use_item.callback(
+                    shop_cog, inter_resume, item="tay_tuy_dan", member=None, nickname=""
+                )
                 view1: TayTuyChooseView = sent_resume[0]["view"]
                 self.assertIsInstance(view1, TayTuyChooseView)
                 self.assertTrue(view1.resumed)
@@ -699,16 +832,27 @@ class TestSixBugFixes(unittest.TestCase):
                 self.assertIn("Đã Giữ Bộ Cũ", edited_keep[0]["embed"].title)
 
                 prof_kept = self.db.get_cultivation_profile(self.gid, user.id)
-                self.assertEqual([d["code"] for d in prof_kept["innate"]], [e[1] for e in old_entries])
+                self.assertEqual(
+                    [d["code"] for d in prof_kept["innate"]],
+                    [e[1] for e in old_entries],
+                )
                 self.assertEqual(prof_kept["innate_reroll"], [])
                 self.assertEqual(prof_kept["pity_counter"], 1)
-                self.assertEqual(self.db.count_inventory_by_effect(self.gid, user.id, "tay_tuy_dan"), 1)
+                self.assertEqual(
+                    self.db.count_inventory_by_effect(self.gid, user.id, "tay_tuy_dan"),
+                    1,
+                )
 
                 # 4) Roll 2nd pill with Orange/Red -> pity resets to 0; click "Lấy bộ mới" updates active set & modifiers
-                r2 = self.db.begin_tay_tuy_reroll(self.gid, user.id, rolled_entries=good_entries)
+                r2 = self.db.begin_tay_tuy_reroll(
+                    self.gid, user.id, rolled_entries=good_entries
+                )
                 self.assertFalse(r2["resumed"])
                 self.assertEqual(r2["pity_after"], 0)
-                self.assertEqual(self.db.count_inventory_by_effect(self.gid, user.id, "tay_tuy_dan"), 0)
+                self.assertEqual(
+                    self.db.count_inventory_by_effect(self.gid, user.id, "tay_tuy_dan"),
+                    0,
+                )
 
                 view2 = TayTuyChooseView(
                     shop_cog,
@@ -726,10 +870,23 @@ class TestSixBugFixes(unittest.TestCase):
                 self.assertIn("Đã Nhận Bộ Mới", edited_acc[0]["embed"].title)
 
                 prof_new = self.db.get_cultivation_profile(self.gid, user.id)
-                self.assertEqual([d["code"] for d in prof_new["innate"]], [e[1] for e in good_entries])
+                self.assertEqual(
+                    [d["code"] for d in prof_new["innate"]],
+                    [e[1] for e in good_entries],
+                )
                 self.assertEqual(prof_new["innate_reroll"], [])
-                self.assertEqual(self.db.get_destiny_modifiers(self.gid, user.id)["pve_cashback_pct"], 8)
-                self.assertEqual(self.db.get_destiny_modifiers(self.gid, user.id)["work_cd_reduce_pct"], 0)
+                self.assertEqual(
+                    self.db.get_destiny_modifiers(self.gid, user.id)[
+                        "pve_cashback_pct"
+                    ],
+                    8,
+                )
+                self.assertEqual(
+                    self.db.get_destiny_modifiers(self.gid, user.id)[
+                        "work_cd_reduce_pct"
+                    ],
+                    0,
+                )
 
                 # Resolving again fails cleanly
                 with self.assertRaises(EconomyError):
@@ -743,15 +900,21 @@ class TestSixBugFixes(unittest.TestCase):
         asyncio.run(_run())
 
     def test_pathway_digestion_and_characteristic_rates_reduced_3x(self):
-        self.assertEqual(DIGESTION_TRIGGER_CHANCE, 0.044)
-        self.assertEqual(MATERIAL_DROP_CHANCE, 0.024)
-        self.assertEqual(MATERIAL_PITY_WORKS, 40)
-        self.assertEqual(config.DEFAULT_SETTINGS["PATHWAY_CONFIG"]["digestion_chance"], 0.044)
-        self.assertEqual(config.DEFAULT_SETTINGS["PATHWAY_CONFIG"]["material_drop_chance"], 0.024)
-        self.assertEqual(config.DEFAULT_SETTINGS["PATHWAY_CONFIG"]["material_pity_works"], 40)
+        self.assertEqual(DIGESTION_TRIGGER_CHANCE, 0.08)
+        self.assertEqual(MATERIAL_DROP_CHANCE, 0.035)
+        self.assertEqual(MATERIAL_PITY_WORKS, 38)
+        self.assertEqual(
+            config.DEFAULT_SETTINGS["PATHWAY_CONFIG"]["digestion_chance"], 0.08
+        )
+        self.assertEqual(
+            config.DEFAULT_SETTINGS["PATHWAY_CONFIG"]["material_drop_chance"], 0.035
+        )
+        self.assertEqual(
+            config.DEFAULT_SETTINGS["PATHWAY_CONFIG"]["material_pity_works"], 38
+        )
 
         # Awaken Error pathway ("Mảnh Thời Chi Trùng") and verify mid-roll (0.30) does NOT trigger digestion/material
-        # until material pity triggers on the 12th work
+        # until material pity triggers on the 38th work
         uid = 909
         with self.db._lock, self.db._connect(write=True) as conn:
             self.db._ensure_pathway_row(conn, str(self.gid), str(uid), int(time.time()))
@@ -762,7 +925,7 @@ class TestSixBugFixes(unittest.TestCase):
 
         class MidRng:
             def random(self):
-                return 0.30  # Previously triggered both 0.65 digestion & 0.35 material; now misses 0.22 & 0.12!
+                return 0.30  # Misses 0.08 digestion & 0.035 material
 
             def randint(self, a, b):
                 return a
@@ -774,13 +937,13 @@ class TestSixBugFixes(unittest.TestCase):
                 return [population[0]] * k
 
         mid_rng = MidRng()
-        for step in range(1, MATERIAL_PITY_WORKS):
+        for step in range(1, 38):
             tick = self.db.process_work_pathway_tick(self.gid, uid, rng=mid_rng)
             self.assertEqual(tick["digestion_added"], 0)
             self.assertFalse(tick["dropped_material"])
             self.assertEqual(tick["profile"]["material_pity"], step)
 
-        # MATERIAL_PITY_WORKS-th work must trigger material pity drop
+        # 38th work must trigger material pity drop
         pity_tick = self.db.process_work_pathway_tick(self.gid, uid, rng=mid_rng)
         self.assertEqual(pity_tick["digestion_added"], 0)
         self.assertTrue(pity_tick["dropped_material"])

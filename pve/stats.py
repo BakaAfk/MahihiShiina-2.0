@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import functools
 import json
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +15,12 @@ from pve.items import compute_item_main_stats, is_two_handed_weapon
 
 @functools.lru_cache(maxsize=1)
 def _load_endgame_forge_fallback() -> dict[str, Any]:
-    path = Path(__file__).resolve().parent.parent / "game_data" / "pve" / "endgame_forge.json"
+    path = (
+        Path(__file__).resolve().parent.parent
+        / "game_data"
+        / "pve"
+        / "endgame_forge.json"
+    )
     if not path.is_file():
         return {}
     with path.open("r", encoding="utf-8") as fp:
@@ -59,6 +64,7 @@ class CharacterStats:
     effect_codes: list[str] = field(default_factory=list)
     unique_ids: list[str] = field(default_factory=list)
     combat_power: int = 0
+    healing_pct: float = 0
     engraving_codes: list[str] = field(default_factory=list)
     engraving_vals: dict[str, float] = field(default_factory=dict)
     refine_map: dict[str, int] = field(default_factory=dict)
@@ -85,6 +91,9 @@ def aggregate_character_stats(
     level: int,
     school_id: str | None,
     equipped_items: list[dict[str, Any]] | dict[str, dict[str, Any]],
+    *,
+    training_bonus: dict[str, int] | None = None,
+    companion_bonus: dict[str, float] | None = None,
 ) -> CharacterStats:
     """Gộp toàn bộ chỉ số gốc, trang bị, đặc tính binh khí, Lưu Phái, Set và Unique."""
     gd = get_game_data()
@@ -175,6 +184,11 @@ def aggregate_character_stats(
         elif stat_key == "double_basic_mult":
             double_basic_mult += val
 
+    for key, value in (companion_bonus or {}).items():
+        _add_mod(key, value)
+    for key, value in (training_bonus or {}).items():
+        _add_mod(key, value)
+
     # 2. Chỉ số cộng nhẹ của Lưu Phái
     if sch:
         for sk, sv in (gd.schools[sch].get("stats") or {}).items():
@@ -250,6 +264,8 @@ def aggregate_character_stats(
             for bk, bv in (scfg["bonus_2"].get("stats") or {}).items():
                 _add_mod(bk, float(bv))
         if cnt >= 4:
+            for bk, bv in (scfg["bonus_4"].get("stats") or {}).items():
+                _add_mod(bk, float(bv))
             ecode = scfg["bonus_4"].get("effect_code")
             if ecode and ecode not in effect_codes:
                 effect_codes.append(str(ecode))
@@ -344,27 +360,53 @@ def build_expected_player_stats(
 
     ilv = max(1, glv - 2)
     m = r_profile * (1.0 + 0.04 * e_profile)
-    aff = (1.0 + float(gd.weapons_cfg["school_affinity_atk_bonus"])) if w_cfg.get("family") == school_id else 1.0
+    aff = (
+        (1.0 + float(gd.weapons_cfg["school_affinity_atk_bonus"]))
+        if w_cfg.get("family") == school_id
+        else 1.0
+    )
     two_mult = (1.0 + float(gd.weapons_cfg["two_handed_atk_bonus"])) if two else 1.0
     tilt = gd.schools[school_id].get("stats") or {}
     traits = w_cfg.get("traits") or {}
 
-    g_atk = (5.0 + 1.5 * ilv) * m * float(w_cfg["mult"]) * aff * two_mult + (2.0 + 0.5 * ilv) * m
+    g_atk = (5.0 + 1.5 * ilv) * m * float(w_cfg["mult"]) * aff * two_mult + (
+        2.0 + 0.5 * ilv
+    ) * m
     g_hp = (20.0 + 6.0 * ilv) * m + (10.0 + 3.0 * ilv) * m + (15.0 + 4.0 * ilv) * m
     off_def = 0.0 if (two or not eff_offhand) else (2.0 + 0.6 * ilv) * m
     g_def = (3.0 + 1.2 * ilv) * m + (1.0 + 0.4 * ilv) * m + off_def
     g_spd = (4.0 + 0.2 * ilv) * m
 
-    hp = round((100.0 + 20.0 * (lv - 1) + g_hp) * (1.0 + hp_p / 100.0) * (1.0 + float(tilt.get("hp_pct", 0)) / 100.0))
-    atk = round((10.0 + 2.0 * (lv - 1) + g_atk) * (1.0 + atk_p / 100.0) * (1.0 + float(tilt.get("atk_pct", 0)) / 100.0))
-    def_ = round((5.0 + 1.0 * (lv - 1) + g_def) * (1.0 + float(tilt.get("def_pct", 0)) / 100.0))
+    hp = round(
+        (100.0 + 20.0 * (lv - 1) + g_hp)
+        * (1.0 + hp_p / 100.0)
+        * (1.0 + float(tilt.get("hp_pct", 0)) / 100.0)
+    )
+    atk = round(
+        (10.0 + 2.0 * (lv - 1) + g_atk)
+        * (1.0 + atk_p / 100.0)
+        * (1.0 + float(tilt.get("atk_pct", 0)) / 100.0)
+    )
+    def_ = round(
+        (5.0 + 1.0 * (lv - 1) + g_def) * (1.0 + float(tilt.get("def_pct", 0)) / 100.0)
+    )
     spd = round(100.0 + float(traits.get("spd", 0)) + g_spd)
 
     crit = min(
         STAT_CAPS["crit"],
-        5.0 + (2.0 + 0.06 * ilv) * m + crit_p + float(traits.get("crit", 0)) + float(tilt.get("crit", 0)),
+        5.0
+        + (2.0 + 0.06 * ilv) * m
+        + crit_p
+        + float(traits.get("crit", 0))
+        + float(tilt.get("crit", 0)),
     )
-    cdmg = 150.0 + (5.0 + 0.3 * ilv) * m + cdmg_p + float(traits.get("cdmg", 0)) + float(tilt.get("cdmg", 0))
+    cdmg = (
+        150.0
+        + (5.0 + 0.3 * ilv) * m
+        + cdmg_p
+        + float(traits.get("cdmg", 0))
+        + float(tilt.get("cdmg", 0))
+    )
     pen = min(STAT_CAPS["pen"], float(traits.get("pen", 0)))
     ls = min(STAT_CAPS["ls"], float(traits.get("ls", 0)))
     skill_dmg_pct = float(traits.get("skill_dmg_pct", 0))
@@ -397,7 +439,9 @@ AUTO_EQUIP_PRIORITIES: tuple[str, ...] = ("combat_power", "offense", "defense", 
 def _score_loadout_stats(stats: CharacterStats, priority: str) -> tuple[int, int, int]:
     """Chấm điểm chỉ số tổng theo tiêu chí ưu tiên của Tự Động Mặc."""
     if priority == "offense":
-        eff_dmg = round(stats.atk * (1.0 + (stats.crit / 100.0) * (stats.cdmg / 100.0 - 1.0)) * 100)
+        eff_dmg = round(
+            stats.atk * (1.0 + (stats.crit / 100.0) * (stats.cdmg / 100.0 - 1.0)) * 100
+        )
         return (eff_dmg, stats.combat_power, stats.spd)
     if priority == "defense":
         ehp = round(stats.hp * 0.25 + stats.def_ * 3.0 + stats.dr * 15.0)
@@ -426,7 +470,15 @@ def _prune_slot_candidates(
         st = aggregate_character_stats(level, school_id, [it])
         is_eq = 1 if (current_eq_id and str(it["id"]) == current_eq_id) else 0
         scored.append((_score_loadout_stats(st, priority), is_eq, it))
-    scored.sort(key=lambda x: (x[0], x[1], int(x[2].get("ilv", 0)), int(x[2].get("enhance", 0))), reverse=True)
+    scored.sort(
+        key=lambda x: (
+            x[0],
+            x[1],
+            int(x[2].get("ilv", 0)),
+            int(x[2].get("enhance", 0)),
+        ),
+        reverse=True,
+    )
 
     chosen: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
@@ -468,12 +520,18 @@ def _optimize_mode_loadout(
 ) -> tuple[dict[str, dict[str, Any]], CharacterStats]:
     """Tối ưu bộ trang bị bằng coordinate ascent + thử ghép Bộ Set 2/4 món."""
 
-    def _eval(loadout: dict[str, dict[str, Any]]) -> tuple[tuple[int, int, int], int, CharacterStats]:
+    def _eval(
+        loadout: dict[str, dict[str, Any]],
+    ) -> tuple[tuple[int, int, int], int, CharacterStats]:
         st = aggregate_character_stats(level, school_id, loadout)
-        keep_cnt = sum(1 for sl, it in loadout.items() if current_eq_ids.get(sl) == str(it["id"]))
+        keep_cnt = sum(
+            1 for sl, it in loadout.items() if current_eq_ids.get(sl) == str(it["id"])
+        )
         return _score_loadout_stats(st, priority), keep_cnt, st
 
-    def _coordinate_ascent(seed_loadout: dict[str, dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], CharacterStats]:
+    def _coordinate_ascent(
+        seed_loadout: dict[str, dict[str, Any]],
+    ) -> tuple[dict[str, dict[str, Any]], CharacterStats]:
         cur = dict(seed_loadout)
         best_score, best_keep, best_st = _eval(cur)
         for _ in range(3):
@@ -563,10 +621,19 @@ def select_best_equipment(
             sl, by_slot[sl], level, school_id, eff_prio, current_eq_ids.get(sl)
         )
 
-    one_hand_weapons = [it for it in by_slot["weapon"] if not is_two_handed_weapon(it.get("base_type"))]
-    two_hand_weapons = [it for it in by_slot["weapon"] if is_two_handed_weapon(it.get("base_type"))]
+    one_hand_weapons = [
+        it for it in by_slot["weapon"] if not is_two_handed_weapon(it.get("base_type"))
+    ]
+    two_hand_weapons = [
+        it for it in by_slot["weapon"] if is_two_handed_weapon(it.get("base_type"))
+    ]
     offhands = _prune_slot_candidates(
-        "offhand", by_slot["offhand"], level, school_id, eff_prio, current_eq_ids.get("offhand")
+        "offhand",
+        by_slot["offhand"],
+        level,
+        school_id,
+        eff_prio,
+        current_eq_ids.get("offhand"),
     )
 
     candidates: list[tuple[dict[str, dict[str, Any]], CharacterStats]] = []
@@ -574,23 +641,39 @@ def select_best_equipment(
     # Phương án A: Vũ Khí Chính 1 tay (hoặc trống nếu chưa có) + Vũ Khí Phụ
     pools_1h = dict(common_pools)
     pools_1h["weapon"] = _prune_slot_candidates(
-        "weapon", one_hand_weapons, level, school_id, eff_prio, current_eq_ids.get("weapon"), limit=6
+        "weapon",
+        one_hand_weapons,
+        level,
+        school_id,
+        eff_prio,
+        current_eq_ids.get("weapon"),
+        limit=6,
     )
     pools_1h["offhand"] = offhands
     if one_hand_weapons or offhands or not two_hand_weapons:
         candidates.append(
-            _optimize_mode_loadout(pools_1h, SLOT_IDS, level, school_id, eff_prio, current_eq_ids)
+            _optimize_mode_loadout(
+                pools_1h, SLOT_IDS, level, school_id, eff_prio, current_eq_ids
+            )
         )
 
     # Phương án B: Vũ Khí Chính Song Thủ (khóa ô Vũ Khí Phụ)
     if two_hand_weapons:
         pools_2h = dict(common_pools)
         pools_2h["weapon"] = _prune_slot_candidates(
-            "weapon", two_hand_weapons, level, school_id, eff_prio, current_eq_ids.get("weapon"), limit=6
+            "weapon",
+            two_hand_weapons,
+            level,
+            school_id,
+            eff_prio,
+            current_eq_ids.get("weapon"),
+            limit=6,
         )
         active_2h = ("weapon", "helmet", "armor", "boots", "ring", "necklace")
         candidates.append(
-            _optimize_mode_loadout(pools_2h, active_2h, level, school_id, eff_prio, current_eq_ids)
+            _optimize_mode_loadout(
+                pools_2h, active_2h, level, school_id, eff_prio, current_eq_ids
+            )
         )
 
     best_loadout: dict[str, dict[str, Any]] = {}
@@ -598,7 +681,9 @@ def select_best_equipment(
     best_key = (_score_loadout_stats(best_stats, eff_prio), -1)
 
     for loadout, st in candidates:
-        keep_cnt = sum(1 for sl, it in loadout.items() if current_eq_ids.get(sl) == str(it["id"]))
+        keep_cnt = sum(
+            1 for sl, it in loadout.items() if current_eq_ids.get(sl) == str(it["id"])
+        )
         key = (_score_loadout_stats(st, eff_prio), keep_cnt)
         if key > best_key:
             best_key = key
@@ -609,7 +694,9 @@ def select_best_equipment(
     cur_stats = aggregate_character_stats(level, school_id, current_eq)
     cur_score = _score_loadout_stats(cur_stats, eff_prio)
     best_score = _score_loadout_stats(best_stats, eff_prio)
-    if cur_score > best_score or (cur_score == best_score and len(current_eq) >= len(best_loadout)):
+    if cur_score > best_score or (
+        cur_score == best_score and len(current_eq) >= len(best_loadout)
+    ):
         return current_eq, cur_stats
 
     return best_loadout, best_stats

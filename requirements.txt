@@ -9,3 +9,4 @@ imageio-ffmpeg
 numpy
 httpx
 beautifulsoup4
+pillow

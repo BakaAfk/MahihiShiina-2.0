@@ -10,6 +10,7 @@ from disnake.ext import commands
 
 import config
 from cogs.PvE.coop import COOP_DUNGEON_CHOICES
+from pve import spirit
 from pve.data import get_game_data
 from pve.forge import ForgeError
 from pve.items import format_item_label
@@ -66,7 +67,9 @@ ADMIN_RESOURCE_CHOICES: dict[str, str] = {
     "Chuyển Tu Đan (Đổi Lưu Phái)": "pve_chuyen_tu_dan",
 }
 
-ADMIN_RESOURCE_LABELS: dict[str, str] = {v: k for k, v in ADMIN_RESOURCE_CHOICES.items()}
+ADMIN_RESOURCE_LABELS: dict[str, str] = {
+    v: k for k, v in ADMIN_RESOURCE_CHOICES.items()
+}
 
 ADMIN_RARITY_CHOICES: dict[str, str] = {
     "⬜ Phàm": "pham",
@@ -99,7 +102,9 @@ ADMIN_TITLE_CHOICES: dict[str, str] = {
 }
 
 
-async def _ac_admin_uniques(inter: disnake.ApplicationCommandInteraction, user_input: str) -> dict[str, str]:
+async def _ac_admin_uniques(
+    inter: disnake.ApplicationCommandInteraction, user_input: str
+) -> dict[str, str]:
     gd = get_game_data()
     q = (user_input or "").strip().lower()
     out: dict[str, str] = {}
@@ -114,7 +119,9 @@ async def _ac_admin_uniques(inter: disnake.ApplicationCommandInteraction, user_i
     return out
 
 
-async def _ac_admin_weapon_types(inter: disnake.ApplicationCommandInteraction, user_input: str) -> dict[str, str]:
+async def _ac_admin_weapon_types(
+    inter: disnake.ApplicationCommandInteraction, user_input: str
+) -> dict[str, str]:
     gd = get_game_data()
     q = (user_input or "").strip().lower()
     out: dict[str, str] = {}
@@ -154,21 +161,31 @@ class DailyQuestClaimView(disnake.ui.View):
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.author.id:
             await interaction.response.send_message(
-                embed=warning_embed("Không phải của bạn", "Hãy dùng `/pve nhiemvu` để xem nhiệm vụ riêng.", use_now=False),
+                embed=warning_embed(
+                    "Không phải của bạn",
+                    "Hãy dùng `/pve nhiemvu` để xem nhiệm vụ riêng.",
+                    use_now=False,
+                ),
                 ephemeral=True,
             )
             return False
         return True
 
     @disnake.ui.button(label="Nhận thưởng Tông Môn", style=disnake.ButtonStyle.success)
-    async def claim_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+    async def claim_btn(
+        self, button: disnake.ui.Button, interaction: disnake.MessageInteraction
+    ):
         pve_db = get_pve_db()
         lock = get_pve_user_lock(self.guild_id, self.author.id)
         async with lock:
             try:
-                rw = await asyncio.to_thread(pve_db.claim_daily_quests_reward, self.guild_id, self.author.id)
+                rw = await asyncio.to_thread(
+                    pve_db.claim_daily_quests_reward, self.guild_id, self.author.id
+                )
             except EconomyError as exc:
-                await interaction.response.send_message(embed=warning_embed("Không thể nhận", str(exc)), ephemeral=True)
+                await interaction.response.send_message(
+                    embed=warning_embed("Không thể nhận", str(exc)), ephemeral=True
+                )
                 return
 
         disable_all_buttons(self)
@@ -187,7 +204,9 @@ class DailyQuestClaimView(disnake.ui.View):
 class CongHienShopView(disnake.ui.View):
     """Menu đổi Điểm Cống Hiến hằng tuần (có hỗ trợ chọn vị trí cho Cam Bảo Rương)."""
 
-    def __init__(self, guild_id: int, author: disnake.abc.User, shop_state: dict[str, Any]):
+    def __init__(
+        self, guild_id: int, author: disnake.abc.User, shop_state: dict[str, Any]
+    ):
         super().__init__(timeout=120.0)
         self.guild_id = guild_id
         self.author = author
@@ -202,7 +221,9 @@ class CongHienShopView(disnake.ui.View):
             lim = int(scfg["weekly_limit"])
             opts.append(
                 disnake.SelectOption(
-                    label=f"{scfg['name']} — {scfg['cost']} Cống Hiến ({bought}/{lim})"[:100],
+                    label=f"{scfg['name']} — {scfg['cost']} Cống Hiến ({bought}/{lim})"[
+                        :100
+                    ],
                     value=skey,
                     description=scfg["description"][:100],
                 )
@@ -217,7 +238,11 @@ class CongHienShopView(disnake.ui.View):
         self.add_item(self.item_select)
 
         slot_opts = [
-            disnake.SelectOption(label=f"Vị trí Cam Bảo Rương: {lbl}", value=val, default=(val == "weapon"))
+            disnake.SelectOption(
+                label=f"Vị trí Cam Bảo Rương: {lbl}",
+                value=val,
+                default=(val == "weapon"),
+            )
             for lbl, val in SLOT_SELECT_CHOICES.items()
         ]
         self.slot_select = disnake.ui.StringSelect(
@@ -236,7 +261,11 @@ class CongHienShopView(disnake.ui.View):
         for skey, scfg in st["catalog"].items():
             bought = int(st["purchases"].get(skey, 0))
             lim = int(scfg["weekly_limit"])
-            owned_note = " *(Đã sở hữu)*" if (scfg.get("lifetime_once") and scfg["title_id"] in st["titles"]) else ""
+            owned_note = (
+                " *(Đã sở hữu)*"
+                if (scfg.get("lifetime_once") and scfg["title_id"] in st["titles"])
+                else ""
+            )
             lines.append(
                 f"• **{scfg['name']}** — **{scfg['cost']} Cống Hiến** (`{bought}/{lim}` tuần này){owned_note}\n  *{scfg['description']}*"
             )
@@ -250,7 +279,11 @@ class CongHienShopView(disnake.ui.View):
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.author.id:
             await interaction.response.send_message(
-                embed=warning_embed("Không phải của bạn", "Hãy dùng `/pve conghien` để mở shop riêng.", use_now=False),
+                embed=warning_embed(
+                    "Không phải của bạn",
+                    "Hãy dùng `/pve conghien` để mở shop riêng.",
+                    use_now=False,
+                ),
                 ephemeral=True,
             )
             return False
@@ -279,14 +312,18 @@ class CongHienShopView(disnake.ui.View):
                     pve_db.get_cong_hien_shop_state, self.guild_id, self.author.id
                 )
             except EconomyError as exc:
-                await interaction.response.send_message(embed=warning_embed("Không thể đổi", str(exc)), ephemeral=True)
+                await interaction.response.send_message(
+                    embed=warning_embed("Không thể đổi", str(exc)), ephemeral=True
+                )
                 return
 
         # Cập nhật lại số lượng đã mua trên dropdown
         for opt in self.item_select.options:
             scfg = self.shop_state["catalog"][opt.value]
             bought = int(self.shop_state["purchases"].get(opt.value, 0))
-            opt.label = f"{scfg['name']} — {scfg['cost']} Cống Hiến ({bought}/{scfg['weekly_limit']})"[:100]
+            opt.label = f"{scfg['name']} — {scfg['cost']} Cống Hiến ({bought}/{scfg['weekly_limit']})"[
+                :100
+            ]
 
         await interaction.response.edit_message(embed=self.build_embed(), view=self)
         item_note = ""
@@ -340,48 +377,80 @@ class PveMisc(commands.Cog):
             return PveCoop(self.bot)
         return None
 
-    @commands.slash_command(name="pve", description="Trấn Yêu Tháp — Nhân Vật, Săn Yêu, Khiêu Chiến, Bản đồ, BXH, Nhiệm Vụ & Quản trị")
+    @commands.slash_command(
+        name="pve",
+        description="Trấn Yêu Tháp — Nhân Vật, Săn Yêu, Khiêu Chiến, Bản đồ, BXH, Nhiệm Vụ & Quản trị",
+    )
     async def pve(self, inter: disnake.ApplicationCommandInteraction):
         pass
 
-    @pve.sub_command(name="nhanvat", description="Xem Hồ Sơ Tu Sĩ, chọn Lưu Phái nhập môn, 7 ô Pháp Bảo và Linh Lực")
+    @pve.sub_command(
+        name="nhanvat",
+        description="Xem Hồ Sơ Tu Sĩ, chọn Lưu Phái nhập môn, 7 ô Pháp Bảo và Linh Lực",
+    )
     async def pve_nhanvat(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        member: disnake.Member = commands.Param(default=None, description="Thành viên muốn xem hồ sơ"),
+        member: disnake.Member = commands.Param(
+            default=None, description="Thành viên muốn xem hồ sơ"
+        ),
     ):
         cog = self._get_or_create_cog("PveCharacter")
         await cog._run_nhanvat(inter, member)
 
-    @pve.sub_command(name="sanyeu", description="Săn Yêu tự động trong Trấn Yêu Tháp (1–5 lượt/lần)")
+    @pve.sub_command(
+        name="sanyeu", description="Săn Yêu tự động trong Trấn Yêu Tháp (1–5 lượt/lần)"
+    )
     async def pve_sanyeu(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        tang: int = commands.Param(default=None, ge=1, le=50, description="Tầng muốn săn (mặc định: tầng cao nhất đã mở)"),
-        so_lan: int = commands.Param(default=1, ge=1, le=5, description="Số lượt săn liên tiếp (1–5)"),
+        tang: int = commands.Param(
+            default=None,
+            ge=1,
+            le=50,
+            description="Tầng muốn săn (mặc định: tầng cao nhất đã mở)",
+        ),
+        so_lan: int = commands.Param(
+            default=1, ge=1, le=5, description="Số lượt săn liên tiếp (1–5)"
+        ),
     ):
         cog = self._get_or_create_cog("PveHunt")
         await cog._execute_hunt_interaction(inter, tang, so_lan)
 
-    @pve.sub_command(name="khieuchien", description="Khiêu Chiến Tiểu Yêu Vương / Yêu Vương theo lượt (tầng 5, 10, ..., 50)")
+    @pve.sub_command(
+        name="khieuchien",
+        description="Khiêu Chiến Tiểu Yêu Vương / Yêu Vương theo lượt (tầng 5, 10, ..., 50)",
+    )
     async def pve_khieuchien(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        tang: int = commands.Param(default=None, ge=5, le=50, description="Tầng Yêu Vương (5, 10, 15, ..., 50)"),
+        tang: int = commands.Param(
+            default=None, ge=5, le=50, description="Tầng Yêu Vương (5, 10, 15, ..., 50)"
+        ),
     ):
         cog = self._get_or_create_cog("PveBoss")
         await cog._run_khieuchien(inter, tang)
 
-    @pve.sub_command(name="vuc", description="Mở Tâm Ma Vực Endgame (Tầng 51→∞, Thiên Kiếp tuần, Mốc Mùa & BXH)")
+    @pve.sub_command(
+        name="vuc",
+        description="Mở Tâm Ma Vực Endgame (Tầng 51→∞, Thiên Kiếp tuần, Mốc Mùa & BXH)",
+    )
     async def pve_vuc(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        tang: int = commands.Param(default=None, ge=51, description="Tầng Tâm Ma Vực muốn khiêu chiến ngay (≥51, bỏ trống để mở Hub)"),
+        tang: int = commands.Param(
+            default=None,
+            ge=51,
+            description="Tầng Tâm Ma Vực muốn khiêu chiến ngay (≥51, bỏ trống để mở Hub)",
+        ),
     ):
         cog = self._get_or_create_cog("PveAbyss")
         await cog._run_vuc(inter, tang)
 
-    @pve.sub_command(name="bicanh", description="Mở phòng Bí Cảnh Tổ Đội Co-op 2–4 người (3 vé/tuần, 3 Cấm Địa 3 Giai Đoạn)")
+    @pve.sub_command(
+        name="bicanh",
+        description="Mở phòng Bí Cảnh Tổ Đội Co-op 2–4 người (3 vé/tuần, 3 Cấm Địa 3 Giai Đoạn)",
+    )
     async def pve_bicanh(
         self,
         inter: disnake.ApplicationCommandInteraction,
@@ -394,11 +463,16 @@ class PveMisc(commands.Cog):
         cog = self._get_or_create_cog("PveCoop")
         await cog._run_bicanh(inter, bi_canh)
 
-    @pve.sub_command(name="tui", description="Mở Túi Đồ PvE riêng — xem Bảo Rương chưa mở, Tài nguyên Lò Rèn, Đan dược & khai ấn Gacha")
+    @pve.sub_command(
+        name="tui",
+        description="Mở Túi Đồ PvE riêng — xem Bảo Rương chưa mở, Tài nguyên Lò Rèn, Đan dược & khai ấn Gacha",
+    )
     async def pve_tui(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        member: disnake.Member = commands.Param(default=None, description="Thành viên muốn xem Túi Đồ PvE"),
+        member: disnake.Member = commands.Param(
+            default=None, description="Thành viên muốn xem Túi Đồ PvE"
+        ),
     ):
         if not await ensure_pve_access(inter, check_jail=False):
             return
@@ -406,9 +480,17 @@ class PveMisc(commands.Cog):
         if target.bot:
             await send_error(inter, "Bot không có Túi Đồ PvE.")
             return
-        inv_state = await asyncio.to_thread(self.pve_db.get_pve_inventory, inter.guild.id, target.id)
-        if not inv_state["school_id"] and target.id != inter.author.id and inv_state["total_chests"] == 0:
-            await send_error(inter, f"**{target.display_name}** chưa nhập môn Trấn Yêu Tháp.")
+        inv_state = await asyncio.to_thread(
+            self.pve_db.get_pve_inventory, inter.guild.id, target.id
+        )
+        if (
+            not inv_state["school_id"]
+            and target.id != inter.author.id
+            and inv_state["total_chests"] == 0
+        ):
+            await send_error(
+                inter, f"**{target.display_name}** chưa nhập môn Trấn Yêu Tháp."
+            )
             return
         view = PveInventoryView(
             self.bot,
@@ -421,7 +503,10 @@ class PveMisc(commands.Cog):
         send_view = view if view.is_owner else disnake.utils.MISSING
         await inter.response.send_message(embed=view.build_embed(), view=send_view)
 
-    @pve.sub_command(name="huongdan", description="Mở Cẩm Nang Tân Thủ & bảng hướng dẫn toàn bộ tính năng Trấn Yêu Tháp")
+    @pve.sub_command(
+        name="huongdan",
+        description="Mở Cẩm Nang Tân Thủ & bảng hướng dẫn toàn bộ tính năng Trấn Yêu Tháp",
+    )
     async def huongdan(
         self,
         inter: disnake.ApplicationCommandInteraction,
@@ -439,12 +524,17 @@ class PveMisc(commands.Cog):
             view=view,
         )
 
-    @pve.sub_command(name="thap", description="Xem bản đồ 5 khu × 10 tầng của Trấn Yêu Tháp và tiến độ phá tầng")
+    @pve.sub_command(
+        name="thap",
+        description="Xem bản đồ 5 khu × 10 tầng của Trấn Yêu Tháp và tiến độ phá tầng",
+    )
     async def thap(self, inter: disnake.ApplicationCommandInteraction):
         if not await ensure_pve_access(inter, check_jail=False):
             return
         gd = get_game_data()
-        char_state = await asyncio.to_thread(self.pve_db.get_character_state, inter.guild.id, inter.author.id)
+        char_state = await asyncio.to_thread(
+            self.pve_db.get_character_state, inter.guild.id, inter.author.id
+        )
         cur_f = char_state["tower_floor"]
         cleared = set(char_state["cleared_floors"])
 
@@ -455,9 +545,21 @@ class PveMisc(commands.Cog):
             z = gd.zones[z_id]
             sub_b = gd.bosses_by_floor[z["sub_boss_floor"]]
             main_b = gd.bosses_by_floor[z["boss_floor"]]
-            sub_mark = "[Đã hạ]" if z["sub_boss_floor"] in cleared else ("[Mở]" if cur_f >= z["sub_boss_floor"] else "[Khóa]")
-            main_mark = "[Đã hạ]" if z["boss_floor"] in cleared else ("[Mở]" if cur_f >= z["boss_floor"] else "[Khóa]")
-            active_tag = " — *Đang chinh phục*" if z["floor_min"] <= cur_f <= z["floor_max"] else ""
+            sub_mark = (
+                "[Đã hạ]"
+                if z["sub_boss_floor"] in cleared
+                else ("[Mở]" if cur_f >= z["sub_boss_floor"] else "[Khóa]")
+            )
+            main_mark = (
+                "[Đã hạ]"
+                if z["boss_floor"] in cleared
+                else ("[Mở]" if cur_f >= z["boss_floor"] else "[Khóa]")
+            )
+            active_tag = (
+                " — *Đang chinh phục*"
+                if z["floor_min"] <= cur_f <= z["floor_max"]
+                else ""
+            )
             lines.append(
                 f"**Khu {z_id}: {z['name']}** *(Tầng {z['floor_min']}–{z['floor_max']} • {z['recommended_realms']})*{active_tag}\n"
                 f"  • Tầng {z['sub_boss_floor']}: {sub_mark} {sub_b['name']} | Tầng {z['boss_floor']}: {main_mark} **{main_b['name']}**"
@@ -473,22 +575,87 @@ class PveMisc(commands.Cog):
             )
         )
 
-    @pve.sub_command(name="top", description="Bảng xếp hạng Chiến Lực Tu Sĩ Trấn Yêu Tháp trong server")
+    @pve.sub_command(
+        name="linhthe",
+        description="Xem Linh Thể hoặc trả tiền nâng một chỉ số thêm một cấp",
+    )
+    async def linhthe(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        nang: str | None = commands.Param(
+            default=None,
+            choices=list(spirit.ATTRIBUTES),
+            description="Bỏ trống để xem giá, chọn để mua một cấp",
+        ),
+        tinh_hoa: bool = commands.Param(
+            default=False, description="Trả bằng Tinh Hoa, làm tròn lên mỗi 100 mmb"
+        ),
+    ):
+        if not await ensure_pve_access(inter):
+            return
+        try:
+            result = await asyncio.to_thread(
+                self.pve_db.spirit_body,
+                inter.guild.id,
+                inter.author.id,
+                nang,
+                essence=tinh_hoa,
+            )
+        except EconomyError as exc:
+            await send_error(inter, str(exc))
+            return
+        levels = result["levels"]
+        lines = [
+            f"Tu luyện hằng ngày **{levels.get('daily_train_pts', 0)}/{spirit.MAX_TRAINING}**"
+        ]
+        if nang:
+            paid = (
+                f"{result['cost']} Tinh Hoa" if tinh_hoa else fmt_coins(result["cost"])
+            )
+            lines.append(f"Đã nâng **{nang.upper()}** với {paid}.")
+        for key in spirit.ATTRIBUTES:
+            level = levels.get(key + "_lv", 0)
+            price = (
+                fmt_coins(spirit.upgrade_price(level + 1))
+                if level < spirit.MAX_LEVEL
+                else "Tối đa"
+            )
+            lines.append(
+                f"**{key.upper()}** cấp {level} • Tổng cộng +{result['bonuses'][key]} • Cấp tiếp theo {price}"
+            )
+        await inter.response.send_message(
+            embed=info_embed(
+                "Bồi dưỡng Linh Thể", "\n".join(lines), requester=inter.author
+            )
+        )
+
+    @pve.sub_command(
+        name="top",
+        description="Bảng xếp hạng Chiến Lực Tu Sĩ Trấn Yêu Tháp trong server",
+    )
     async def top(self, inter: disnake.ApplicationCommandInteraction):
         if not await ensure_pve_access(inter, check_jail=False):
             return
-        board = await asyncio.to_thread(self.pve_db.get_combat_power_leaderboard, inter.guild.id, 10)
+        board = await asyncio.to_thread(
+            self.pve_db.get_combat_power_leaderboard, inter.guild.id, 10
+        )
         gd = get_game_data()
 
         if not board:
             await inter.response.send_message(
-                embed=info_embed("BXH Chiến Lực Trấn Yêu Tháp", "Chưa có Tu Sĩ nào nhập môn trong server.", requester=inter.author)
+                embed=info_embed(
+                    "BXH Chiến Lực Trấn Yêu Tháp",
+                    "Chưa có Tu Sĩ nào nhập môn trong server.",
+                    requester=inter.author,
+                )
             )
             return
 
         lines: list[str] = []
         for idx, entry in enumerate(board, start=1):
-            uname = await resolve_user_display_name(self.bot, inter.guild, entry["user_id"])
+            uname = await resolve_user_display_name(
+                self.bot, inter.guild, entry["user_id"]
+            )
             sch = gd.schools.get(entry["school_id"], {})
             sch_txt = str(sch.get("name", "")).strip() or "Chưa nhập môn"
             realm = entry["realm"]
@@ -508,11 +675,16 @@ class PveMisc(commands.Cog):
             )
         )
 
-    @pve.sub_command(name="nhiemvu", description="Xem và nhận thưởng Nhiệm Vụ Tông Môn hằng ngày (làm mới 00:00 VN)")
+    @pve.sub_command(
+        name="nhiemvu",
+        description="Xem và nhận thưởng Nhiệm Vụ Tông Môn hằng ngày (làm mới 00:00 VN)",
+    )
     async def nhiemvu(self, inter: disnake.ApplicationCommandInteraction):
         if not await ensure_pve_access(inter, check_jail=False):
             return
-        q_state = await asyncio.to_thread(self.pve_db.get_daily_quests_state, inter.guild.id, inter.author.id)
+        q_state = await asyncio.to_thread(
+            self.pve_db.get_daily_quests_state, inter.guild.id, inter.author.id
+        )
         rw = q_state["reward_preview"]
 
         q_lines: list[str] = []
@@ -529,7 +701,11 @@ class PveMisc(commands.Cog):
         status_line = (
             "**Đã nhận thưởng hôm nay!**"
             if q_state["claimed"]
-            else ("**Đã hoàn thành 3/3 — bấm nút bên dưới để nhận thưởng!**" if q_state["all_completed"] else "Hoàn thành đủ 3/3 nhiệm vụ để nhận thưởng Tông Môn:")
+            else (
+                "**Đã hoàn thành 3/3 — bấm nút bên dưới để nhận thưởng!**"
+                if q_state["all_completed"]
+                else "Hoàn thành đủ 3/3 nhiệm vụ để nhận thưởng Tông Môn:"
+            )
         )
         reward_txt = (
             f"Phần thưởng gốc (nhân thêm hệ số & Tụ Bảo): **~{fmt_coins(rw['raw_sc'])}** • **~{rw['raw_tuvi']:,} Tu Vi** • "
@@ -543,36 +719,59 @@ class PveMisc(commands.Cog):
             requester=inter.author,
         )
         can_claim = q_state["all_completed"] and (not q_state["claimed"])
-        view = DailyQuestClaimView(inter.guild.id, inter.author, can_claim) if not q_state["claimed"] else disnake.utils.MISSING
+        view = (
+            DailyQuestClaimView(inter.guild.id, inter.author, can_claim)
+            if not q_state["claimed"]
+            else disnake.utils.MISSING
+        )
         await inter.response.send_message(embed=embed, view=view)
 
-    @pve.sub_command(name="conghien", description="Mở Shop Cống Hiến đổi Hộ Phù, Cam Bảo Rương chọn ô, Mảnh Thiên Đạo, Danh hiệu")
+    @pve.sub_command(
+        name="conghien",
+        description="Mở Shop Cống Hiến đổi Hộ Phù, Cam Bảo Rương chọn ô, Mảnh Thiên Đạo, Danh hiệu",
+    )
     async def conghien(self, inter: disnake.ApplicationCommandInteraction):
         if not await ensure_pve_access(inter):
             return
-        shop_state = await asyncio.to_thread(self.pve_db.get_cong_hien_shop_state, inter.guild.id, inter.author.id)
+        shop_state = await asyncio.to_thread(
+            self.pve_db.get_cong_hien_shop_state, inter.guild.id, inter.author.id
+        )
         view = CongHienShopView(inter.guild.id, inter.author, shop_state)
         await inter.response.send_message(embed=view.build_embed(), view=view)
 
-    @pve.sub_command(name="luyenche", description="Dùng 15 Mảnh Thiên Đạo để Luyện Chế 1 trong 8 Pháp Bảo Đỏ tự chọn")
+    @pve.sub_command(
+        name="luyenche",
+        description="Dùng 15 Mảnh Thiên Đạo để Luyện Chế 1 trong 8 Pháp Bảo Đỏ tự chọn",
+    )
     async def luyenche(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        phap_bao_do: str = commands.Param(choices=MYTHIC_CRAFT_CHOICES, description="Chọn Pháp Bảo Đỏ muốn Luyện Chế"),
+        phap_bao_do: str = commands.Param(
+            choices=MYTHIC_CRAFT_CHOICES, description="Chọn Pháp Bảo Đỏ muốn Luyện Chế"
+        ),
     ):
         if not await ensure_pve_access(inter):
             return
         lock = get_pve_user_lock(inter.guild.id, inter.author.id)
         async with lock:
             try:
-                res = await asyncio.to_thread(self.pve_db.craft_mythic, inter.guild.id, inter.author.id, phap_bao_do)
-                char_state = await asyncio.to_thread(self.pve_db.get_character_state, inter.guild.id, inter.author.id)
+                res = await asyncio.to_thread(
+                    self.pve_db.craft_mythic,
+                    inter.guild.id,
+                    inter.author.id,
+                    phap_bao_do,
+                )
+                char_state = await asyncio.to_thread(
+                    self.pve_db.get_character_state, inter.guild.id, inter.author.id
+                )
             except (EconomyError, ForgeError) as exc:
                 await send_error(inter, str(exc))
                 return
 
         item = res["item"]
-        embed = format_item_detail_embed(item, school_id=char_state["school_id"], requester=inter.author)
+        embed = format_item_detail_embed(
+            item, school_id=char_state["school_id"], requester=inter.author
+        )
         embed.title = f"Luyện Chế Thành Công — {embed.title}"
         await inter.response.send_message(embed=embed)
 
@@ -587,7 +786,10 @@ class PveMisc(commands.Cog):
             summary=f"{inter.author.display_name} đã hợp nhất 15 Mảnh Thiên Đạo để Luyện Chế {format_item_label(item)}!",
         )
 
-    @pve.sub_command(name="caidat", description="Tùy chỉnh hiển thị, tự mặc đồ, tự dùng đồ Khiêu Chiến và tự Luyện Hóa")
+    @pve.sub_command(
+        name="caidat",
+        description="Tùy chỉnh hiển thị, tự mặc đồ, tự dùng đồ Khiêu Chiến và tự Luyện Hóa",
+    )
     async def caidat(
         self,
         inter: disnake.ApplicationCommandInteraction,
@@ -637,7 +839,11 @@ class PveMisc(commands.Cog):
             "luc": "Từ 🟩 Lục trở xuống",
             "lam": "Từ 🟦 Lam trở xuống",
         }
-        auto_eq_txt = "Bật *(tự mặc nếu tăng Chiến Lực)*" if settings.get("auto_equip") == "on" else "Tắt"
+        auto_eq_txt = (
+            "Bật *(tự mặc nếu tăng Chiến Lực)*"
+            if settings.get("auto_equip") == "on"
+            else "Tắt"
+        )
         auto_item_txt = (
             "Bật *(AI Khiêu Chiến tự dùng Đại Hoàn Đan khi nguy kịch)*"
             if settings.get("auto_use_items", "on") == "on"
@@ -657,7 +863,10 @@ class PveMisc(commands.Cog):
 
     # --- Nhóm lệnh Quản trị /pve admin ---
 
-    @pve.sub_command_group(name="admin", description="Công cụ quản trị Trấn Yêu Tháp dành cho Administrator")
+    @pve.sub_command_group(
+        name="admin",
+        description="Công cụ quản trị Trấn Yêu Tháp dành cho Administrator",
+    )
     async def admin_group(self, inter: disnake.ApplicationCommandInteraction):
         pass
 
@@ -665,20 +874,32 @@ class PveMisc(commands.Cog):
         if inter.guild is None:
             await send_error(inter, "Lệnh chỉ dùng trong server.")
             return False
-        if inter.author.id != config.OWNER_ID and not inter.author.guild_permissions.administrator:
-            await send_error(inter, "Bạn cần quyền **Administrator** để sử dụng lệnh quản trị PvE.")
+        if (
+            inter.author.id != config.OWNER_ID
+            and not inter.author.guild_permissions.administrator
+        ):
+            await send_error(
+                inter, "Bạn cần quyền **Administrator** để sử dụng lệnh quản trị PvE."
+            )
             return False
         return True
 
-    @admin_group.sub_command(name="setchannel", description="Đặt kênh triệu hồi Hung Thú Giáng Thế hằng ngày (Admin)")
+    @admin_group.sub_command(
+        name="setchannel",
+        description="Đặt kênh triệu hồi Hung Thú Giáng Thế hằng ngày (Admin)",
+    )
     async def admin_setchannel(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        channel: disnake.TextChannel = commands.Param(description="Kênh văn bản để triệu hồi Hung Thú hằng ngày"),
+        channel: disnake.TextChannel = commands.Param(
+            description="Kênh văn bản để triệu hồi Hung Thú hằng ngày"
+        ),
     ):
         if not await self._ensure_admin(inter):
             return
-        old_val, new_val = await asyncio.to_thread(config.set_nested, "PVE_CONFIG.raid_channel_id", channel.id)
+        old_val, new_val = await asyncio.to_thread(
+            config.set_nested, "PVE_CONFIG.raid_channel_id", channel.id
+        )
         await inter.response.send_message(
             embed=success_embed(
                 "Đã Cập Nhật Kênh Hung Thú",
@@ -696,16 +917,26 @@ class PveMisc(commands.Cog):
             channel=inter.channel,
             title="Admin cập nhật kênh Hung Thú PvE",
             summary=f"{inter.author.display_name} đổi kênh Hung Thú (`PVE_CONFIG.raid_channel_id`) từ `{old_val}` -> `{new_val}`.",
-            details={"key": "PVE_CONFIG.raid_channel_id", "before": old_val, "after": new_val},
+            details={
+                "key": "PVE_CONFIG.raid_channel_id",
+                "before": old_val,
+                "after": new_val,
+            },
         )
 
-    @admin_group.sub_command(name="spawnraid", description="Triệu hồi ngay lập tức một kỳ Hung Thú Giáng Thế (Admin)")
+    @admin_group.sub_command(
+        name="spawnraid",
+        description="Triệu hồi ngay lập tức một kỳ Hung Thú Giáng Thế (Admin)",
+    )
     async def admin_spawnraid(self, inter: disnake.ApplicationCommandInteraction):
         if not await self._ensure_admin(inter):
             return
         # Defer trước để tránh quá hạn 3 giây (404 Unknown Interaction) khi gửi tin nhắn công khai lên kênh raid
         await inter.response.defer(ephemeral=True)
-        ch_id = int(config.get_nested("PVE_CONFIG.raid_channel_id", 0) or 0) or inter.channel.id
+        ch_id = (
+            int(config.get_nested("PVE_CONFIG.raid_channel_id", 0) or 0)
+            or inter.channel.id
+        )
         target_ch = inter.guild.get_channel(ch_id) or inter.channel
         try:
             spawned = await asyncio.to_thread(
@@ -751,11 +982,16 @@ class PveMisc(commands.Cog):
             },
         )
 
-    @admin_group.sub_command(name="give", description="Cấp/trừ tài nguyên, SC, Tu Vi, tầng tháp, vật phẩm Shop PvE cho thành viên (Admin)")
+    @admin_group.sub_command(
+        name="give",
+        description="Cấp/trừ tài nguyên, SC, Tu Vi, tầng tháp, vật phẩm Shop PvE cho thành viên (Admin)",
+    )
     async def admin_give(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        member: disnake.Member = commands.Param(description="Thành viên nhận tài nguyên"),
+        member: disnake.Member = commands.Param(
+            description="Thành viên nhận tài nguyên"
+        ),
         resource: str = commands.Param(
             choices=ADMIN_RESOURCE_CHOICES,
             description="Loại tài nguyên / chỉ số / vật phẩm PvE",
@@ -765,7 +1001,13 @@ class PveMisc(commands.Cog):
         if not await self._ensure_admin(inter):
             return
         try:
-            st = await asyncio.to_thread(self.pve_db.admin_give_resource, inter.guild.id, member.id, resource, amount)
+            st = await asyncio.to_thread(
+                self.pve_db.admin_give_resource,
+                inter.guild.id,
+                member.id,
+                resource,
+                amount,
+            )
         except EconomyError as exc:
             await send_error(inter, str(exc))
             return
@@ -793,19 +1035,51 @@ class PveMisc(commands.Cog):
             details={"resource": resource, "amount": amount, "value_after": val_after},
         )
 
-    @admin_group.sub_command(name="giveitem", description="Tạo & tặng Pháp Bảo tùy chỉnh (thường, Set hoặc Unique Cam/Đỏ) cho thành viên (Admin)")
+    @admin_group.sub_command(
+        name="giveitem",
+        description="Tạo & tặng Pháp Bảo tùy chỉnh (thường, Set hoặc Unique Cam/Đỏ) cho thành viên (Admin)",
+    )
     async def admin_giveitem(
         self,
         inter: disnake.ApplicationCommandInteraction,
         member: disnake.Member = commands.Param(description="Thành viên nhận Pháp Bảo"),
-        pham: str = commands.Param(default="cam", choices=ADMIN_RARITY_CHOICES, description="Phẩm màu (mặc định: Cam)"),
-        o: str = commands.Param(default=None, choices=SLOT_SELECT_CHOICES, description="Vị trí trang bị (bỏ trống = ngẫu nhiên)"),
-        ilv: int = commands.Param(default=None, ge=1, le=50, description="Cấp vật phẩm iLv 1–50 (mặc định: theo cấp thành viên)"),
-        cuong_hoa: int = commands.Param(default=0, ge=0, le=15, description="Cấp Cường Hóa ban đầu (+0 đến +15)"),
-        so_luong: int = commands.Param(default=1, ge=1, le=10, description="Số lượng món tạo (1–10)"),
-        unique: str = commands.Param(default=None, autocomplete=_ac_admin_uniques, description="Chọn Pháp Bảo Cam/Đỏ có tên cụ thể (Unique)"),
-        bo_set: str = commands.Param(default=None, choices=ADMIN_SET_CHOICES, description="Hoặc chọn Bộ Trang Phục (Set Tím)"),
-        loai_vu_khi: str = commands.Param(default=None, autocomplete=_ac_admin_weapon_types, description="Chỉ định loại Vũ Khí Chính / Vũ Khí Phụ cụ thể"),
+        pham: str = commands.Param(
+            default="cam",
+            choices=ADMIN_RARITY_CHOICES,
+            description="Phẩm màu (mặc định: Cam)",
+        ),
+        o: str = commands.Param(
+            default=None,
+            choices=SLOT_SELECT_CHOICES,
+            description="Vị trí trang bị (bỏ trống = ngẫu nhiên)",
+        ),
+        ilv: int = commands.Param(
+            default=None,
+            ge=1,
+            le=50,
+            description="Cấp vật phẩm iLv 1–50 (mặc định: theo cấp thành viên)",
+        ),
+        cuong_hoa: int = commands.Param(
+            default=0, ge=0, le=15, description="Cấp Cường Hóa ban đầu (+0 đến +15)"
+        ),
+        so_luong: int = commands.Param(
+            default=1, ge=1, le=10, description="Số lượng món tạo (1–10)"
+        ),
+        unique: str = commands.Param(
+            default=None,
+            autocomplete=_ac_admin_uniques,
+            description="Chọn Pháp Bảo Cam/Đỏ có tên cụ thể (Unique)",
+        ),
+        bo_set: str = commands.Param(
+            default=None,
+            choices=ADMIN_SET_CHOICES,
+            description="Hoặc chọn Bộ Trang Phục (Set Tím)",
+        ),
+        loai_vu_khi: str = commands.Param(
+            default=None,
+            autocomplete=_ac_admin_weapon_types,
+            description="Chỉ định loại Vũ Khí Chính / Vũ Khí Phụ cụ thể",
+        ),
     ):
         if not await self._ensure_admin(inter):
             return
@@ -859,14 +1133,29 @@ class PveMisc(commands.Cog):
             },
         )
 
-    @admin_group.sub_command(name="giveset", description="Tặng trọn bộ 4 mảnh Set Tím (Mũ, Quần Áo, Giày, Dây Chuyền) cho thành viên (Admin)")
+    @admin_group.sub_command(
+        name="giveset",
+        description="Tặng trọn bộ 4 mảnh Set Tím (Mũ, Quần Áo, Giày, Dây Chuyền) cho thành viên (Admin)",
+    )
     async def admin_giveset(
         self,
         inter: disnake.ApplicationCommandInteraction,
         member: disnake.Member = commands.Param(description="Thành viên nhận bộ Set"),
-        bo_set: str = commands.Param(choices=ADMIN_SET_CHOICES, description="Chọn Bộ Trang Phục (4 mảnh)"),
-        ilv: int = commands.Param(default=None, ge=1, le=50, description="iLv của bộ Set (mặc định: tầng boss của bộ)"),
-        cuong_hoa: int = commands.Param(default=0, ge=0, le=12, description="Cấp Cường Hóa cho cả 4 mảnh (+0 đến +12)"),
+        bo_set: str = commands.Param(
+            choices=ADMIN_SET_CHOICES, description="Chọn Bộ Trang Phục (4 mảnh)"
+        ),
+        ilv: int = commands.Param(
+            default=None,
+            ge=1,
+            le=50,
+            description="iLv của bộ Set (mặc định: tầng boss của bộ)",
+        ),
+        cuong_hoa: int = commands.Param(
+            default=0,
+            ge=0,
+            le=12,
+            description="Cấp Cường Hóa cho cả 4 mảnh (+0 đến +12)",
+        ),
     ):
         if not await self._ensure_admin(inter):
             return
@@ -907,17 +1196,33 @@ class PveMisc(commands.Cog):
             channel=inter.channel,
             title=f"Admin tặng trọn bộ Set {set_name}",
             summary=f"{inter.author.display_name} đã tặng trọn bộ 4 mảnh **{set_name}** cho {member.display_name}.",
-            details={"set_id": bo_set, "ilv": items[0]["ilv"] if items else ilv, "enhance": cuong_hoa},
+            details={
+                "set_id": bo_set,
+                "ilv": items[0]["ilv"] if items else ilv,
+                "enhance": cuong_hoa,
+            },
         )
 
-    @admin_group.sub_command(name="givechest", description="Trao 1–10 Bảo Rương Hung Thú vào Túi PvE (/pve tui) của thành viên (Admin)")
+    @admin_group.sub_command(
+        name="givechest",
+        description="Trao 1–10 Bảo Rương Hung Thú vào Túi PvE (/pve tui) của thành viên (Admin)",
+    )
     async def admin_givechest(
         self,
         inter: disnake.ApplicationCommandInteraction,
         member: disnake.Member = commands.Param(description="Thành viên nhận rương"),
-        ruong: str = commands.Param(choices=ADMIN_CHEST_CHOICES, description="Loại Bảo Rương Hung Thú"),
-        so_luong: int = commands.Param(default=1, ge=1, le=10, description="Số lượng rương trao (1–10)"),
-        cap_ruong: int = commands.Param(default=None, ge=10, le=50, description="Cấp rương 10–50 (mặc định: theo cấp thành viên)"),
+        ruong: str = commands.Param(
+            choices=ADMIN_CHEST_CHOICES, description="Loại Bảo Rương Hung Thú"
+        ),
+        so_luong: int = commands.Param(
+            default=1, ge=1, le=10, description="Số lượng rương trao (1–10)"
+        ),
+        cap_ruong: int = commands.Param(
+            default=None,
+            ge=10,
+            le=50,
+            description="Cấp rương 10–50 (mặc định: theo cấp thành viên)",
+        ),
     ):
         if not await self._ensure_admin(inter):
             return
@@ -954,16 +1259,30 @@ class PveMisc(commands.Cog):
             channel=inter.channel,
             title=f"Admin trao {res['count']}× {res['chest_name']}",
             summary=f"{inter.author.display_name} đã trao {res['count']}× **{res['chest_name']}** (Cấp {res['raid_level']}) vào Túi PvE của {member.display_name}.",
-            details={"chest_id": ruong, "count": res["count"], "raid_level": res["raid_level"], "stored": True},
+            details={
+                "chest_id": ruong,
+                "count": res["count"],
+                "raid_level": res["raid_level"],
+                "stored": True,
+            },
         )
 
-    @admin_group.sub_command(name="givetitle", description="Trao hoặc gỡ Danh Hiệu Trấn Yêu Tháp cho thành viên (Admin)")
+    @admin_group.sub_command(
+        name="givetitle",
+        description="Trao hoặc gỡ Danh Hiệu Trấn Yêu Tháp cho thành viên (Admin)",
+    )
     async def admin_givetitle(
         self,
         inter: disnake.ApplicationCommandInteraction,
         member: disnake.Member = commands.Param(description="Thành viên áp dụng"),
-        danh_hieu: str = commands.Param(choices=ADMIN_TITLE_CHOICES, description="Chọn danh hiệu PvE"),
-        thao_tac: str = commands.Param(default="grant", choices={"Trao danh hiệu": "grant", "Gỡ danh hiệu": "revoke"}, description="Trao hoặc gỡ"),
+        danh_hieu: str = commands.Param(
+            choices=ADMIN_TITLE_CHOICES, description="Chọn danh hiệu PvE"
+        ),
+        thao_tac: str = commands.Param(
+            default="grant",
+            choices={"Trao danh hiệu": "grant", "Gỡ danh hiệu": "revoke"},
+            description="Trao hoặc gỡ",
+        ),
     ):
         if not await self._ensure_admin(inter):
             return
@@ -985,7 +1304,11 @@ class PveMisc(commands.Cog):
         label_map = {"do_long_gia": "Đồ Long Giả", "tram_yeu_gia": "Trảm Yêu Giả"}
         t_name = label_map.get(tid, tid)
         verb = "Đã trao" if thao_tac == "grant" else "Đã gỡ"
-        dur_txt = "" if thao_tac == "revoke" else (" *(vĩnh viễn)*" if dur == 0 else " *(24 giờ)*")
+        dur_txt = (
+            ""
+            if thao_tac == "revoke"
+            else (" *(vĩnh viễn)*" if dur == 0 else " *(24 giờ)*")
+        )
         await inter.response.send_message(
             embed=success_embed(
                 f"{verb} Danh Hiệu PvE",
@@ -1007,11 +1330,16 @@ class PveMisc(commands.Cog):
             details={"title_id": tid, "action": thao_tac, "duration_sec": dur},
         )
 
-    @admin_group.sub_command(name="resetchar", description="Xóa và đặt lại dữ liệu nhân vật Trấn Yêu Tháp của thành viên (Admin)")
+    @admin_group.sub_command(
+        name="resetchar",
+        description="Xóa và đặt lại dữ liệu nhân vật Trấn Yêu Tháp của thành viên (Admin)",
+    )
     async def admin_resetchar(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        member: disnake.Member = commands.Param(description="Thành viên cần reset dữ liệu PvE"),
+        member: disnake.Member = commands.Param(
+            description="Thành viên cần reset dữ liệu PvE"
+        ),
     ):
         if not await self._ensure_admin(inter):
             return
@@ -1021,7 +1349,9 @@ class PveMisc(commands.Cog):
         abyss_cog = self.bot.get_cog("PveAbyss")
         if abyss_cog is not None and hasattr(abyss_cog, "clear_user_active_view"):
             abyss_cog.clear_user_active_view(inter.guild.id, member.id)
-        await asyncio.to_thread(self.pve_db.admin_reset_character, inter.guild.id, member.id)
+        await asyncio.to_thread(
+            self.pve_db.admin_reset_character, inter.guild.id, member.id
+        )
         await inter.response.send_message(
             embed=success_embed(
                 "Đã Đặt Lại Nhân Vật PvE",
@@ -1041,10 +1371,21 @@ class PveMisc(commands.Cog):
             channel=inter.channel,
             title="Admin đặt lại dữ liệu nhân vật PvE",
             summary=f"{inter.author.display_name} đã xóa và đặt lại toàn bộ dữ liệu Trấn Yêu Tháp của {member.display_name} (`{member.id}`).",
-            details={"target_id": str(member.id), "tables_cleared": ["pve_items", "pve_chests", "pve_boss_sessions", "pve_daily", "pve_characters"]},
+            details={
+                "target_id": str(member.id),
+                "tables_cleared": [
+                    "pve_items",
+                    "pve_chests",
+                    "pve_boss_sessions",
+                    "pve_daily",
+                    "pve_characters",
+                ],
+            },
         )
 
-    @admin_group.sub_command(name="info", description="Xem hồ sơ chi tiết dữ liệu PvE của thành viên (Admin)")
+    @admin_group.sub_command(
+        name="info", description="Xem hồ sơ chi tiết dữ liệu PvE của thành viên (Admin)"
+    )
     async def admin_info(
         self,
         inter: disnake.ApplicationCommandInteraction,
@@ -1052,8 +1393,12 @@ class PveMisc(commands.Cog):
     ):
         if not await self._ensure_admin(inter):
             return
-        char_state = await asyncio.to_thread(self.pve_db.get_character_state, inter.guild.id, member.id)
-        embed = build_character_profile_embed(member, char_state, detailed=True, requester=inter.author)
+        char_state = await asyncio.to_thread(
+            self.pve_db.get_character_state, inter.guild.id, member.id
+        )
+        embed = build_character_profile_embed(
+            member, char_state, detailed=True, requester=inter.author
+        )
         await inter.response.send_message(embed=embed, ephemeral=True)
 
 

@@ -15,7 +15,12 @@ from pve.world import get_floor_info
 from utils.audit_logger import emit_log
 from utils.economy_db import EconomyError, fmt_coins
 from utils.pve_db import get_pve_db
-from utils.pve_ui import ensure_pve_access, format_auto_equip_drop_tag, get_pve_user_lock, record_and_gate_captcha
+from utils.pve_ui import (
+    ensure_pve_access,
+    format_auto_equip_drop_tag,
+    get_pve_user_lock,
+    record_and_gate_captcha,
+)
 from utils.ui import Theme, make_embed, send_error, warning_embed
 
 
@@ -33,7 +38,11 @@ def _build_hunt_result_embed(
         refund_pct = 50 if raw_cfg is None else int(raw_cfg)
     else:
         refund_pct = int(raw_refund)
-    loss_txt = f"**Thất bại** (hoàn {refund_pct}% Linh Lực)" if refund_pct > 0 else "**Thất bại** (không hoàn Linh Lực)"
+    loss_txt = (
+        f"**Thất bại** (hoàn {refund_pct}% Linh Lực)"
+        if refund_pct > 0
+        else "**Thất bại** (không hoàn Linh Lực)"
+    )
 
     enc_lines: list[str] = []
     for enc in res["encounters"]:
@@ -45,13 +54,17 @@ def _build_hunt_result_embed(
         f"**+{res['tuvi_gained']:,} Tu Vi**",
         f"**+{fmt_coins(res['sc_gained'])}**",
     ]
+    if "daily_hunt_wins" in res:
+        reward_parts.append(f"{res['daily_hunt_wins']} trận thắng hôm nay")
     if res["stones_gained"] > 0:
         reward_parts.append(f"**+{res['stones_gained']} Huyền Thiết**")
 
     drop_lines: list[str] = []
     for it in res["kept_items"]:
         auto_tag = format_auto_equip_drop_tag(it)
-        drop_lines.append(f"• {format_item_label(it, include_short_id=True)} *(iLv {it['ilv']})*{auto_tag}")
+        drop_lines.append(
+            f"• {format_item_label(it, include_short_id=True)} *(iLv {it['ilv']})*{auto_tag}"
+        )
     for it, dust, reason in res["auto_dismantled"]:
         why = "kho đầy" if reason == "inventory_full" else "tự Luyện Hóa"
         drop_lines.append(f"• {format_item_label(it)} → {why} (**+{dust} Linh Trần**)")
@@ -78,7 +91,9 @@ def _build_hunt_result_embed(
     )
     embed.add_field(name="Thu hoạch", value=" • ".join(reward_parts), inline=False)
     if drop_lines:
-        embed.add_field(name="Pháp Bảo rơi ra", value="\n".join(drop_lines[:10]), inline=False)
+        embed.add_field(
+            name="Pháp Bảo rơi ra", value="\n".join(drop_lines[:10]), inline=False
+        )
 
     spawned_raid = res.get("spawned_raid")
     if spawned_raid:
@@ -101,7 +116,14 @@ def _build_hunt_result_embed(
 class HuntAgainView(disnake.ui.View):
     """Nút săn tiếp nhanh cùng tầng & số lượt."""
 
-    def __init__(self, cog: "PveHunt", guild_id: int, author: disnake.abc.User, floor: int, runs: int):
+    def __init__(
+        self,
+        cog: PveHunt,
+        guild_id: int,
+        author: disnake.abc.User,
+        floor: int,
+        runs: int,
+    ):
         super().__init__(timeout=90.0)
         self.cog = cog
         self.guild_id = guild_id
@@ -113,14 +135,20 @@ class HuntAgainView(disnake.ui.View):
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.author.id:
             await interaction.response.send_message(
-                embed=warning_embed("Không phải của bạn", "Hãy tự gõ `/pve sanyeu` để Săn Yêu.", use_now=False),
+                embed=warning_embed(
+                    "Không phải của bạn",
+                    "Hãy tự gõ `/pve sanyeu` để Săn Yêu.",
+                    use_now=False,
+                ),
                 ephemeral=True,
             )
             return False
         return True
 
     @disnake.ui.button(label="Săn tiếp", style=disnake.ButtonStyle.primary)
-    async def again_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+    async def again_btn(
+        self, button: disnake.ui.Button, interaction: disnake.MessageInteraction
+    ):
         await self.cog._execute_hunt_interaction(interaction, self.floor, self.runs)
 
 
@@ -164,15 +192,18 @@ class PveHunt(commands.Cog):
             cfg_ch_id = int(config.get_nested("PVE_CONFIG.raid_channel_id", 0) or 0)
             if cfg_ch_id > 0:
                 raid_target_ch = (
-                    (inter.guild.get_channel(cfg_ch_id) if inter.guild else None)
-                    or self.bot.get_channel(cfg_ch_id)
-                )
+                    inter.guild.get_channel(cfg_ch_id) if inter.guild else None
+                ) or self.bot.get_channel(cfg_ch_id)
             if raid_target_ch is None:
                 raid_target_ch = inter.channel
             if raid_target_ch is not None:
                 res["spawned_raid_channel_id"] = getattr(raid_target_ch, "id", None)
 
-        next_floor = res["new_tower_floor"] if (tang is None and res["unlocked_next_floor"]) else res["floor"]
+        next_floor = (
+            res["new_tower_floor"]
+            if (tang is None and res["unlocked_next_floor"])
+            else res["floor"]
+        )
         view = HuntAgainView(self, inter.guild.id, inter.author, next_floor, so_lan)
         embed = _build_hunt_result_embed(inter.author, res)
 
@@ -231,7 +262,11 @@ class PveHunt(commands.Cog):
                 )
 
         cult_cog = self.bot.get_cog("CultivationCommands")
-        if cult_cog is not None and hasattr(cult_cog, "maybe_trigger_ky_ngo") and res["wins"] > 0:
+        if (
+            cult_cog is not None
+            and hasattr(cult_cog, "maybe_trigger_ky_ngo")
+            and res["wins"] > 0
+        ):
             for _ in range(res["wins"]):
                 spawned = await cult_cog.maybe_trigger_ky_ngo(
                     inter.channel,

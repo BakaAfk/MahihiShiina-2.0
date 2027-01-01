@@ -41,6 +41,7 @@ IGNORED_DIRS = {
 # zero-lint (per pyproject.toml), and clean under `ty check`.
 PROTECTED_PYTHON_GLOBS: tuple[str, ...] = (
     "cogs/AFK/*.py",
+    "cogs/Economy/*.py",
     "cogs/Moderation/*.py",
     "cogs/Some fun tracking cmd/*.py",
     "cogs/Voicechat/*.py",
@@ -53,39 +54,42 @@ PROTECTED_PYTHON_GLOBS: tuple[str, ...] = (
     "cogs/Utils/userinfo.py",
     "dashboard/maimai/*.py",
     "events/*.py",
-    "pve/__init__.py",
-    "pve/abyss.py",
-    "pve/captcha.py",
-    "pve/combat/__init__.py",
-    "pve/combat/ai.py",
-    "pve/forge.py",
-    "pve/loot.py",
-    "pve/progression.py",
-    "pve/quests.py",
+    "pve/**/*.py",
     "scripts/*.py",
     "utils/activity_db.py",
     "utils/audit_logger.py",
     "utils/auto_reply.py",
+    "utils/destiny_data.py",
+    "utils/economy_db.py",
+    "utils/economy_mixins/*.py",
     "utils/modmail_db.py",
+    "utils/pathway_data.py",
+    "utils/pet_card_ui.py",
+    "utils/story_data.py",
+    "utils/story_pet_data.py",
     "utils/ui.py",
     "config.py",
     "tests/test_activity_tracker.py",
     "tests/test_discord_characterization.py",
+    "tests/test_economy_characterization.py",
     "tests/test_listener_behavior.py",
     "tests/test_maimai_characterization.py",
     "tests/test_maimai_engines.py",
     "tests/test_maimai_routes.py",
     "tests/test_pve_characterization.py",
+    "tests/test_pve_combat.py",
     "tests/test_pve_coop.py",
+    "tests/test_pve_db.py",
+    "tests/test_pve_engine.py",
     "tests/test_pve_items.py",
     "tests/test_pve_random_state.py",
+    "tests/test_toir_progression.py",
     "tests/test_quality_gate.py",
 )
 
 # Legacy files inside a protected glob not yet migrated to the clean baseline.
 # Once cleaned, remove the path from this set so it stays permanently protected.
 PROTECTED_EXCLUDES: set[str] = {
-    "events/economy_activity.py",
     "events/web_dashboard.py",
 }
 
@@ -93,6 +97,7 @@ PROTECTED_FRONTEND_FILES: tuple[str, ...] = (
     "dashboard/static/maimai/app.js",
     "dashboard/static/maimai/index.html",
     "dashboard/static/maimai/styles.css",
+    "docs/pve/sim_v22.mjs",
 )
 
 # Known upstream Disnake type-stub false positives that cannot be fixed in

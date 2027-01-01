@@ -17,6 +17,7 @@ from utils.audit_logger import emit_log
 from utils.economy_db import EconomyError, fmt_coins
 from utils.pve_db import get_pve_db
 from utils.pve_ui import (
+    announce_session_raid,
     ensure_pve_access,
     format_auto_equip_drop_tag,
     get_pve_user_lock,
@@ -98,9 +99,17 @@ def build_abyss_hub_embed(
     active_sess = overview.get("active_session")
 
     highest_txt = f"**Tầng {highest}**" if highest >= 51 else "*(Chưa vượt Tầng 51)*"
-    chosen = selected_floor if (selected_floor and 51 <= selected_floor <= next_floor) else next_floor
+    chosen = (
+        selected_floor
+        if (selected_floor and 51 <= selected_floor <= next_floor)
+        else next_floor
+    )
     waves_of_chosen = 3 if (chosen % 5 == 0) else 2
-    tier_tag = " *(Tầng Yêu Vương — 3 Đợt)*" if waves_of_chosen == 3 else " *(2 Đợt liên tiếp)*"
+    tier_tag = (
+        " *(Tầng Yêu Vương — 3 Đợt)*"
+        if waves_of_chosen == 3
+        else " *(2 Đợt liên tiếp)*"
+    )
 
     desc_lines: list[str] = []
     if status_note:
@@ -147,21 +156,36 @@ def build_abyss_hub_embed(
 
     affixes = _resolve_affix_dicts(overview.get("weekly_affixes") or [], gd)
     if affixes:
-        aff_lines = [f"• **{a['name']}** — {a.get('description') or a.get('short', '')}" for a in affixes]
+        aff_lines = [
+            f"• **{a['name']}** — {a.get('description') or a.get('short', '')}"
+            for a in affixes
+        ]
         abyss_cfg = getattr(gd, "abyss", None) or {}
         deep_min = int(abyss_cfg.get("deep_affix_min_floor", 70))
-        aff_lines.append(f"*(Lưu ý: Từ **Tầng {deep_min}** trở lên sẽ kích hoạt đồng thời **3 Thiên Kiếp**!)*")
-        embed.add_field(name=f"Thiên Kiếp Tuần Này ({iso_week})", value=truncate("\n".join(aff_lines), 1020), inline=False)
+        aff_lines.append(
+            f"*(Lưu ý: Từ **Tầng {deep_min}** trở lên sẽ kích hoạt đồng thời **3 Thiên Kiếp**!)*"
+        )
+        embed.add_field(
+            name=f"Thiên Kiếp Tuần Này ({iso_week})",
+            value=truncate("\n".join(aff_lines), 1020),
+            inline=False,
+        )
 
     milestones = overview.get("milestones") or []
     claimed_set = {int(x) for x in (overview.get("claimed_milestones") or [])}
-    claimable = [m for m in milestones if int(m["floor"]) <= highest and int(m["floor"]) not in claimed_set]
+    claimable = [
+        m
+        for m in milestones
+        if int(m["floor"]) <= highest and int(m["floor"]) not in claimed_set
+    ]
     ms_summary = (
         f"Đã nhận: **{len(claimed_set)}/{len(milestones)}** mốc"
         + (f" • **Có {len(claimable)} mốc thưởng sẵn sàng nhận!**" if claimable else "")
         + "\nBấm **Mốc Thưởng Mùa** để xem & nhận thưởng Linh Văn Thạch, Mảnh Thiên Đạo và Danh hiệu."
     )
-    embed.add_field(name="Mốc Thưởng Mùa", value=truncate(ms_summary, 1020), inline=False)
+    embed.add_field(
+        name="Mốc Thưởng Mùa", value=truncate(ms_summary, 1020), inline=False
+    )
     return embed
 
 
@@ -206,7 +230,9 @@ def build_abyss_milestones_embed(
                 tag = "**[Có thể nhận!]**"
             else:
                 tag = f"[Cần Tầng {fl}]"
-            lines.append(f"{mark}{tag} **Tầng {fl} — {ms.get('name', '')}**\n  {_format_milestone_rewards(ms)}")
+            lines.append(
+                f"{mark}{tag} **Tầng {fl} — {ms.get('name', '')}**\n  {_format_milestone_rewards(ms)}"
+            )
         return truncate("\n".join(lines) or "—", 1020)
 
     mid = max(1, (len(milestones) + 1) // 2)
@@ -214,10 +240,14 @@ def build_abyss_milestones_embed(
     second_half = milestones[mid:]
     if first_half:
         lo_f, hi_f = first_half[0]["floor"], first_half[-1]["floor"]
-        embed.add_field(name=f"Mốc Tầng {lo_f}–{hi_f}", value=_fmt_group(first_half), inline=False)
+        embed.add_field(
+            name=f"Mốc Tầng {lo_f}–{hi_f}", value=_fmt_group(first_half), inline=False
+        )
     if second_half:
         lo_f, hi_f = second_half[0]["floor"], second_half[-1]["floor"]
-        embed.add_field(name=f"Mốc Tầng {lo_f}–{hi_f}", value=_fmt_group(second_half), inline=False)
+        embed.add_field(
+            name=f"Mốc Tầng {lo_f}–{hi_f}", value=_fmt_group(second_half), inline=False
+        )
     return embed
 
 
@@ -272,7 +302,11 @@ def build_abyss_battle_embed(
     raw_affixes = sess.get("affixes") or getattr(st, "abyss_affixes", None) or []
     affixes = _resolve_affix_dicts(raw_affixes, gd)
     affix_line = (
-        "**Thiên Kiếp:** " + " • ".join(f"**{a['name']}** *({a.get('short') or a.get('description', '')})*" for a in affixes)
+        "**Thiên Kiếp:** "
+        + " • ".join(
+            f"**{a['name']}** *({a.get('short') or a.get('description', '')})*"
+            for a in affixes
+        )
         if affixes
         else ""
     )
@@ -299,7 +333,9 @@ def build_abyss_battle_embed(
         f"**[Đợt {wave_idx}/{total_waves}] {b.name}** {hp_bar(b.cur_hp, b.max_hp)} **{b.cur_hp:,} / {b.max_hp:,}**{enemy_tag_str}"
     )
     if st.boss_charging and st.status == "active":
-        lines.append("**[Cảnh báo] Kẻ địch đang Tụ Lực! Đòn kế tiếp gây 200% sát thương.**")
+        lines.append(
+            "**[Cảnh báo] Kẻ địch đang Tụ Lực! Đòn kế tiếp gây 200% sát thương.**"
+        )
 
     sch = gd.schools.get(p.school_id) if p.school_id else None
     sch_name = sch["name"] if sch else "Tu Sĩ"
@@ -318,14 +354,17 @@ def build_abyss_battle_embed(
         if alive_p:
             p_tags.append(f"Khôi Lỗi **{alive_p[0].cur_hp:,} SL**")
 
-    dai_avail = 0 if p.big_potion_used else min(1, int(sess.get("shop_dai_hoan_dan", 0)))
+    dai_avail = (
+        0 if p.big_potion_used else min(1, int(sess.get("shop_dai_hoan_dan", 0)))
+    )
     dai_note = " *(đã dùng)*" if p.big_potion_used else ""
     ai_item_on = bool(sess.get("auto_use_items", True))
     lines.extend(
         [
             "",
             f"**{author_name}** — {sch_name} Cấp {p.level}{w_txt}",
-            f"Sinh Lực {hp_bar(p.cur_hp, p.max_hp)} **{p.cur_hp:,} / {p.max_hp:,}** • " + " • ".join(p_tags),
+            f"Sinh Lực {hp_bar(p.cur_hp, p.max_hp)} **{p.cur_hp:,} / {p.max_hp:,}** • "
+            + " • ".join(p_tags),
             f"Hồi Huyết Đan: **{p.potions_left}/3** • Đại Hoàn Đan: **{dai_avail}/1**{dai_note} • AI dùng đồ: **{'BẬT' if ai_item_on else 'TẮT'}**",
         ]
     )
@@ -339,7 +378,9 @@ def build_abyss_battle_embed(
         lines.append("\n" + "\n".join(f"• {lg}" for lg in recent_logs))
 
     color = Theme.GAME
-    title_suffix = f"Lượt {min(st.player_turn, st.max_player_turns)}/{st.max_player_turns}"
+    title_suffix = (
+        f"Lượt {min(st.player_turn, st.max_player_turns)}/{st.max_player_turns}"
+    )
     if st.status == "won":
         color = Theme.SUCCESS
         title_suffix = "CHINH PHỤC THÀNH CÔNG!"
@@ -360,7 +401,11 @@ def build_abyss_battle_embed(
     settlement = sess.get("settlement")
     if settlement:
         if settlement.get("won"):
-            fc_badge = "**[Thưởng Vượt Lần Đầu Mùa Này]**\n" if settlement.get("first_season_clear") else ""
+            fc_badge = (
+                "**[Thưởng Vượt Lần Đầu Mùa Này]**\n"
+                if settlement.get("first_season_clear")
+                else ""
+            )
             lvt_txt = (
                 f" • **+{int(settlement['linh_van_thach_gained']):,} Linh Văn Thạch**"
                 if int(settlement.get("linh_van_thach_gained", 0)) > 0
@@ -376,8 +421,10 @@ def build_abyss_battle_embed(
                 + format_auto_equip_drop_tag(it)
                 for it in (settlement.get("kept_items") or [])
             ]
-            for it, dust, _ in (settlement.get("auto_dismantled") or []):
-                drop_lines.append(f"• {format_item_label(it)} → tự Luyện Hóa (**+{dust} Linh Trần**)")
+            for it, dust, _ in settlement.get("auto_dismantled") or []:
+                drop_lines.append(
+                    f"• {format_item_label(it)} → tự Luyện Hóa (**+{dust} Linh Trần**)"
+                )
             rec_txt = f"\nKỷ lục Tâm Ma Vực mùa này: **Tầng {settlement.get('new_highest_floor', floor)}**"
             drop_block = ("\n" + "\n".join(drop_lines)) if drop_lines else ""
             embed.add_field(
@@ -411,7 +458,13 @@ def build_abyss_battle_embed(
 class AbyssBattleView(disnake.ui.View):
     """Bảng điều khiển trận đánh nhiều đợt Tâm Ma Vực theo lượt (cùng bố cục tiện dụng như BossBattleView)."""
 
-    def __init__(self, cog: "PveAbyss", guild_id: int, author: disnake.abc.User, sess: dict[str, Any]):
+    def __init__(
+        self,
+        cog: PveAbyss,
+        guild_id: int,
+        author: disnake.abc.User,
+        sess: dict[str, Any],
+    ):
         super().__init__(timeout=600.0)
         self.cog = cog
         self.guild_id = int(guild_id)
@@ -431,11 +484,19 @@ class AbyssBattleView(disnake.ui.View):
         turn = st.player_turn
 
         # Hàng 0: Đánh · Binh Khí Kỹ · Phụ Khí Kỹ · Thần Thông · Thủ Thế
-        self._add_action_btn("Đánh", disnake.ButtonStyle.primary, f"pve:abyss:{sid}:{turn}:basic", "basic", row=0)
+        self._add_action_btn(
+            "Đánh",
+            disnake.ButtonStyle.primary,
+            f"pve:abyss:{sid}:{turn}:basic",
+            "basic",
+            row=0,
+        )
 
         if p.weapon_id and p.weapon_id in gd.weapons:
             w_sk = gd.weapons[p.weapon_id]["skill"]
-            w_lbl = f"{w_sk['name']} ({p.weapon_cd})" if p.weapon_cd > 0 else w_sk["name"]
+            w_lbl = (
+                f"{w_sk['name']} ({p.weapon_cd})" if p.weapon_cd > 0 else w_sk["name"]
+            )
             self._add_action_btn(
                 w_lbl[:80],
                 disnake.ButtonStyle.primary,
@@ -447,7 +508,9 @@ class AbyssBattleView(disnake.ui.View):
 
         if not p.two_handed and p.offhand_id and p.offhand_id in gd.offhands:
             o_sk = gd.offhands[p.offhand_id]["skill"]
-            o_lbl = f"{o_sk['name']} ({p.offhand_cd})" if p.offhand_cd > 0 else o_sk["name"]
+            o_lbl = (
+                f"{o_sk['name']} ({p.offhand_cd})" if p.offhand_cd > 0 else o_sk["name"]
+            )
             self._add_action_btn(
                 o_lbl[:80],
                 disnake.ButtonStyle.secondary,
@@ -469,7 +532,13 @@ class AbyssBattleView(disnake.ui.View):
                 row=0,
             )
 
-        self._add_action_btn("Thủ Thế", disnake.ButtonStyle.secondary, f"pve:abyss:{sid}:{turn}:guard", "guard", row=0)
+        self._add_action_btn(
+            "Thủ Thế",
+            disnake.ButtonStyle.secondary,
+            f"pve:abyss:{sid}:{turn}:guard",
+            "guard",
+            row=0,
+        )
 
         # Hàng 1 (Phù Lục Sư): Select Phù
         next_row = 1
@@ -495,7 +564,11 @@ class AbyssBattleView(disnake.ui.View):
                 sel.callback = self._make_action_cb("signature", select_talisman=True)
                 self.add_item(sel)
             else:
-                wait_txt = f"Phù Lục Bảo Hạp (hồi {p.talisman_cd})" if p.talisman_cd > 0 else "Phù Lục Bảo Hạp (chờ vẽ phù)"
+                wait_txt = (
+                    f"Phù Lục Bảo Hạp (hồi {p.talisman_cd})"
+                    if p.talisman_cd > 0
+                    else "Phù Lục Bảo Hạp (chờ vẽ phù)"
+                )
                 self._add_action_btn(
                     wait_txt[:80],
                     disnake.ButtonStyle.success,
@@ -515,7 +588,11 @@ class AbyssBattleView(disnake.ui.View):
             disabled=p.potions_left <= 0,
             row=next_row,
         )
-        dai_avail = 0 if p.big_potion_used else min(1, int(self.sess.get("shop_dai_hoan_dan", 0)))
+        dai_avail = (
+            0
+            if p.big_potion_used
+            else min(1, int(self.sess.get("shop_dai_hoan_dan", 0)))
+        )
         self._add_action_btn(
             f"Đại Hoàn Đan ({dai_avail})",
             disnake.ButtonStyle.success,
@@ -524,19 +601,33 @@ class AbyssBattleView(disnake.ui.View):
             disabled=(dai_avail <= 0),
             row=next_row,
         )
-        self._add_action_btn("Tự động", disnake.ButtonStyle.secondary, f"pve:abyss:{sid}:{turn}:auto", "auto", row=next_row)
+        self._add_action_btn(
+            "Tự động",
+            disnake.ButtonStyle.secondary,
+            f"pve:abyss:{sid}:{turn}:auto",
+            "auto",
+            row=next_row,
+        )
 
         ai_item_on = bool(self.sess.get("auto_use_items", True))
         toggle_item_btn = disnake.ui.Button(
             label=f"AI dùng đồ: {'BẬT' if ai_item_on else 'TẮT'}",
-            style=disnake.ButtonStyle.success if ai_item_on else disnake.ButtonStyle.secondary,
+            style=disnake.ButtonStyle.success
+            if ai_item_on
+            else disnake.ButtonStyle.secondary,
             custom_id=f"pve:abyss:{sid}:{turn}:toggle_auto_items",
             row=next_row,
         )
         toggle_item_btn.callback = self._on_toggle_auto_use_items
         self.add_item(toggle_item_btn)
 
-        self._add_action_btn("Rút lui", disnake.ButtonStyle.danger, f"pve:abyss:{sid}:{turn}:flee", "flee", row=next_row)
+        self._add_action_btn(
+            "Rút lui",
+            disnake.ButtonStyle.danger,
+            f"pve:abyss:{sid}:{turn}:flee",
+            "flee",
+            row=next_row,
+        )
 
     def _add_action_btn(
         self,
@@ -548,14 +639,20 @@ class AbyssBattleView(disnake.ui.View):
         disabled: bool = False,
         row: int = 0,
     ) -> None:
-        btn = disnake.ui.Button(label=label, style=style, custom_id=custom_id, disabled=disabled, row=row)
+        btn = disnake.ui.Button(
+            label=label, style=style, custom_id=custom_id, disabled=disabled, row=row
+        )
         btn.callback = self._make_action_cb(action)
         self.add_item(btn)
 
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.author.id:
             await interaction.response.send_message(
-                embed=warning_embed("Không phải trận đấu của bạn", "Chỉ người khiêu chiến Tâm Ma Vực mới điều khiển được.", use_now=False),
+                embed=warning_embed(
+                    "Không phải trận đấu của bạn",
+                    "Chỉ người khiêu chiến Tâm Ma Vực mới điều khiển được.",
+                    use_now=False,
+                ),
                 ephemeral=True,
             )
             return False
@@ -566,17 +663,25 @@ class AbyssBattleView(disnake.ui.View):
         expected_turn = self.sess["turn"]
 
         async def _cb(interaction: disnake.MessageInteraction):
-            chosen = interaction.values[0] if select_talisman and interaction.values else None
+            chosen = (
+                interaction.values[0]
+                if select_talisman and interaction.values
+                else None
+            )
             await self._dispatch(interaction, action, chosen, expected_turn)
 
         return _cb
 
-    async def _on_toggle_auto_use_items(self, interaction: disnake.MessageInteraction) -> None:
+    async def _on_toggle_auto_use_items(
+        self, interaction: disnake.MessageInteraction
+    ) -> None:
         lock = get_pve_user_lock(self.guild_id, self.author.id)
         async with lock:
             if self.sess.get("status") != "active":
                 await interaction.response.send_message(
-                    embed=warning_embed("Trận đã kết thúc", "Trận Tâm Ma Vực này đã kết thúc rồi."),
+                    embed=warning_embed(
+                        "Trận đã kết thúc", "Trận Tâm Ma Vực này đã kết thúc rồi."
+                    ),
                     ephemeral=True,
                 )
                 return
@@ -590,7 +695,9 @@ class AbyssBattleView(disnake.ui.View):
                     auto_use_items=next_val,
                 )
             except (EconomyError, ValueError) as exc:
-                await interaction.response.send_message(embed=warning_embed("Không thể cập nhật", str(exc)), ephemeral=True)
+                await interaction.response.send_message(
+                    embed=warning_embed("Không thể cập nhật", str(exc)), ephemeral=True
+                )
                 return
             self.sess["auto_use_items"] = next_val == "on"
             self._rebuild_components()
@@ -600,7 +707,11 @@ class AbyssBattleView(disnake.ui.View):
         await interaction.response.edit_message(embed=embed, view=self)
 
     async def _dispatch(
-        self, interaction: disnake.MessageInteraction, action: str, talisman: str | None, expected_turn: int
+        self,
+        interaction: disnake.MessageInteraction,
+        action: str,
+        talisman: str | None,
+        expected_turn: int,
     ) -> None:
         lock = get_pve_user_lock(self.guild_id, self.author.id)
         async with lock:
@@ -615,7 +726,9 @@ class AbyssBattleView(disnake.ui.View):
                     talisman=talisman,
                 )
             except (EconomyError, ValueError) as exc:
-                await interaction.response.send_message(embed=warning_embed("Không thể thực hiện", str(exc)), ephemeral=True)
+                await interaction.response.send_message(
+                    embed=warning_embed("Không thể thực hiện", str(exc)), ephemeral=True
+                )
                 return
 
             self.sess.update(updated)
@@ -628,9 +741,13 @@ class AbyssBattleView(disnake.ui.View):
             else:
                 self.cog._touch_active_view(self.sess["id"], self, user_action=True)
 
-        await interaction.response.edit_message(embed=embed, view=None if finished else self)
+        await interaction.response.edit_message(
+            embed=embed, view=None if finished else self
+        )
         if finished:
-            await self.cog._log_mythic_if_any(self.guild_id, self.author, interaction.channel, self.sess)
+            await self.cog._log_mythic_if_any(
+                self.guild_id, self.author, interaction.channel, self.sess
+            )
 
 
 class AbyssHubView(disnake.ui.View):
@@ -638,7 +755,7 @@ class AbyssHubView(disnake.ui.View):
 
     def __init__(
         self,
-        cog: "PveAbyss",
+        cog: PveAbyss,
         guild_id: int,
         author: disnake.abc.User,
         overview: dict[str, Any],
@@ -679,7 +796,9 @@ class AbyssHubView(disnake.ui.View):
             self.selected_milestone_floor = self._pick_default_milestone()
 
     async def _reload_overview(self) -> None:
-        self.overview = await asyncio.to_thread(self.cog.pve_db.get_abyss_overview, self.guild_id, self.author.id)
+        self.overview = await asyncio.to_thread(
+            self.cog.pve_db.get_abyss_overview, self.guild_id, self.author.id
+        )
         self._sync_selections()
 
     def build_embed(self, guild_name: str = "Server") -> disnake.Embed:
@@ -715,13 +834,21 @@ class AbyssHubView(disnake.ui.View):
             claimed = {int(x) for x in (self.overview.get("claimed_milestones") or [])}
 
             if not milestones:
-                ms_opts = [disnake.SelectOption(label="(Không có mốc thưởng mùa)", value="__none__")]
+                ms_opts = [
+                    disnake.SelectOption(
+                        label="(Không có mốc thưởng mùa)", value="__none__"
+                    )
+                ]
                 ms_disabled = True
             else:
                 ms_opts = []
                 for ms in milestones[:25]:
                     fl = int(ms["floor"])
-                    status = "Đã nhận" if fl in claimed else ("Có thể nhận!" if fl <= highest else f"Cần Tầng {fl}")
+                    status = (
+                        "Đã nhận"
+                        if fl in claimed
+                        else ("Có thể nhận!" if fl <= highest else f"Cần Tầng {fl}")
+                    )
                     lbl = f"Tầng {fl} — {ms.get('name', '')} [{status}]"[:100]
                     rw = ms.get("rewards") or {}
                     desc = (
@@ -748,7 +875,9 @@ class AbyssHubView(disnake.ui.View):
             self.add_item(ms_sel)
 
             sel_fl = self.selected_milestone_floor
-            can_claim = bool(sel_fl is not None and sel_fl <= highest and sel_fl not in claimed)
+            can_claim = bool(
+                sel_fl is not None and sel_fl <= highest and sel_fl not in claimed
+            )
             claim_lbl = f"Nhận Mốc Tầng {sel_fl}" if sel_fl else "Nhận Mốc Thưởng"
             claim_btn = disnake.ui.Button(
                 label=claim_lbl[:80],
@@ -759,25 +888,39 @@ class AbyssHubView(disnake.ui.View):
             claim_btn.callback = self._on_claim_milestone
             self.add_item(claim_btn)
 
-            back_btn = disnake.ui.Button(label="◀ Quay lại Tâm Ma Vực", style=disnake.ButtonStyle.secondary, row=1)
+            back_btn = disnake.ui.Button(
+                label="◀ Quay lại Tâm Ma Vực",
+                style=disnake.ButtonStyle.secondary,
+                row=1,
+            )
             back_btn.callback = self._on_back_hub
             self.add_item(back_btn)
 
-            close_btn = disnake.ui.Button(label="Đóng", style=disnake.ButtonStyle.danger, row=1)
+            close_btn = disnake.ui.Button(
+                label="Đóng", style=disnake.ButtonStyle.danger, row=1
+            )
             close_btn.callback = self._on_close
             self.add_item(close_btn)
             return
 
         if self.mode == "leaderboard":
-            back_btn = disnake.ui.Button(label="◀ Quay lại Tâm Ma Vực", style=disnake.ButtonStyle.secondary, row=0)
+            back_btn = disnake.ui.Button(
+                label="◀ Quay lại Tâm Ma Vực",
+                style=disnake.ButtonStyle.secondary,
+                row=0,
+            )
             back_btn.callback = self._on_back_hub
             self.add_item(back_btn)
 
-            ref_btn = disnake.ui.Button(label="Làm Mới BXH", style=disnake.ButtonStyle.primary, row=0)
+            ref_btn = disnake.ui.Button(
+                label="Làm Mới BXH", style=disnake.ButtonStyle.primary, row=0
+            )
             ref_btn.callback = self._on_open_leaderboard
             self.add_item(ref_btn)
 
-            close_btn = disnake.ui.Button(label="Đóng", style=disnake.ButtonStyle.danger, row=0)
+            close_btn = disnake.ui.Button(
+                label="Đóng", style=disnake.ButtonStyle.danger, row=0
+            )
             close_btn.callback = self._on_close
             self.add_item(close_btn)
             return
@@ -790,7 +933,11 @@ class AbyssHubView(disnake.ui.View):
 
         # Row 0: Chọn tầng đã mở (tối đa 25 options — lấy 25 tầng cao nhất từ next_floor trở xuống)
         if not unlocked:
-            floor_opts = [disnake.SelectOption(label="Cần hạ Yêu Vương Tầng 50 để mở khóa", value="__none__")]
+            floor_opts = [
+                disnake.SelectOption(
+                    label="Cần hạ Yêu Vương Tầng 50 để mở khóa", value="__none__"
+                )
+            ]
             floor_disabled = True
         else:
             start_fl = max(51, next_floor - 24)
@@ -798,7 +945,9 @@ class AbyssHubView(disnake.ui.View):
             for fl in range(next_floor, start_fl - 1, -1):
                 is_boss = fl % 5 == 0
                 is_new = fl == next_floor and fl > highest
-                tag = " [Tầng Kế]" if is_new else (" [Đã vượt]" if fl <= highest else "")
+                tag = (
+                    " [Tầng Kế]" if is_new else (" [Đã vượt]" if fl <= highest else "")
+                )
                 kind_txt = "Yêu Vương 3 Đợt" if is_boss else "2 Đợt liên tiếp"
                 aff_cnt = 3 if fl >= 70 else 2
                 floor_opts.append(
@@ -850,33 +999,53 @@ class AbyssHubView(disnake.ui.View):
 
         milestones = self.overview.get("milestones") or []
         claimed = {int(x) for x in (self.overview.get("claimed_milestones") or [])}
-        claimable_cnt = sum(1 for m in milestones if int(m["floor"]) <= highest and int(m["floor"]) not in claimed)
-        ms_lbl = f"Mốc Thưởng Mùa ({claimable_cnt} mới)" if claimable_cnt > 0 else "Mốc Thưởng Mùa"
+        claimable_cnt = sum(
+            1
+            for m in milestones
+            if int(m["floor"]) <= highest and int(m["floor"]) not in claimed
+        )
+        ms_lbl = (
+            f"Mốc Thưởng Mùa ({claimable_cnt} mới)"
+            if claimable_cnt > 0
+            else "Mốc Thưởng Mùa"
+        )
         ms_btn = disnake.ui.Button(
             label=ms_lbl[:80],
-            style=disnake.ButtonStyle.success if claimable_cnt > 0 else disnake.ButtonStyle.primary,
+            style=disnake.ButtonStyle.success
+            if claimable_cnt > 0
+            else disnake.ButtonStyle.primary,
             row=1,
         )
         ms_btn.callback = self._on_open_milestones
         self.add_item(ms_btn)
 
-        lb_btn = disnake.ui.Button(label="BXH Tâm Ma Vực", style=disnake.ButtonStyle.secondary, row=1)
+        lb_btn = disnake.ui.Button(
+            label="BXH Tâm Ma Vực", style=disnake.ButtonStyle.secondary, row=1
+        )
         lb_btn.callback = self._on_open_leaderboard
         self.add_item(lb_btn)
 
         # Row 2: Làm mới · Đóng
-        ref_btn = disnake.ui.Button(label="Làm Mới", style=disnake.ButtonStyle.secondary, row=2)
+        ref_btn = disnake.ui.Button(
+            label="Làm Mới", style=disnake.ButtonStyle.secondary, row=2
+        )
         ref_btn.callback = self._on_refresh
         self.add_item(ref_btn)
 
-        close_btn = disnake.ui.Button(label="Đóng", style=disnake.ButtonStyle.danger, row=2)
+        close_btn = disnake.ui.Button(
+            label="Đóng", style=disnake.ButtonStyle.danger, row=2
+        )
         close_btn.callback = self._on_close
         self.add_item(close_btn)
 
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.author.id:
             await interaction.response.send_message(
-                embed=warning_embed("Không phải bảng của bạn", "Hãy tự gõ `/pve vuc` để mở Tâm Ma Vực riêng.", use_now=False),
+                embed=warning_embed(
+                    "Không phải bảng của bạn",
+                    "Hãy tự gõ `/pve vuc` để mở Tâm Ma Vực riêng.",
+                    use_now=False,
+                ),
                 ephemeral=True,
             )
             return False
@@ -894,11 +1063,15 @@ class AbyssHubView(disnake.ui.View):
         self.status_note = None
         self._rebuild_components()
         await interaction.response.edit_message(
-            embed=self.build_embed(interaction.guild.name if interaction.guild else "Server"),
+            embed=self.build_embed(
+                interaction.guild.name if interaction.guild else "Server"
+            ),
             view=self,
         )
 
-    async def _start_battle(self, interaction: disnake.MessageInteraction, target_floor: int | None):
+    async def _start_battle(
+        self, interaction: disnake.MessageInteraction, target_floor: int | None
+    ):
         if not await ensure_pve_access(interaction):
             return
         if not await record_and_gate_captcha(interaction, self.cog.bot):
@@ -941,21 +1114,35 @@ class AbyssHubView(disnake.ui.View):
                 )
                 msg = getattr(interaction, "message", None)
         else:
-            await interaction.response.edit_message(embed=embed, view=battle_view if is_active else None)
+            await interaction.response.edit_message(
+                embed=embed, view=battle_view if is_active else None
+            )
             msg = getattr(interaction, "message", None)
 
         self.stop()
         if is_active:
             if msg is not None and getattr(interaction, "channel", None) is not None:
-                await asyncio.to_thread(self.cog.pve_db.bind_abyss_session_message, sess["id"], interaction.channel.id, msg.id)
+                await asyncio.to_thread(
+                    self.cog.pve_db.bind_abyss_session_message,
+                    sess["id"],
+                    interaction.channel.id,
+                    msg.id,
+                )
             self.cog._touch_active_view(sess["id"], battle_view, msg, user_action=True)
         else:
             battle_view.stop()
-            await self.cog._log_mythic_if_any(self.guild_id, self.author, interaction.channel, sess)
+            await self.cog._log_mythic_if_any(
+                self.guild_id, self.author, interaction.channel, sess
+            )
+        await announce_session_raid(self.cog.bot, interaction, sess)
 
     async def _on_challenge_next(self, interaction: disnake.MessageInteraction):
         active_sess = self.overview.get("active_session")
-        floor = None if active_sess is not None else max(51, int(self.overview.get("next_floor", 51)))
+        floor = (
+            None
+            if active_sess is not None
+            else max(51, int(self.overview.get("next_floor", 51)))
+        )
         await self._start_battle(interaction, floor)
 
     async def _on_challenge_selected(self, interaction: disnake.MessageInteraction):
@@ -968,7 +1155,9 @@ class AbyssHubView(disnake.ui.View):
         self.status_note = None
         self._rebuild_components()
         await interaction.response.edit_message(
-            embed=self.build_embed(interaction.guild.name if interaction.guild else "Server"),
+            embed=self.build_embed(
+                interaction.guild.name if interaction.guild else "Server"
+            ),
             view=self,
         )
 
@@ -984,7 +1173,9 @@ class AbyssHubView(disnake.ui.View):
         self.status_note = None
         self._rebuild_components()
         await interaction.response.edit_message(
-            embed=self.build_embed(interaction.guild.name if interaction.guild else "Server"),
+            embed=self.build_embed(
+                interaction.guild.name if interaction.guild else "Server"
+            ),
             view=self,
         )
 
@@ -1004,18 +1195,23 @@ class AbyssHubView(disnake.ui.View):
                     int(self.selected_milestone_floor),
                 )
             except EconomyError as exc:
-                await interaction.response.send_message(embed=warning_embed("Không thể nhận mốc", str(exc)), ephemeral=True)
+                await interaction.response.send_message(
+                    embed=warning_embed("Không thể nhận mốc", str(exc)), ephemeral=True
+                )
                 return
             await self._reload_overview()
 
-        ms = res.get("milestone") or {"floor": res.get("milestone_floor"), "rewards": res.get("rewards") or {}}
-        self.status_note = (
-            f"**[Đã Nhận Mốc Tầng {res['milestone_floor']}!]** {_format_milestone_rewards(ms)}"
-        )
+        ms = res.get("milestone") or {
+            "floor": res.get("milestone_floor"),
+            "rewards": res.get("rewards") or {},
+        }
+        self.status_note = f"**[Đã Nhận Mốc Tầng {res['milestone_floor']}!]** {_format_milestone_rewards(ms)}"
         self.selected_milestone_floor = self._pick_default_milestone()
         self._rebuild_components()
         await interaction.response.edit_message(
-            embed=self.build_embed(interaction.guild.name if interaction.guild else "Server"),
+            embed=self.build_embed(
+                interaction.guild.name if interaction.guild else "Server"
+            ),
             view=self,
         )
 
@@ -1026,14 +1222,18 @@ class AbyssHubView(disnake.ui.View):
         )
         entries_with_names: list[tuple[dict[str, Any], str]] = []
         for entry in board:
-            uname = await resolve_user_display_name(self.cog.bot, interaction.guild, entry["user_id"])
+            uname = await resolve_user_display_name(
+                self.cog.bot, interaction.guild, entry["user_id"]
+            )
             entries_with_names.append((entry, uname))
         self.leaderboard_entries = entries_with_names
         self.mode = "leaderboard"
         self.status_note = None
         self._rebuild_components()
         await interaction.response.edit_message(
-            embed=self.build_embed(interaction.guild.name if interaction.guild else "Server"),
+            embed=self.build_embed(
+                interaction.guild.name if interaction.guild else "Server"
+            ),
             view=self,
         )
 
@@ -1043,7 +1243,9 @@ class AbyssHubView(disnake.ui.View):
         self.status_note = None
         self._rebuild_components()
         await interaction.response.edit_message(
-            embed=self.build_embed(interaction.guild.name if interaction.guild else "Server"),
+            embed=self.build_embed(
+                interaction.guild.name if interaction.guild else "Server"
+            ),
             view=self,
         )
 
@@ -1052,7 +1254,9 @@ class AbyssHubView(disnake.ui.View):
         self.status_note = "Đã cập nhật dữ liệu Tâm Ma Vực mới nhất."
         self._rebuild_components()
         await interaction.response.edit_message(
-            embed=self.build_embed(interaction.guild.name if interaction.guild else "Server"),
+            embed=self.build_embed(
+                interaction.guild.name if interaction.guild else "Server"
+            ),
             view=self,
         )
 
@@ -1069,7 +1273,9 @@ class PveAbyss(commands.Cog):
         self.bot = bot
         self.pve_db = get_pve_db()
         # session_id -> (user_last_act_ts, last_step_ts, view, message)
-        self._active_views: dict[str, tuple[float, float, AbyssBattleView, disnake.Message | None]] = {}
+        self._active_views: dict[
+            str, tuple[float, float, AbyssBattleView, disnake.Message | None]
+        ] = {}
 
     async def cog_load(self):
         self.afk_watchdog_loop.start()
@@ -1107,7 +1313,9 @@ class PveAbyss(commands.Cog):
         if not self.bot.is_ready() or not self._active_views:
             return
         now = time.time()
-        for sid, (user_last_ts, last_step_ts, view, msg) in list(self._active_views.items()):
+        for sid, (user_last_ts, last_step_ts, view, msg) in list(
+            self._active_views.items()
+        ):
             if (now - last_step_ts) < 60.0:
                 continue
             lock = get_pve_user_lock(view.guild_id, view.author.id)
@@ -1143,7 +1351,12 @@ class PveAbyss(commands.Cog):
                     self._active_views.pop(sid, None)
                     view.stop()
                 else:
-                    self._active_views[sid] = (cur_entry[0], time.time(), view, cur_entry[3])
+                    self._active_views[sid] = (
+                        cur_entry[0],
+                        time.time(),
+                        view,
+                        cur_entry[3],
+                    )
                     msg = cur_entry[3]
 
             if msg is not None and embed is not None:
@@ -1152,9 +1365,17 @@ class PveAbyss(commands.Cog):
                 except disnake.HTTPException:
                     pass
             if finished:
-                await self._log_mythic_if_any(view.guild_id, view.author, getattr(msg, "channel", None), view.sess)
+                await self._log_mythic_if_any(
+                    view.guild_id, view.author, getattr(msg, "channel", None), view.sess
+                )
 
-    async def _log_mythic_if_any(self, guild_id: int, author: disnake.abc.User, channel: Any, sess: dict[str, Any]) -> None:
+    async def _log_mythic_if_any(
+        self,
+        guild_id: int,
+        author: disnake.abc.User,
+        channel: Any,
+        sess: dict[str, Any],
+    ) -> None:
         settlement = sess.get("settlement") or {}
         for it in settlement.get("kept_items") or []:
             if it.get("rarity") == "do":
@@ -1169,7 +1390,9 @@ class PveAbyss(commands.Cog):
                     summary=f"{author.display_name} đã đoạt được {format_item_label(it)} khi vượt **Tâm Ma Vực Tầng {sess['floor']}**!",
                 )
 
-    async def _run_vuc(self, inter: disnake.ApplicationCommandInteraction, tang: int | None = None) -> None:
+    async def _run_vuc(
+        self, inter: disnake.ApplicationCommandInteraction, tang: int | None = None
+    ) -> None:
         if tang is not None:
             if not await ensure_pve_access(inter):
                 return
@@ -1194,7 +1417,9 @@ class PveAbyss(commands.Cog):
             active_view = view if sess["status"] == "active" else disnake.utils.MISSING
 
             if inter.response.is_done():
-                msg = await inter.followup.send(embed=embed, view=active_view, wait=True)
+                msg = await inter.followup.send(
+                    embed=embed, view=active_view, wait=True
+                )
             else:
                 await inter.response.send_message(embed=embed, view=active_view)
                 try:
@@ -1204,17 +1429,29 @@ class PveAbyss(commands.Cog):
 
             if sess["status"] == "active":
                 if msg is not None:
-                    await asyncio.to_thread(self.pve_db.bind_abyss_session_message, sess["id"], inter.channel.id, msg.id)
+                    await asyncio.to_thread(
+                        self.pve_db.bind_abyss_session_message,
+                        sess["id"],
+                        inter.channel.id,
+                        msg.id,
+                    )
                 self._touch_active_view(sess["id"], view, msg, user_action=True)
             else:
                 view.stop()
-                await self._log_mythic_if_any(inter.guild.id, inter.author, inter.channel, sess)
+                await self._log_mythic_if_any(
+                    inter.guild.id, inter.author, inter.channel, sess
+                )
+            await announce_session_raid(self.bot, inter, sess)
             return
 
         if not await ensure_pve_access(inter, check_jail=False):
             return
-        overview = await asyncio.to_thread(self.pve_db.get_abyss_overview, inter.guild.id, inter.author.id)
-        hub_view = AbyssHubView(self, inter.guild.id, inter.author, overview, mode="hub")
+        overview = await asyncio.to_thread(
+            self.pve_db.get_abyss_overview, inter.guild.id, inter.author.id
+        )
+        hub_view = AbyssHubView(
+            self, inter.guild.id, inter.author, overview, mode="hub"
+        )
         embed = hub_view.build_embed(inter.guild.name if inter.guild else "Server")
         await inter.response.send_message(embed=embed, view=hub_view)
 

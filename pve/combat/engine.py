@@ -86,7 +86,11 @@ def _mythic_param(
 def _infer_is_enemy(unit: Combatant) -> bool:
     return bool(
         unit.is_boss
-        or (unit.school_id is None and not unit.effect_codes and not unit.engraving_codes)
+        or (
+            unit.school_id is None
+            and not unit.effect_codes
+            and not unit.engraving_codes
+        )
     )
 
 
@@ -146,7 +150,7 @@ def _heal_unit(
     """Hồi Sinh Lực có xét cấm hồi máu, Bỏng (-50%) và Thiên Kiếp Huyết Khô."""
     if raw_amount <= 0 or unit.cur_hp <= 0 or unit.no_heal_turns > 0:
         return 0
-    amt = float(raw_amount)
+    amt = float(raw_amount) * (1 + unit.mechanic_data.get("healing_pct", 0) / 100)
     if _is_burning(unit):
         amt *= 0.5
     if is_player and abyss_affixes and "huyet_kho" in abyss_affixes:
@@ -222,7 +226,9 @@ def _apply_poison_to_unit(
     return True
 
 
-def _try_apply_cc_to_enemy(enemy: Combatant, chance: float, rng: random.Random, *, freeze: bool = False) -> bool:
+def _try_apply_cc_to_enemy(
+    enemy: Combatant, chance: float, rng: random.Random, *, freeze: bool = False
+) -> bool:
     if enemy.cc_immune_turns > 0 or chance <= 0:
         return False
     eff_chance = chance * (1.0 - min(0.95, enemy.ten))
@@ -238,7 +244,9 @@ def _try_apply_cc_to_enemy(enemy: Combatant, chance: float, rng: random.Random, 
     return False
 
 
-def _try_apply_cc_to_player(player: Combatant, chance: float, rng: random.Random, *, freeze: bool = False) -> bool:
+def _try_apply_cc_to_player(
+    player: Combatant, chance: float, rng: random.Random, *, freeze: bool = False
+) -> bool:
     if player.cc_immune_turns > 0 or chance <= 0:
         return False
     eff_chance = chance * (1.0 - min(0.95, player.ten))
@@ -281,10 +289,18 @@ def _effective_player_atk(player: Combatant) -> float:
         stack_bonus = player.stacks * 0.03
     atk_up = player.atk_up_val if player.atk_up_turns > 0 else 0.0
     blood_bonus = 0.0
-    if "unique_huyet_ma_dao" in player.effect_codes and player.cur_hp < player.max_hp * 0.50:
+    if (
+        "unique_huyet_ma_dao" in player.effect_codes
+        and player.cur_hp < player.max_hp * 0.50
+    ):
         blood_bonus = 0.25
     atk_down = player.atk_down_val if player.atk_down_turns > 0 else 0.0
-    return max(1.0, float(player.atk) * (1.0 + atk_up + stack_bonus + blood_bonus) * (1.0 - atk_down))
+    return max(
+        1.0,
+        float(player.atk)
+        * (1.0 + atk_up + stack_bonus + blood_bonus)
+        * (1.0 - atk_down),
+    )
 
 
 def _effective_unit_def(
@@ -316,7 +332,9 @@ def _effective_unit_def(
     def_down = unit.def_down_val if unit.def_down_turns > 0 else 0.0
     if opponent and "unique_thanh_nhan_gioi_xich" in opponent.effect_codes:
         debuffs = min(5, _count_debuffs(unit))
-        per_debuff = _mythic_param(opponent, "thanh_nhan_gioi_xich", "def_down_per_debuff", 0.04, 0.008)
+        per_debuff = _mythic_param(
+            opponent, "thanh_nhan_gioi_xich", "def_down_per_debuff", 0.04, 0.008
+        )
         def_down += per_debuff * debuffs
 
     d *= max(0.0, 1.0 - min(0.90, def_down))
@@ -330,6 +348,7 @@ def calc_hit_damage(
     rng: random.Random | None = None,
     *,
     extra_pen: float = 0.0,
+    dragon: bool = False,
     force_crit: bool = False,
     allow_crit: bool = True,
     use_variance: bool = True,
@@ -346,10 +365,20 @@ def calc_hit_damage(
     Hỗ trợ `use_variance=False, allow_crit=False` để kiểm thử tính tay chính xác (SPEC §12.2).
     """
     r = rng or random.Random(0)
-    att_enemy = _infer_is_enemy(attacker) if attacker_is_enemy is None else bool(attacker_is_enemy)
-    def_enemy = _infer_is_enemy(defender) if defender_is_enemy is None else bool(defender_is_enemy)
+    att_enemy = (
+        _infer_is_enemy(attacker)
+        if attacker_is_enemy is None
+        else bool(attacker_is_enemy)
+    )
+    def_enemy = (
+        _infer_is_enemy(defender)
+        if defender_is_enemy is None
+        else bool(defender_is_enemy)
+    )
 
-    if attacker.school_id is not None or (not attacker.is_boss and attacker.effect_codes):
+    if attacker.school_id is not None or (
+        not attacker.is_boss and attacker.effect_codes
+    ):
         eff_atk = _effective_player_atk(attacker)
     else:
         atk_up = attacker.atk_up_val if attacker.atk_up_turns > 0 else 0.0
@@ -376,13 +405,16 @@ def calc_hit_damage(
     eff_def = raw_def * (1.0 - total_pen)
     mitigation = eff_def / (eff_def + 100.0 + 10.0 * max(1, int(attacker.level)))
 
-    is_crit = False
-    if force_crit:
-        is_crit = True
-    elif allow_crit and r.uniform(0.0, 100.0) < eff_crit:
-        is_crit = True
+    # Forced and disabled critical hits must not advance the RNG.
+    is_crit = bool(
+        dragon or force_crit or (allow_crit and r.uniform(0.0, 100.0) < eff_crit)
+    )
 
-    crit_mult = (float(attacker.cdmg) / 100.0) if is_crit else 1.0
+    crit_mult = (
+        ((float(attacker.cdmg) + (2 * eff_crit if dragon else 0)) / 100.0)
+        if is_crit
+        else 1.0
+    )
     variance = r.uniform(0.95, 1.05) if use_variance else 1.0
     boss_mult = (1.0 + float(attacker.boss_dmg)) if defender.is_boss else 1.0
 
@@ -397,7 +429,15 @@ def calc_hit_damage(
         if bat_khuat > 0 and defender.cur_hp < defender.max_hp * 0.40:
             dr_total = min(0.85, 1.0 - (1.0 - dr_total) * (1.0 - min(0.75, bat_khuat)))
 
-    dmg = eff_atk * float(mult) * (1.0 - mitigation) * crit_mult * variance * boss_mult * (1.0 - dr_total)
+    dmg = (
+        eff_atk
+        * float(mult)
+        * (1.0 - mitigation)
+        * crit_mult
+        * variance
+        * boss_mult
+        * (1.0 - dr_total)
+    )
 
     if is_skill and attacker.skill_dmg_pct > 0:
         dmg *= 1.0 + attacker.skill_dmg_pct
@@ -413,7 +453,9 @@ def calc_hit_damage(
 
     if "set_viem_ma_4" in attacker.effect_codes and _is_burning(defender):
         amp += 0.15
-    if "unique_liep_sat_quan" in attacker.effect_codes and defender.below_hp_fraction(0.30):
+    if "unique_liep_sat_quan" in attacker.effect_codes and defender.below_hp_fraction(
+        0.30
+    ):
         amp += 0.20
     if "unique_xuan_thu_gioi_xich" in attacker.effect_codes:
         amp += 0.10 * _count_debuffs(defender)
@@ -452,15 +494,22 @@ def _check_player_low_hp_and_lethal(state: BattleState) -> bool:
             # Ưu tiên Niết Bàn Ngọc Bội (40%+8%*r SL) trước Thạch Tâm Đạo Bào (1 SL)
             if "unique_niet_ban_ngoc_boi" in p.effect_codes:
                 p.revive_used = True
-                revive_pct = _mythic_param(p, "niet_ban_ngoc_boi", "revive_hp_pct", 0.40, 0.08)
+                revive_pct = _mythic_param(
+                    p, "niet_ban_ngoc_boi", "revive_hp_pct", 0.40, 0.08
+                )
                 p.cur_hp = max(1, round(p.max_hp * revive_pct))
-                state.add_log(f"Dây Chuyền Niết Bàn kích hoạt! Hồi sinh với {p.cur_hp} Sinh Lực.")
+                state.add_log(
+                    f"Dây Chuyền Niết Bàn kích hoạt! Hồi sinh với {p.cur_hp} Sinh Lực."
+                )
                 return False
             if "unique_thach_tam_dao_bao" in p.effect_codes:
                 p.revive_used = True
                 p.cur_hp = 1
                 state.add_log("Áo Thạch Tâm kích hoạt! Giữ lại 1 Sinh Lực cuối cùng.")
                 return False
+        if p.companion_revive():
+            state.add_log("Ma trận điều hành vĩnh cửu hồi sinh với 1 Sinh Lực.")
+            return False
         p.cur_hp = 0
         state.status = "lost"
         return True
@@ -500,10 +549,14 @@ def _handle_enemy_defeated(state: BattleState) -> bool:
         if state.player.school_id == "mac_gia" and state.player.puppets:
             puppet = state.player.puppets[0]
             repair_pct = get_game_data().abyss["between_wave_puppet_repair_pct"]
-            repaired = min(puppet.max_hp - puppet.cur_hp, round(puppet.max_hp * repair_pct))
+            repaired = min(
+                puppet.max_hp - puppet.cur_hp, round(puppet.max_hp * repair_pct)
+            )
             if repaired > 0:
                 puppet.cur_hp += repaired
-                state.add_log(f"Nghỉ giữa đợt, sửa Bản Mệnh Khôi Lỗi hồi {repaired} SL.")
+                state.add_log(
+                    f"Nghỉ giữa đợt, sửa Bản Mệnh Khôi Lỗi hồi {repaired} SL."
+                )
         _update_boss_charging_flag(state)
         shield_note = f", khiên {next_enemy.shield}" if next_enemy.shield > 0 else ""
         state.add_log(
@@ -539,11 +592,25 @@ def _apply_damage_to_enemy(
         absorbed = min(b.shield, rem)
         b.shield -= absorbed
         rem -= absorbed
-        if b.shield <= 0 and b.mechanic_code == "viem_thuan" and b.mechanic_data.get("shield_active"):
+        if (
+            b.shield <= 0
+            and b.mechanic_code == "viem_thuan"
+            and b.mechanic_data.get("shield_active")
+        ):
             b.mechanic_data["shield_active"] = False
             state.add_log(f"Viêm Thuẫn của {b.name} đã bị đánh vỡ!")
 
     b.cur_hp = max(0, b.cur_hp - rem)
+    if is_crit:
+        p.companion_crit()
+    if (
+        state.mode != "raid"
+        and rem > 0
+        and "divine_skull_indulgence" in p.effect_codes
+        and 0 < b.cur_hp < b.max_hp * 0.05
+    ):
+        actual += b.cur_hp
+        b.cur_hp = 0
     state.total_damage_dealt += actual
 
     # Địa Tinh Đầu Lĩnh cài Thuốc Nổ Hẹn Giờ 1 lần khi xuống dưới ngưỡng SL
@@ -556,7 +623,9 @@ def _apply_damage_to_enemy(
                 b.mechanic_data["bomb_dmg_acc"] = 0
                 state.add_log(f"{b.name} kích hoạt Thuốc Nổ Hẹn Giờ!")
         elif b.mechanic_data.get("bomb_timer", 0) > 0:
-            b.mechanic_data["bomb_dmg_acc"] = int(b.mechanic_data.get("bomb_dmg_acc", 0)) + actual
+            b.mechanic_data["bomb_dmg_acc"] = (
+                int(b.mechanic_data.get("bomb_dmg_acc", 0)) + actual
+            )
             need = b.max_hp * float(mcfg.get("disarm_boss_hp_pct", 0.15))
             if b.mechanic_data["bomb_dmg_acc"] >= need:
                 b.mechanic_data["bomb_timer"] = 0
@@ -575,7 +644,9 @@ def _apply_damage_to_enemy(
                 passed.add(idx)
                 if not _is_burning(b):
                     extra_heads += 1
-                    state.add_log(f"{b.name} mọc thêm đầu độc (hiện có {1 + extra_heads} đầu)!")
+                    state.add_log(
+                        f"{b.name} mọc thêm đầu độc (hiện có {1 + extra_heads} đầu)!"
+                    )
                 else:
                     state.add_log(f"Ngọn lửa Bỏng ngăn {b.name} mọc thêm đầu mới!")
         b.mechanic_data["passed_thresholds"] = list(passed)
@@ -593,8 +664,12 @@ def _apply_damage_to_enemy(
             b.mechanic_data["shield_triggered"] = True
             b.mechanic_data["shield_active"] = True
             b.mechanic_data["shield_timer"] = int(mcfg.get("timer_actions", 3))
-            b.shield = max(b.shield, round(b.max_hp * float(mcfg.get("shield_hp_pct", 0.15))))
-            state.add_log(f"{b.name} dựng Viêm Thuẫn ({b.shield})! Phá trong 3 lượt kẻo phát nổ!")
+            b.shield = max(
+                b.shield, round(b.max_hp * float(mcfg.get("shield_hp_pct", 0.15)))
+            )
+            state.add_log(
+                f"{b.name} dựng Viêm Thuẫn ({b.shield})! Phá trong 3 lượt kẻo phát nổ!"
+            )
 
     # Hấp Huyết của người chơi
     if allow_lifesteal:
@@ -604,12 +679,16 @@ def _apply_damage_to_enemy(
         if is_crit and "unique_huyet_nguyet_ngoc_boi" in p.effect_codes:
             eff_ls *= 2.0
         if eff_ls > 0:
-            _heal_unit(p, actual * eff_ls, is_player=True, abyss_affixes=state.abyss_affixes)
+            _heal_unit(
+                p, actual * eff_ls, is_player=True, abyss_affixes=state.abyss_affixes
+            )
 
     # Hook chí mạng của Lưu Phái, Boss, Set/Unique và Linh Văn
     if is_crit:
         if p.school_id == "kiem_tu":
-            _heal_unit(p, p.max_hp * 0.03, is_player=True, abyss_affixes=state.abyss_affixes)
+            _heal_unit(
+                p, p.max_hp * 0.03, is_player=True, abyss_affixes=state.abyss_affixes
+            )
         if "unique_am_da_song_kiem" in p.effect_codes:
             p.weapon_cd = max(0, p.weapon_cd - 1)
             p.sig_cd = max(0, p.sig_cd - 1)
@@ -630,7 +709,9 @@ def _apply_damage_to_enemy(
         if b.mechanic_code == "da_dung_nham":
             mcfg = b.mechanic_data.get("cfg") or {}
             max_st = int(mcfg.get("max_stacks", 5))
-            b.mechanic_data["lava_stacks"] = min(max_st, int(b.mechanic_data.get("lava_stacks", 0)) + 1)
+            b.mechanic_data["lava_stacks"] = min(
+                max_st, int(b.mechanic_data.get("lava_stacks", 0)) + 1
+            )
 
     if "set_han_long_4" in p.effect_codes:
         _try_apply_slow_to_unit(b, 20, _debuff_turns_from_player(p, 2), r, chance=0.15)
@@ -693,7 +774,13 @@ def _apply_damage_to_player(
                         attacker_is_enemy=False,
                         defender_is_enemy=True,
                     )
-                    _apply_damage_to_enemy(state, exp_dmg, allow_lifesteal=False, allow_reflect=False, rng=r)
+                    _apply_damage_to_enemy(
+                        state,
+                        exp_dmg,
+                        allow_lifesteal=False,
+                        allow_reflect=False,
+                        rng=r,
+                    )
                     state.add_log(f"{lead_pup.name} tự hủy gây {exp_dmg} sát thương!")
 
     rem = round(dmg)
@@ -707,11 +794,21 @@ def _apply_damage_to_player(
         if had_shield_before and p.shield <= 0:
             burst = p.shield_absorbed
             p.shield_absorbed = 0
-            if "unique_tran_quoc_than_thuan" in p.effect_codes and burst > 0 and b.cur_hp > 0:
-                burst_mult = _mythic_param(p, "tran_quoc_than_thuan", "burst_mult", 1.00, 0.12)
+            if (
+                "unique_tran_quoc_than_thuan" in p.effect_codes
+                and burst > 0
+                and b.cur_hp > 0
+            ):
+                burst_mult = _mythic_param(
+                    p, "tran_quoc_than_thuan", "burst_mult", 1.00, 0.12
+                )
                 burst_dmg = max(1, round(burst * burst_mult))
-                _apply_damage_to_enemy(state, burst_dmg, allow_lifesteal=False, allow_reflect=False, rng=r)
-                state.add_log(f"Trấn Quốc Thần Thuẫn phát nổ gây {burst_dmg} sát thương!")
+                _apply_damage_to_enemy(
+                    state, burst_dmg, allow_lifesteal=False, allow_reflect=False, rng=r
+                )
+                state.add_log(
+                    f"Trấn Quốc Thần Thuẫn phát nổ gây {burst_dmg} sát thương!"
+                )
 
     # Phản sát thương từ Bát Quái Kính, Giáp Hoàn Binh Gia, Kinh Cức Quan & Linh Văn Phản Thủ
     # Phản đòn chỉ nhắm vào kẻ vừa đánh, kể cả khi vụ nổ đã chuyển đợt.
@@ -729,15 +826,21 @@ def _apply_damage_to_player(
                 ref_pct += phan_thu
         if ref_pct > 0:
             ref_dmg = max(1, round(raw_dmg * ref_pct))
-            _apply_damage_to_enemy(state, ref_dmg, allow_lifesteal=False, allow_reflect=False, rng=r)
+            _apply_damage_to_enemy(
+                state, ref_dmg, allow_lifesteal=False, allow_reflect=False, rng=r
+            )
 
     # Bị đánh tích Sát Khí (Binh Gia) & Thạch Khôi Set 4 món
     if allow_reflect:
         if p.school_id == "binh_gia":
             p.stacks = min(5, p.stacks + 1)
-        if "set_thach_khoi_4" in p.effect_codes and p.set_thach_khoi_cd <= 0 and r.random() < 0.20:
+        if (
+            "set_thach_khoi_4" in p.effect_codes
+            and p.set_thach_khoi_cd <= 0
+            and r.random() < 0.20
+        ):
             sh = max(1, round(p.max_hp * 0.08))
-            p.shield = max(p.shield, sh)
+            p.shield = max(p.shield, p.shield_amount(sh))
             p.set_thach_khoi_cd = 3
 
     p.cur_hp -= rem
@@ -754,7 +857,7 @@ def _update_boss_charging_flag(state: BattleState) -> None:
         state.boss_charging = False
         return
     charge_every = int(get_game_data().bosses_cfg["charge_every_actions"])
-    state.boss_charging = ((b.actions_taken + 1) % charge_every == 0)
+    state.boss_charging = (b.actions_taken + 1) % charge_every == 0
 
 
 def _start_player_turn(state: BattleState, rng: random.Random) -> None:
@@ -771,7 +874,9 @@ def _start_player_turn(state: BattleState, rng: random.Random) -> None:
     if linh_van_hoi > 0 and state.player_turn > 0 and state.player_turn % 3 == 0:
         regen_pct += linh_van_hoi
     if regen_pct > 0:
-        _heal_unit(p, p.max_hp * regen_pct, is_player=True, abyss_affixes=state.abyss_affixes)
+        _heal_unit(
+            p, p.max_hp * regen_pct, is_player=True, abyss_affixes=state.abyss_affixes
+        )
 
     # 2. Độc / Bỏng trên người chơi
     if p.dots:
@@ -837,7 +942,11 @@ def _execute_enemy_turn(state: BattleState, rng: random.Random) -> None:
     wave_start = state.wave_index
 
     # 1. Hồi máu đầu lượt boss (Thụ Yêu Ngàn Năm: Hút Linh Mộc)
-    if b.mechanic_code == "hut_linh_moc" and b.silenced_turns <= 0 and not _is_burning(b):
+    if (
+        b.mechanic_code == "hut_linh_moc"
+        and b.silenced_turns <= 0
+        and not _is_burning(b)
+    ):
         mcfg = b.mechanic_data.get("cfg") or {}
         healed = _heal_unit(b, b.max_hp * float(mcfg.get("regen_hp_pct", 0.03)))
         if healed > 0:
@@ -858,7 +967,9 @@ def _execute_enemy_turn(state: BattleState, rng: random.Random) -> None:
             b.cur_hp = max(0, b.cur_hp - dot_total)
             state.total_damage_dealt += dot_total
             if b.cur_hp <= 0 and state.mode != "raid":
-                state.add_log(f"{b.name} gục ngã bởi sát thương Độc/Bỏng ({dot_total})!")
+                state.add_log(
+                    f"{b.name} gục ngã bởi sát thương Độc/Bỏng ({dot_total})!"
+                )
                 _handle_enemy_defeated(state)
                 return
 
@@ -902,41 +1013,64 @@ def _execute_enemy_turn(state: BattleState, rng: random.Random) -> None:
             timer -= 1
             b.mechanic_data["bomb_timer"] = timer
             if timer == 0:
-                exp_dmg = max(1, round(p.max_hp * float(mcfg.get("explode_player_hp_pct", 0.30))))
-                dealt = _apply_damage_to_player(state, exp_dmg, allow_reflect=False, rng=rng)
+                exp_dmg = max(
+                    1, round(p.max_hp * float(mcfg.get("explode_player_hp_pct", 0.30)))
+                )
+                dealt = _apply_damage_to_player(
+                    state, exp_dmg, allow_reflect=False, rng=rng
+                )
                 state.add_log(f"Thuốc Nổ Hẹn Giờ phát nổ gây {dealt} sát thương!")
                 if state.status != "active" or state.wave_index != wave_start:
                     return
 
-    if b.mechanic_code == "viem_thuan" and b.mechanic_data.get("shield_active") and not was_silenced:
+    if (
+        b.mechanic_code == "viem_thuan"
+        and b.mechanic_data.get("shield_active")
+        and not was_silenced
+    ):
         mcfg = b.mechanic_data.get("cfg") or {}
         stimer = int(b.mechanic_data.get("shield_timer", 1)) - 1
         b.mechanic_data["shield_timer"] = stimer
         if stimer <= 0 and b.shield > 0:
             b.shield = 0
             b.mechanic_data["shield_active"] = False
-            exp_dmg = max(1, round(p.max_hp * float(mcfg.get("explode_player_hp_pct", 0.60))))
-            dealt = _apply_damage_to_player(state, exp_dmg, allow_reflect=False, rng=rng)
+            exp_dmg = max(
+                1, round(p.max_hp * float(mcfg.get("explode_player_hp_pct", 0.60)))
+            )
+            dealt = _apply_damage_to_player(
+                state, exp_dmg, allow_reflect=False, rng=rng
+            )
             state.add_log(f"Viêm Thuẫn phát nổ hủy diệt gây {dealt} sát thương!")
             if state.status != "active" or state.wave_index != wave_start:
                 return
 
     # 5. Tính hệ số đòn đánh (Tụ Lực + Cuồng Nộ + Cơ chế tăng Công)
     charge_every = int(gd.bosses_cfg["charge_every_actions"])
-    is_charge_hit = b.is_boss and (not was_silenced) and (act_no > 0) and (act_no % charge_every == 0)
+    is_charge_hit = (
+        b.is_boss
+        and (not was_silenced)
+        and (act_no > 0)
+        and (act_no % charge_every == 0)
+    )
     mult = float(gd.bosses_cfg["charge_mult"]) if is_charge_hit else 1.0
     if state.player_turn >= state.enrage_turn:
         if state.player_turn >= int(gd.bosses_cfg["default_enrage_turn"]):
             mult *= float(gd.bosses_cfg["enrage_atk_mult"])
         else:
-            mult *= float(b.mechanic_data.get("enrage_atk_mult", gd.bosses_cfg["enrage_atk_mult"]))
+            mult *= float(
+                b.mechanic_data.get("enrage_atk_mult", gd.bosses_cfg["enrage_atk_mult"])
+            )
 
     if b.mechanic_code == "lang_hong":
         mcfg = b.mechanic_data.get("cfg") or {}
         if act_no > 0 and act_no % int(mcfg.get("every_actions", 3)) == 0:
             max_st = int(mcfg.get("max_stacks", 3))
-            b.mechanic_data["howl_stacks"] = min(max_st, int(b.mechanic_data.get("howl_stacks", 0)) + 1)
-        mult *= 1.0 + int(b.mechanic_data.get("howl_stacks", 0)) * float(mcfg.get("atk_bonus_pct", 0.10))
+            b.mechanic_data["howl_stacks"] = min(
+                max_st, int(b.mechanic_data.get("howl_stacks", 0)) + 1
+            )
+        mult *= 1.0 + int(b.mechanic_data.get("howl_stacks", 0)) * float(
+            mcfg.get("atk_bonus_pct", 0.10)
+        )
     elif b.mechanic_code == "vo_giap":
         mcfg = b.mechanic_data.get("cfg") or {}
         if b.cur_hp < b.max_hp * float(mcfg.get("hp_threshold", 0.40)):
@@ -976,7 +1110,9 @@ def _execute_enemy_turn(state: BattleState, rng: random.Random) -> None:
                 attacker_is_enemy=True,
                 defender_is_enemy=False,
             )
-            sub_dealt = _apply_damage_to_player(state, sub_raw, allow_reflect=False, rng=rng)
+            sub_dealt = _apply_damage_to_player(
+                state, sub_raw, allow_reflect=False, rng=rng
+            )
             state.add_log(f"Đầu phụ #{h_idx + 2} của {b.name} cắn → {sub_dealt}")
             if state.status != "active" or state.wave_index != wave_start:
                 return
@@ -986,29 +1122,44 @@ def _execute_enemy_turn(state: BattleState, rng: random.Random) -> None:
         if b.ailment_type == "poison":
             _apply_poison_to_unit(p, max(1, round(b.atk * 0.12)), 2, max_stacks=3)
         elif b.ailment_type == "burn":
-            p.dots.append(DotEffect(kind="burn", damage=max(1, round(b.atk * 0.12)), turns=2))
+            p.dots.append(
+                DotEffect(kind="burn", damage=max(1, round(b.atk * 0.12)), turns=2)
+            )
         elif b.ailment_type == "slow":
             _try_apply_slow_to_unit(p, 15, 2, rng)
 
     if b.mechanic_code == "hut_linh_moc":
         mcfg = b.mechanic_data.get("cfg") or {}
-        if b.cur_hp < b.max_hp * float(mcfg.get("root_hp_threshold", 0.50)):
-            if act_no % int(mcfg.get("root_every_actions", 4)) == 0:
-                if _try_apply_cc_to_player(p, float(mcfg.get("root_chance", 0.35)), rng):
-                    state.add_log(f"{b.name} tung Rễ Trói làm bạn bị Choáng!")
+        if (
+            b.cur_hp < b.max_hp * float(mcfg.get("root_hp_threshold", 0.50))
+            and act_no % int(mcfg.get("root_every_actions", 4)) == 0
+            and _try_apply_cc_to_player(p, float(mcfg.get("root_chance", 0.35)), rng)
+        ):
+            state.add_log(f"{b.name} tung Rễ Trói làm bạn bị Choáng!")
     elif b.mechanic_code == "van_doc_to_troi":
         mcfg = b.mechanic_data.get("cfg") or {}
         if rng.random() < float(mcfg.get("poison_chance", 0.35)):
-            p_dmg = max(1, round(p.max_hp * float(mcfg.get("poison_player_hp_pct", 0.025))))
-            _apply_poison_to_unit(p, p_dmg, int(mcfg.get("poison_turns", 2)), max_stacks=3)
-        if act_no % int(mcfg.get("web_every_actions", 5)) == 0:
-            if _try_apply_slow_to_unit(p, int(mcfg.get("web_spd_down", 30)), int(mcfg.get("web_turns", 2)), rng):
-                state.add_log(f"{b.name} phun Tơ Trói làm giảm Tốc!")
+            p_dmg = max(
+                1, round(p.max_hp * float(mcfg.get("poison_player_hp_pct", 0.025)))
+            )
+            _apply_poison_to_unit(
+                p, p_dmg, int(mcfg.get("poison_turns", 2)), max_stacks=3
+            )
+        if act_no % int(
+            mcfg.get("web_every_actions", 5)
+        ) == 0 and _try_apply_slow_to_unit(
+            p, int(mcfg.get("web_spd_down", 30)), int(mcfg.get("web_turns", 2)), rng
+        ):
+            state.add_log(f"{b.name} phun Tơ Trói làm giảm Tốc!")
     elif b.mechanic_code == "da_dung_nham":
         mcfg = b.mechanic_data.get("cfg") or {}
         if rng.random() < float(mcfg.get("burn_chance", 0.30)):
             b_dmg = max(1, round(b.atk * float(mcfg.get("burn_atk_pct", 0.08))))
-            p.dots.append(DotEffect(kind="burn", damage=b_dmg, turns=int(mcfg.get("burn_turns", 2))))
+            p.dots.append(
+                DotEffect(
+                    kind="burn", damage=b_dmg, turns=int(mcfg.get("burn_turns", 2))
+                )
+            )
     elif b.mechanic_code == "bang_phach_giap" and not was_silenced:
         mcfg = b.mechanic_data.get("cfg") or {}
         if act_no % int(mcfg.get("every_actions", 5)) == 0:
@@ -1024,10 +1175,14 @@ def _execute_enemy_turn(state: BattleState, rng: random.Random) -> None:
                 int(mcfg.get("p1_charge_slow_turns", 2)),
                 rng,
             )
-        if b.cur_hp < b.max_hp * float(mcfg.get("p2_hp_threshold", 0.60)):
-            if act_no % int(mcfg.get("p2_freeze_every_actions", 5)) == 0:
-                if _try_apply_cc_to_player(p, float(mcfg.get("p2_freeze_chance", 0.35)), rng, freeze=True):
-                    state.add_log(f"{b.name} thổi Hàn Băng Tức làm bạn bị Đóng Băng!")
+        if (
+            b.cur_hp < b.max_hp * float(mcfg.get("p2_hp_threshold", 0.60))
+            and act_no % int(mcfg.get("p2_freeze_every_actions", 5)) == 0
+            and _try_apply_cc_to_player(
+                p, float(mcfg.get("p2_freeze_chance", 0.35)), rng, freeze=True
+            )
+        ):
+            state.add_log(f"{b.name} thổi Hàn Băng Tức làm bạn bị Đóng Băng!")
 
     _update_boss_charging_flag(state)
 
@@ -1039,8 +1194,12 @@ def advance_until_player_turn(state: BattleState, rng: random.Random) -> BattleS
     while state.status == "active":
         b = state.enemy
         if p.gauge < 1000 and b.gauge < 1000:
-            p.gauge += round(_effective_spd(p, is_enemy=False, abyss_affixes=state.abyss_affixes))
-            b.gauge += round(_effective_spd(b, is_enemy=True, abyss_affixes=state.abyss_affixes))
+            p.gauge += round(
+                _effective_spd(p, is_enemy=False, abyss_affixes=state.abyss_affixes)
+            )
+            b.gauge += round(
+                _effective_spd(b, is_enemy=True, abyss_affixes=state.abyss_affixes)
+            )
             continue
 
         if p.gauge >= b.gauge and p.gauge >= 1000:
@@ -1051,7 +1210,9 @@ def advance_until_player_turn(state: BattleState, rng: random.Random) -> BattleS
                     state.status = "won"
                 else:
                     state.status = "lost"
-                    state.add_log(f"Hết giới hạn {state.max_player_turns} lượt — Khiêu Chiến thất bại!")
+                    state.add_log(
+                        f"Hết giới hạn {state.max_player_turns} lượt — Khiêu Chiến thất bại!"
+                    )
                 return state
 
             _start_player_turn(state, rng)
@@ -1061,7 +1222,9 @@ def advance_until_player_turn(state: BattleState, rng: random.Random) -> BattleS
             if p.stunned or p.frozen:
                 p.stunned = False
                 p.frozen = False
-                state.add_log(f"Lượt {state.player_turn}: Bạn bị khống chế, mất 1 lượt!")
+                state.add_log(
+                    f"Lượt {state.player_turn}: Bạn bị khống chế, mất 1 lượt!"
+                )
                 continue
 
             return state
@@ -1094,14 +1257,20 @@ def execute_player_action(
 
     if action == "flee":
         state.status = "fled"
-        state.add_log(f"Lượt {state.player_turn}: {p.name} chủ động rút lui khỏi trận đấu.")
+        state.add_log(
+            f"Lượt {state.player_turn}: {p.name} chủ động rút lui khỏi trận đấu."
+        )
         return state
 
     def _same_wave_active() -> bool:
         return state.status == "active" and state.wave_index == wave_start
 
     def _consume_force_crit(default_flag: bool = False) -> bool:
-        fc = default_flag or (p.first_attack and p.school_id == "kiem_tu") or p.guaranteed_crit_next
+        fc = (
+            default_flag
+            or (p.first_attack and p.school_id == "kiem_tu")
+            or p.guaranteed_crit_next
+        )
         p.guaranteed_crit_next = False
         return fc
 
@@ -1126,6 +1295,7 @@ def execute_player_action(
                 rng,
                 extra_pen=h_pen,
                 force_crit=fc,
+                dragon=p.dragon_opener(action),
                 is_skill=True,
                 raid_effect=state.raid_effect,
                 raid_params=state.raid_params,
@@ -1138,7 +1308,9 @@ def execute_player_action(
             if is_c:
                 crit_count += 1
         if "set_viem_ma_4" in p.effect_codes and _same_wave_active() and hits:
-            _apply_burn_to_enemy(p, state.enemy, 0.12, 2, abyss_affixes=state.abyss_affixes)
+            _apply_burn_to_enemy(
+                p, state.enemy, 0.12, 2, abyss_affixes=state.abyss_affixes
+            )
         return total_dmg, crit_count
 
     acted_offensively = False
@@ -1147,20 +1319,32 @@ def execute_player_action(
         if p.potions_left <= 0:
             raise ValueError("Bạn đã dùng hết Hồi Huyết Đan trong trận này.")
         p.potions_left -= 1
-        healed = _heal_unit(p, p.max_hp * 0.30, is_player=True, abyss_affixes=state.abyss_affixes)
-        state.add_log(f"Lượt {state.player_turn}: Dùng Hồi Huyết Đan → hồi {healed} Sinh Lực.")
+        healed = _heal_unit(
+            p, p.max_hp * 0.30, is_player=True, abyss_affixes=state.abyss_affixes
+        )
+        state.add_log(
+            f"Lượt {state.player_turn}: Dùng Hồi Huyết Đan → hồi {healed} Sinh Lực."
+        )
 
     elif action == "big_potion":
         if p.big_potion_used:
             raise ValueError("Mỗi trận chỉ được dùng tối đa 1 viên Đại Hoàn Đan.")
         p.big_potion_used = True
-        healed = _heal_unit(p, p.max_hp * 0.50, is_player=True, abyss_affixes=state.abyss_affixes)
-        state.add_log(f"Lượt {state.player_turn}: Dùng Đại Hoàn Đan → hồi {healed} Sinh Lực.")
+        healed = _heal_unit(
+            p, p.max_hp * 0.50, is_player=True, abyss_affixes=state.abyss_affixes
+        )
+        state.add_log(
+            f"Lượt {state.player_turn}: Dùng Đại Hoàn Đan → hồi {healed} Sinh Lực."
+        )
 
     elif action == "guard":
         p.guarding = True
-        healed = _heal_unit(p, p.max_hp * 0.05, is_player=True, abyss_affixes=state.abyss_affixes)
-        state.add_log(f"Lượt {state.player_turn}: Thủ Thế (−50% sát thương nhận, hồi {healed} Sinh Lực).")
+        healed = _heal_unit(
+            p, p.max_hp * 0.05, is_player=True, abyss_affixes=state.abyss_affixes
+        )
+        state.add_log(
+            f"Lượt {state.player_turn}: Thủ Thế (−50% sát thương nhận, hồi {healed} Sinh Lực)."
+        )
 
     elif action == "weapon_skill":
         if not p.weapon_id or p.weapon_id not in gd.weapons:
@@ -1170,7 +1354,9 @@ def execute_player_action(
         w_cfg = gd.weapons[p.weapon_id]
         s_cfg = w_cfg["skill"]
         fc = _consume_force_crit(False)
-        fifth_shot = ("unique_thien_co_no" in p.effect_codes) and (p.weapon_id == "co_quan_no")
+        fifth_shot = ("unique_thien_co_no" in p.effect_codes) and (
+            p.weapon_id == "co_quan_no"
+        )
         dmg, crits = _run_skill_hits(
             [float(x) for x in s_cfg["hits"]],
             pen=float(s_cfg.get("pen", 0.0)),
@@ -1189,9 +1375,19 @@ def execute_player_action(
             dmg += bonus_dmg
 
         if s_cfg.get("heal_dmg_pct"):
-            _heal_unit(p, dmg * float(s_cfg["heal_dmg_pct"]), is_player=True, abyss_affixes=state.abyss_affixes)
+            _heal_unit(
+                p,
+                dmg * float(s_cfg["heal_dmg_pct"]),
+                is_player=True,
+                abyss_affixes=state.abyss_affixes,
+            )
         if s_cfg.get("heal_hp_pct"):
-            _heal_unit(p, p.max_hp * float(s_cfg["heal_hp_pct"]), is_player=True, abyss_affixes=state.abyss_affixes)
+            _heal_unit(
+                p,
+                p.max_hp * float(s_cfg["heal_hp_pct"]),
+                is_player=True,
+                abyss_affixes=state.abyss_affixes,
+            )
         if _same_wave_active():
             b_cur = state.enemy
             if s_cfg.get("atk_down"):
@@ -1233,7 +1429,9 @@ def execute_player_action(
 
     elif action == "offhand_skill":
         if p.two_handed or not p.offhand_id or p.offhand_id not in gd.offhands:
-            raise ValueError("Bạn không có Vũ Khí Phụ khả dụng (hoặc đang cầm vũ khí Song Thủ).")
+            raise ValueError(
+                "Bạn không có Vũ Khí Phụ khả dụng (hoặc đang cầm vũ khí Song Thủ)."
+            )
         if p.offhand_cd > 0:
             raise ValueError(f"Phụ Khí Kỹ còn hồi {p.offhand_cd} lượt.")
         o_cfg = gd.offhands[p.offhand_id]
@@ -1242,17 +1440,28 @@ def execute_player_action(
 
         if stype == "shield":
             sh = max(1, round(p.max_hp * float(s_cfg["shield_hp_pct"])))
-            p.shield = max(p.shield, sh)
-            state.add_log(f"Lượt {state.player_turn}: {s_cfg['name']} → tạo khiên {sh}.")
+            p.shield = max(p.shield, p.shield_amount(sh))
+            state.add_log(
+                f"Lượt {state.player_turn}: {s_cfg['name']} → tạo khiên {sh}."
+            )
         elif stype == "heal":
-            healed = _heal_unit(p, p.max_hp * float(s_cfg["heal_hp_pct"]), is_player=True, abyss_affixes=state.abyss_affixes)
+            healed = _heal_unit(
+                p,
+                p.max_hp * float(s_cfg["heal_hp_pct"]),
+                is_player=True,
+                abyss_affixes=state.abyss_affixes,
+            )
             p.atk_up_val = max(p.atk_up_val, float(s_cfg.get("atk_up", 0.15)))
             p.atk_up_turns = max(p.atk_up_turns, int(s_cfg.get("atk_up_turns", 2)))
-            state.add_log(f"Lượt {state.player_turn}: {s_cfg['name']} → hồi {healed} SL, +15% Công.")
+            state.add_log(
+                f"Lượt {state.player_turn}: {s_cfg['name']} → hồi {healed} SL, +15% Công."
+            )
         elif stype == "reflect":
             p.reflect_val = max(p.reflect_val, float(s_cfg["reflect_pct"]))
             p.reflect_turns = max(p.reflect_turns, int(s_cfg["reflect_turns"]))
-            state.add_log(f"Lượt {state.player_turn}: {s_cfg['name']} → phản 50% sát thương trong 2 lượt.")
+            state.add_log(
+                f"Lượt {state.player_turn}: {s_cfg['name']} → phản 50% sát thương trong 2 lượt."
+            )
         elif stype == "cleanse":
             p.dots.clear()
             p.atk_down_turns = 0
@@ -1261,11 +1470,17 @@ def execute_player_action(
             p.spd_down_flat = 0
             p.spd_down_pct = 0.0
             p.no_heal_turns = 0
-            p.cc_immune_turns = max(p.cc_immune_turns, int(s_cfg.get("cc_immune_turns", 2)))
-            state.add_log(f"Lượt {state.player_turn}: {s_cfg['name']} → tịnh hóa hiệu ứng xấu & miễn khống chế!")
+            p.cc_immune_turns = max(
+                p.cc_immune_turns, int(s_cfg.get("cc_immune_turns", 2))
+            )
+            state.add_log(
+                f"Lượt {state.player_turn}: {s_cfg['name']} → tịnh hóa hiệu ứng xấu & miễn khống chế!"
+            )
         elif stype == "dmg":
             fc = _consume_force_crit(False)
-            dmg, _ = _run_skill_hits([float(x) for x in s_cfg["hits"]], force_first_crit=fc)
+            dmg, _ = _run_skill_hits(
+                [float(x) for x in s_cfg["hits"]], force_first_crit=fc
+            )
             burned = False
             if _same_wave_active():
                 burned = _apply_burn_to_enemy(
@@ -1277,36 +1492,58 @@ def execute_player_action(
                 )
             acted_offensively = True
             burn_txt = " + gây Bỏng." if burned else "."
-            state.add_log(f"Lượt {state.player_turn}: {s_cfg['name']} → {dmg}{burn_txt}")
+            state.add_log(
+                f"Lượt {state.player_turn}: {s_cfg['name']} → {dmg}{burn_txt}"
+            )
         elif stype == "stun":
             fc = _consume_force_crit(False)
-            dmg, _ = _run_skill_hits([float(x) for x in s_cfg["hits"]], force_first_crit=fc)
-            stunned = _try_apply_cc_to_enemy(state.enemy, float(s_cfg.get("stun", 0.40)), rng) if _same_wave_active() else False
+            dmg, _ = _run_skill_hits(
+                [float(x) for x in s_cfg["hits"]], force_first_crit=fc
+            )
+            stunned = (
+                _try_apply_cc_to_enemy(state.enemy, float(s_cfg.get("stun", 0.40)), rng)
+                if _same_wave_active()
+                else False
+            )
             acted_offensively = True
             st_txt = " (Choáng!)" if stunned else ""
             state.add_log(f"Lượt {state.player_turn}: {s_cfg['name']} → {dmg}{st_txt}")
         elif stype == "debuff":
             fc = _consume_force_crit(False)
-            dmg, _ = _run_skill_hits([float(x) for x in s_cfg["hits"]], force_first_crit=fc)
+            dmg, _ = _run_skill_hits(
+                [float(x) for x in s_cfg["hits"]], force_first_crit=fc
+            )
             if _same_wave_active():
                 b_cur = state.enemy
                 turns = _debuff_turns_from_player(p, int(s_cfg.get("turns", 2)))
-                b_cur.atk_down_val = max(b_cur.atk_down_val, float(s_cfg.get("atk_down", 0.20)))
+                b_cur.atk_down_val = max(
+                    b_cur.atk_down_val, float(s_cfg.get("atk_down", 0.20))
+                )
                 b_cur.atk_down_turns = max(b_cur.atk_down_turns, turns)
-                _try_apply_slow_to_unit(b_cur, int(s_cfg.get("spd_down", 15)), turns, rng)
+                _try_apply_slow_to_unit(
+                    b_cur, int(s_cfg.get("spd_down", 15)), turns, rng
+                )
             acted_offensively = True
-            state.add_log(f"Lượt {state.player_turn}: {s_cfg['name']} → {dmg} (giảm Công & Tốc địch).")
+            state.add_log(
+                f"Lượt {state.player_turn}: {s_cfg['name']} → {dmg} (giảm Công & Tốc địch)."
+            )
         elif stype == "puppet":
             alive = [pup for pup in p.puppets if pup.cur_hp > 0]
             if alive:
                 boost = float(s_cfg.get("boost_existing_atk_pct", 0.15))
                 for pup in alive:
                     pup.atk_factor += boost
-                state.add_log(f"Lượt {state.player_turn}: {s_cfg['name']} → cường hóa Khôi Lỗi (+15% Công).")
+                state.add_log(
+                    f"Lượt {state.player_turn}: {s_cfg['name']} → cường hóa Khôi Lỗi (+15% Công)."
+                )
             else:
                 has_xao_thu = "unique_xao_thu_khoi_ti" in p.effect_codes
                 has_van_co = "unique_van_co_khoi_ti" in p.effect_codes
-                xao_thu_atk = float(gd.uniques["xao_thu_khoi_ti"]["puppet_atk_bonus"]) if has_xao_thu else 0.0
+                xao_thu_atk = (
+                    float(gd.uniques["xao_thu_khoi_ti"]["puppet_atk_bonus"])
+                    if has_xao_thu
+                    else 0.0
+                )
                 van_co_atk = (
                     _mythic_param(p, "van_co_khoi_ti", "puppet_atk_bonus", 0.0, 0.05)
                     if has_van_co
@@ -1325,20 +1562,25 @@ def execute_player_action(
                     else 0.0
                 )
                 khoi_mult = 1.0 + _engraving_pct(p, "lv_khoi_linh", 22.5)
-                pup_hp = max(1, round(p.max_hp * float(s_cfg["puppet_hp_pct"]) * khoi_mult))
+                pup_hp = max(
+                    1, round(p.max_hp * float(s_cfg["puppet_hp_pct"]) * khoi_mult)
+                )
                 p.puppets.append(
                     PuppetState(
                         name="Khôi Lỗi Phụ",
                         max_hp=pup_hp,
                         cur_hp=pup_hp,
-                        atk_factor=(float(s_cfg["puppet_atk_pct"]) + extra_atk) * khoi_mult,
+                        atk_factor=(float(s_cfg["puppet_atk_pct"]) + extra_atk)
+                        * khoi_mult,
                         share=float(s_cfg["puppet_share"]),
                         temp_turns=int(s_cfg.get("puppet_turns", 3)),
                         inherit_pen=has_xao_thu,
                         explode_mult=explode_mult,
                     )
                 )
-                state.add_log(f"Lượt {state.player_turn}: {s_cfg['name']} → dựng Khôi Lỗi Phụ ({pup_hp} SL).")
+                state.add_log(
+                    f"Lượt {state.player_turn}: {s_cfg['name']} → dựng Khôi Lỗi Phụ ({pup_hp} SL)."
+                )
 
         p.offhand_cd = int(s_cfg["cd"])
 
@@ -1356,7 +1598,9 @@ def execute_player_action(
             p.sword_boost_turns = 2
             p.sig_cd = int(sig["cd"])
             acted_offensively = True
-            state.add_log(f"Lượt {state.player_turn}: \"Kiếm Lai!\" → {dmg}{' (Bạo Kích!)' if crits else ''}")
+            state.add_log(
+                f'Lượt {state.player_turn}: "Kiếm Lai!" → {dmg}{" (Bạo Kích!)" if crits else ""}'
+            )
 
         elif p.school_id == "vo_phu":
             if p.sig_cd > 0:
@@ -1368,18 +1612,25 @@ def execute_player_action(
             dmg, _ = _run_skill_hits(hits, force_first_crit=fc)
             p.sig_cd = int(sig["cd"])
             acted_offensively = True
-            state.add_log(f"Lượt {state.player_turn}: Thần Nhân Lôi Cổ Thức ({len(hits)} quyền) → {dmg}")
+            state.add_log(
+                f"Lượt {state.player_turn}: Thần Nhân Lôi Cổ Thức ({len(hits)} quyền) → {dmg}"
+            )
 
         elif p.school_id == "phu_luc":
             if p.talisman_cd > 0:
-                raise ValueError(f"Phù Lục Bảo Hạp cần chờ {p.talisman_cd} lượt giữa hai lá phù.")
+                raise ValueError(
+                    f"Phù Lục Bảo Hạp cần chờ {p.talisman_cd} lượt giữa hai lá phù."
+                )
             t_choice = talisman
             if not t_choice:
                 for cand in ("loi", "cam", "kim"):
                     if p.talismans.get(cand, 0) > 0:
                         t_choice = cand
                         break
-            if t_choice not in ("loi", "kim", "cam") or p.talismans.get(t_choice, 0) <= 0:
+            if (
+                t_choice not in ("loi", "kim", "cam")
+                or p.talismans.get(t_choice, 0) <= 0
+            ):
                 raise ValueError("Lá phù này đã dùng hết, hãy chờ Phù Đạo vẽ lại.")
             p.talismans[t_choice] = 0
             p.talisman_cd = 2
@@ -1388,13 +1639,17 @@ def execute_player_action(
                 fc = _consume_force_crit(False)
                 dmg, crits = _run_skill_hits([2.40], pen=0.25, force_first_crit=fc)
                 acted_offensively = True
-                state.add_log(f"Lượt {state.player_turn}: Lôi Phù → {dmg}{' (Bạo Kích!)' if crits else ''}")
+                state.add_log(
+                    f"Lượt {state.player_turn}: Lôi Phù → {dmg}{' (Bạo Kích!)' if crits else ''}"
+                )
             elif t_choice == "kim":
                 sh = max(1, round(p.max_hp * 0.25))
-                p.shield = max(p.shield, sh)
+                p.shield = max(p.shield, p.shield_amount(sh))
                 p.dr_buff_val = max(p.dr_buff_val, 0.20)
                 p.dr_buff_turns = max(p.dr_buff_turns, 3)
-                state.add_log(f"Lượt {state.player_turn}: Kim Giáp Phù → khiên {sh} & −20% sát thương nhận.")
+                state.add_log(
+                    f"Lượt {state.player_turn}: Kim Giáp Phù → khiên {sh} & −20% sát thương nhận."
+                )
             elif t_choice == "cam":
                 fc = _consume_force_crit(False)
                 dmg, _ = _run_skill_hits([1.00], force_first_crit=fc)
@@ -1404,7 +1659,9 @@ def execute_player_action(
                     b_cur.spd_down_turns = max(b_cur.spd_down_turns, 3)
                     b_cur.no_heal_turns = max(b_cur.no_heal_turns, 3)
                 acted_offensively = True
-                state.add_log(f"Lượt {state.player_turn}: Sơn Thủy Cấm Chế Phù → {dmg} (giảm Tốc & cấm hồi máu).")
+                state.add_log(
+                    f"Lượt {state.player_turn}: Sơn Thủy Cấm Chế Phù → {dmg} (giảm Tốc & cấm hồi máu)."
+                )
 
         elif p.school_id == "nho_gia":
             if p.sig_cd > 0:
@@ -1417,16 +1674,20 @@ def execute_player_action(
                 b_cur.def_down_turns = max(b_cur.def_down_turns, 3)
             p.sig_cd = int(sig["cd"])
             acted_offensively = True
-            state.add_log(f"Lượt {state.player_turn}: Ngôn Xuất Pháp Tùy ('Phá') → {dmg} (−25% Thủ địch).")
+            state.add_log(
+                f"Lượt {state.player_turn}: Ngôn Xuất Pháp Tùy ('Phá') → {dmg} (−25% Thủ địch)."
+            )
 
         elif p.school_id == "binh_gia":
             if p.sig_cd > 0:
                 raise ValueError(f"Giáp Hoàn Hóa Khải còn hồi {p.sig_cd} lượt.")
             sh = max(1, round(p.max_hp * 0.30))
-            p.shield = max(p.shield, sh)
+            p.shield = max(p.shield, p.shield_amount(sh))
             p.giap_hoan_turns = 3
             p.sig_cd = int(sig["cd"])
-            state.add_log(f"Lượt {state.player_turn}: Giáp Hoàn Hóa Khải → khiên {sh}, +20% Thủ & phản đòn.")
+            state.add_log(
+                f"Lượt {state.player_turn}: Giáp Hoàn Hóa Khải → khiên {sh}, +20% Thủ & phản đòn."
+            )
 
         elif p.school_id == "mac_gia":
             if p.sig_cd > 0:
@@ -1457,7 +1718,8 @@ def execute_player_action(
                         name="Bản Mệnh Khôi Lỗi",
                         max_hp=pup_hp,
                         cur_hp=round(pup_hp * 0.50),
-                        atk_factor=(0.55 + (0.30 if has_xao_thu else 0.0) + van_co_atk) * khoi_mult,
+                        atk_factor=(0.55 + (0.30 if has_xao_thu else 0.0) + van_co_atk)
+                        * khoi_mult,
                         share=0.30,
                         fort_turns=2,
                         inherit_pen=has_xao_thu,
@@ -1470,7 +1732,9 @@ def execute_player_action(
                     lead.cur_hp = max(1, round(lead.max_hp * 0.50))
                 lead.fort_turns = 2
             p.sig_cd = int(sig["cd"])
-            state.add_log(f"Lượt {state.player_turn}: Mặc Thủ → Khôi Lỗi hóa lũy gánh 60% sát thương!")
+            state.add_log(
+                f"Lượt {state.player_turn}: Mặc Thủ → Khôi Lỗi hóa lũy gánh 60% sát thương!"
+            )
 
     elif action == "basic":
         fc = _consume_force_crit(False)
@@ -1509,7 +1773,9 @@ def execute_player_action(
 
         # Hư Vô Song Kiếm: đòn thường chém lần 2 gây (50% + 6%*r) Công
         if "unique_hu_vo_song_kiem" in p.effect_codes and _same_wave_active():
-            second_mult = _mythic_param(p, "hu_vo_song_kiem", "second_hit_mult", 0.50, 0.06)
+            second_mult = _mythic_param(
+                p, "hu_vo_song_kiem", "second_hit_mult", 0.50, 0.06
+            )
             d_hu, c_hu = calc_hit_damage(
                 p,
                 state.enemy,
@@ -1526,7 +1792,11 @@ def execute_player_action(
             total_basic += d_hu
 
         # Bá Vương Thương: >= 3 tầng Quyền Ý / Sát Khí gây thêm 40% Công
-        if "unique_ba_vuong_thuong" in p.effect_codes and p.stacks >= 3 and _same_wave_active():
+        if (
+            "unique_ba_vuong_thuong" in p.effect_codes
+            and p.stacks >= 3
+            and _same_wave_active()
+        ):
             d_bv, c_bv = calc_hit_damage(
                 p,
                 state.enemy,
@@ -1546,7 +1816,9 @@ def execute_player_action(
             p.stacks = min(5, p.stacks + 1)
 
         acted_offensively = True
-        state.add_log(f"Lượt {state.player_turn}: Đánh thường → {total_basic}{' (Bạo Kích!)' if is_c else ''}")
+        state.add_log(
+            f"Lượt {state.player_turn}: Đánh thường → {total_basic}{' (Bạo Kích!)' if is_c else ''}"
+        )
 
     else:
         raise ValueError(f"Hành động chiến đấu không hợp lệ: {action}")
@@ -1568,7 +1840,9 @@ def execute_player_action(
             attacker_is_enemy=False,
             defender_is_enemy=True,
         )
-        _apply_damage_to_enemy(state, sw_dmg, is_crit=sw_crit, allow_reflect=False, rng=rng)
+        _apply_damage_to_enemy(
+            state, sw_dmg, is_crit=sw_crit, allow_reflect=False, rng=rng
+        )
 
     # Khôi Lỗi hành động ngay sau chủ
     if p.puppets and state.status == "active":
@@ -1606,7 +1880,11 @@ def execute_player_action(
                     pup.cur_hp = 0
 
     # Khai Thiên Đao (Đỏ): cứ mỗi 5 lượt tự động chém (400% + 25%*r) Công xuyên 100% Thủ
-    if "unique_khai_thien_dao" in p.effect_codes and state.player_turn % 5 == 0 and _same_wave_active():
+    if (
+        "unique_khai_thien_dao" in p.effect_codes
+        and state.player_turn % 5 == 0
+        and _same_wave_active()
+    ):
         kt_mult = _mythic_param(p, "khai_thien_dao", "strike_mult", 4.00, 0.25)
         kt_dmg, kt_crit = calc_hit_damage(
             p,
@@ -1621,11 +1899,17 @@ def execute_player_action(
             attacker_is_enemy=False,
             defender_is_enemy=True,
         )
-        _apply_damage_to_enemy(state, kt_dmg, is_crit=kt_crit, allow_reflect=False, rng=rng)
+        _apply_damage_to_enemy(
+            state, kt_dmg, is_crit=kt_crit, allow_reflect=False, rng=rng
+        )
         state.add_log(f"Khai Thiên Nhất Kích giáng xuống → {kt_dmg}!")
 
     # Thánh Nhân Giới Xích (Đỏ): cứ mỗi 5 lượt Câm Lặng địch 1 lượt
-    if "unique_thanh_nhan_gioi_xich" in p.effect_codes and state.player_turn % 5 == 0 and _same_wave_active():
+    if (
+        "unique_thanh_nhan_gioi_xich" in p.effect_codes
+        and state.player_turn % 5 == 0
+        and _same_wave_active()
+    ):
         state.enemy.silenced_turns = max(state.enemy.silenced_turns, 1)
         state.add_log(f"Thánh Ngôn phong ấn {state.enemy.name} (Câm Lặng 1 lượt)!")
 
@@ -1637,7 +1921,9 @@ def execute_player_action(
         and state.status == "active"
     ):
         thunder_raw = max(1, round(p.max_hp * affix_value("loi_kiep", "hp_pct") / 100))
-        dealt_th = _apply_damage_to_player(state, thunder_raw, allow_reflect=False, rng=rng)
+        dealt_th = _apply_damage_to_player(
+            state, thunder_raw, allow_reflect=False, rng=rng
+        )
         state.add_log(f"Thiên Kiếp [Lôi Kiếp] giáng xuống → {dealt_th} sát thương!")
 
     if auto_advance and state.status == "active":

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
 import functools
 import json
 import random
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from pve.combat.builders import build_player_combatant
@@ -15,7 +15,6 @@ from pve.constants import RARITY_IDS, SCHOOL_IDS, STAT_CAPS
 from pve.data import DATA_DIR, get_game_data
 from pve.loot import generate_dropped_item
 from pve.stats import CharacterStats
-
 
 # =============================================================================
 # CẤU HÌNH & KIỂM TRA ĐIỀU KIỆN BÍ CẢNH TỔ ĐỘI
@@ -49,9 +48,35 @@ def list_coop_dungeons() -> list[dict[str, Any]]:
     return dungeons
 
 
+def list_all_dungeons() -> list[dict[str, Any]]:
+    return list_coop_dungeons() + [
+        get_coop_dungeon(t["id"]) for t in get_coop_config().get("resource_trials", [])
+    ]
+
+
 def get_coop_dungeon(dungeon_id: str) -> dict[str, Any]:
     """Lấy cấu hình 1 Bí Cảnh theo mã ID."""
     cfg = get_coop_config()
+    for trial in cfg.get("resource_trials", []):
+        if trial["id"] == dungeon_id:
+            template = cfg["dungeons"]["cuu_u_ma_vuc"]
+            boss = {
+                **template["boss"],
+                **{k: trial[k] for k in ("hp", "atk", "def", "level")},
+            }
+            return {
+                **template,
+                "id": dungeon_id,
+                "name": "Ải tài nguyên " + trial["tier"],
+                "min_level": trial["level"],
+                "recommended_text": f"Lv {trial['level']}+",
+                "difficulty_label": "Độ khó " + trial["tier"],
+                "recommended_cp": round(trial["level"] * 35),
+                "boss": boss,
+                "rewards": {
+                    k: trial[k] for k in ("linh_tran", "huyen_thiet", "linh_van_thach")
+                },
+            }
     d = (cfg.get("dungeons") or {}).get(str(dungeon_id))
     if not d:
         raise ValueError(f"Bí Cảnh Tổ Đội không tồn tại: {dungeon_id}")
@@ -62,12 +87,24 @@ def is_member_coop_eligible(
     level: int,
     school_id: str | None,
     cleared_floors: list[int] | set[int] | tuple[int, ...],
+    dungeon_id: str | None = None,
 ) -> tuple[bool, str | None]:
     """Kiểm tra điều kiện tham gia Bí Cảnh Tổ Đội (đã chọn Lưu Phái và Cấp >= 40 HOẶC hạ Yêu Vương Tầng >= 40)."""
     cfg = get_coop_config()
     if not school_id or str(school_id) not in SCHOOL_IDS:
-        return False, "Bạn chưa nhập môn Lưu Phái (dùng `/pve nhanvat` để chọn Lưu Phái trước)."
+        return (
+            False,
+            "Bạn chưa nhập môn Lưu Phái (dùng `/pve nhanvat` để chọn Lưu Phái trước).",
+        )
 
+    if dungeon_id:
+        required = get_coop_dungeon(dungeon_id).get("min_level")
+        if required:
+            return (
+                (True, None)
+                if level >= required
+                else (False, f"Ải này yêu cầu Cấp {required}+.")
+            )
     min_lv = int(cfg.get("unlock_min_level", 40))
     min_floor = int(cfg.get("unlock_cleared_floor", 40))
     max_cleared = max((int(f) for f in (cleared_floors or [])), default=0)
@@ -196,10 +233,18 @@ def _effective_player_atk(player: Combatant) -> float:
         stack_bonus = player.stacks * 0.03
     atk_up = player.atk_up_val if player.atk_up_turns > 0 else 0.0
     blood_bonus = 0.0
-    if "unique_huyet_ma_dao" in player.effect_codes and player.cur_hp < player.max_hp * 0.50:
+    if (
+        "unique_huyet_ma_dao" in player.effect_codes
+        and player.cur_hp < player.max_hp * 0.50
+    ):
         blood_bonus = 0.25
     atk_down = player.atk_down_val if player.atk_down_turns > 0 else 0.0
-    return max(1.0, float(player.atk) * (1.0 + atk_up + stack_bonus + blood_bonus) * (1.0 - atk_down))
+    return max(
+        1.0,
+        float(player.atk)
+        * (1.0 + atk_up + stack_bonus + blood_bonus)
+        * (1.0 - atk_down),
+    )
 
 
 def _debuff_turns_from(player: Combatant, base_turns: int) -> int:
@@ -210,7 +255,7 @@ def _debuff_turns_from(player: Combatant, base_turns: int) -> int:
 def _heal_unit(unit: Combatant, raw_amount: float) -> int:
     if raw_amount <= 0 or unit.cur_hp <= 0 or unit.no_heal_turns > 0:
         return 0
-    amt = float(raw_amount)
+    amt = float(raw_amount) * (1 + unit.mechanic_data.get("healing_pct", 0) / 100)
     if _is_burning(unit):
         amt *= 0.5
     healed = max(0, round(amt))
@@ -221,7 +266,9 @@ def _heal_unit(unit: Combatant, raw_amount: float) -> int:
     return unit.cur_hp - before
 
 
-def _apply_burn_to_boss(member: _PartyMember, boss: Combatant, atk_pct: float, base_turns: int) -> None:
+def _apply_burn_to_boss(
+    member: _PartyMember, boss: Combatant, atk_pct: float, base_turns: int
+) -> None:
     player = member.unit
     turns = _debuff_turns_from(player, base_turns)
     base_dmg = max(1, round(_effective_player_atk(player) * atk_pct))
@@ -235,7 +282,14 @@ def _apply_burn_to_boss(member: _PartyMember, boss: Combatant, atk_pct: float, b
             existing[0].damage = scaled
             existing[0].source_user_id = member.user_id
         else:
-            boss.dots.append(DotEffect(kind="burn", damage=scaled, turns=turns, source_user_id=member.user_id))
+            boss.dots.append(
+                DotEffect(
+                    kind="burn",
+                    damage=scaled,
+                    turns=turns,
+                    source_user_id=member.user_id,
+                )
+            )
         for b in boss.dots:
             if b.kind == "burn":
                 b.damage = max(b.damage, scaled)
@@ -246,11 +300,23 @@ def _apply_burn_to_boss(member: _PartyMember, boss: Combatant, atk_pct: float, b
                 existing[0].source_user_id = member.user_id
             existing[0].turns = max(existing[0].turns, turns)
         else:
-            boss.dots.append(DotEffect(kind="burn", damage=base_dmg, turns=turns, source_user_id=member.user_id))
+            boss.dots.append(
+                DotEffect(
+                    kind="burn",
+                    damage=base_dmg,
+                    turns=turns,
+                    source_user_id=member.user_id,
+                )
+            )
 
 
 def _apply_poison_to_unit(
-    target: Combatant, damage: int, turns: int, *, source_user_id: str, max_stacks: int = 3
+    target: Combatant,
+    damage: int,
+    turns: int,
+    *,
+    source_user_id: str,
+    max_stacks: int = 3,
 ) -> None:
     poisons = [d for d in target.dots if d.kind == "poison"]
     if len(poisons) >= max_stacks:
@@ -260,10 +326,24 @@ def _apply_poison_to_unit(
             oldest.damage = max(1, damage)
             oldest.source_user_id = source_user_id
     else:
-        target.dots.append(DotEffect(kind="poison", damage=max(1, damage), turns=turns, source_user_id=source_user_id))
+        target.dots.append(
+            DotEffect(
+                kind="poison",
+                damage=max(1, damage),
+                turns=turns,
+                source_user_id=source_user_id,
+            )
+        )
 
 
-def _try_apply_slow(target: Combatant, flat_spd: int, turns: int, rng: random.Random, *, chance: float = 1.0) -> bool:
+def _try_apply_slow(
+    target: Combatant,
+    flat_spd: int,
+    turns: int,
+    rng: random.Random,
+    *,
+    chance: float = 1.0,
+) -> bool:
     if target.cc_immune_turns > 0 or chance <= 0:
         return False
     eff = chance * (1.0 - min(0.95, target.ten))
@@ -286,7 +366,9 @@ def _try_apply_cc_to_boss(boss: Combatant, chance: float, rng: random.Random) ->
     return False
 
 
-def _try_apply_cc_to_member(member: _PartyMember, chance: float, rng: random.Random, *, freeze: bool = False) -> bool:
+def _try_apply_cc_to_member(
+    member: _PartyMember, chance: float, rng: random.Random, *, freeze: bool = False
+) -> bool:
     p = member.unit
     if p.cc_immune_turns > 0 or chance <= 0:
         return False
@@ -343,7 +425,9 @@ def _has_active_tank_taunt(alive: list[_PartyMember]) -> bool:
     return False
 
 
-def _pick_weighted_target(alive: list[_PartyMember], rng: random.Random) -> _PartyMember:
+def _pick_weighted_target(
+    alive: list[_PartyMember], rng: random.Random
+) -> _PartyMember:
     weights = [_aggro_weight(m) for m in alive]
     total = sum(weights)
     pick = rng.uniform(0.0, total)
@@ -355,7 +439,9 @@ def _pick_weighted_target(alive: list[_PartyMember], rng: random.Random) -> _Par
     return alive[-1]
 
 
-def _pick_cleave_targets(alive: list[_PartyMember], count: int, rng: random.Random) -> list[_PartyMember]:
+def _pick_cleave_targets(
+    alive: list[_PartyMember], count: int, rng: random.Random
+) -> list[_PartyMember]:
     if len(alive) <= count:
         return list(alive)
     primary = _pick_weighted_target(alive, rng)
@@ -409,7 +495,7 @@ def _grant_party_barrier(
         if ally.user_id == caster.user_id:
             continue
         before = ally.unit.shield
-        ally.unit.shield = max(ally.unit.shield, ally_sh)
+        ally.unit.shield = max(ally.unit.shield, ally.unit.shield_amount(ally_sh))
         added = max(0, ally.unit.shield - before)
         total_granted += added
     caster.damage_mitigated += total_granted
@@ -424,7 +510,9 @@ def _grant_party_barrier(
 class _CoopBattleRunner:
     """Điều phối 1 trận Bí Cảnh Tổ Đội 2–4 người chống 1 Boss 3-Phase trên thanh 1000 điểm."""
 
-    def __init__(self, dungeon_id: str, party_members: list[dict[str, Any]], rng: random.Random):
+    def __init__(
+        self, dungeon_id: str, party_members: list[dict[str, Any]], rng: random.Random
+    ):
         self.cfg = get_coop_config()
         self.dungeon = get_coop_dungeon(dungeon_id)
         self.rng = rng
@@ -446,14 +534,18 @@ class _CoopBattleRunner:
             name = str(entry.get("name") or f"Tu Sĩ {uid[:6]}")
             unit = build_player_combatant(stats, name=name, potions=2)
             # Đảm bảo copy engraving/refine nếu CharacterStats đã có nhưng build_player_combatant bản cũ chưa copy
-            if not getattr(unit, "engraving_codes", None) and getattr(stats, "engraving_codes", None):
+            if not getattr(unit, "engraving_codes", None) and getattr(
+                stats, "engraving_codes", None
+            ):
                 unit.engraving_codes = list(stats.engraving_codes)
                 unit.engraving_vals = dict(getattr(stats, "engraving_vals", {}) or {})
                 # Kích hoạt hiệu ứng Linh Văn đầu trận nếu chưa áp dụng
                 if "lv_khai_thuan" in unit.engraving_codes:
                     sh_v = float(unit.engraving_vals.get("lv_khai_thuan", 0.0)) / 100.0
                     if sh_v > 0:
-                        unit.shield = max(unit.shield, round(unit.max_hp * sh_v))
+                        unit.shield = max(
+                            unit.shield, unit.shield_amount(round(unit.max_hp * sh_v))
+                        )
                 if "lv_toc_hanh" in unit.engraving_codes:
                     g_v = round(float(unit.engraving_vals.get("lv_toc_hanh", 0.0)))
                     if g_v > 0:
@@ -465,16 +557,32 @@ class _CoopBattleRunner:
                             pup.max_hp = max(1, round(pup.max_hp * (1.0 + kl)))
                             pup.cur_hp = pup.max_hp
                             pup.atk_factor = round(pup.atk_factor * (1.0 + kl), 4)
-            if not getattr(unit, "refine_map", None) and getattr(stats, "refine_map", None):
+            if not getattr(unit, "refine_map", None) and getattr(
+                stats, "refine_map", None
+            ):
                 unit.refine_map = dict(stats.refine_map)
 
-            rc, rl = classify_member_role(stats.school_id, stats.offhand_id, stats.two_handed)
-            self.party.append(_PartyMember(user_id=uid, name=name, unit=unit, role_code=rc, role_label=rl))
+            rc, rl = classify_member_role(
+                stats.school_id, stats.offhand_id, stats.two_handed
+            )
+            self.party.append(
+                _PartyMember(
+                    user_id=uid, name=name, unit=unit, role_code=rc, role_label=rl
+                )
+            )
 
         # Khởi tạo Boss co giãn HP & ATK nhẹ theo quy mô tổ đội (HP: 2 -> x0.75, 3 -> x1.00, 4 -> x1.25)
         bcfg = self.dungeon["boss"]
-        hp_mult_map = self.cfg.get("party_size_hp_mult") or {"2": 0.75, "3": 1.0, "4": 1.25}
-        atk_mult_map = self.cfg.get("party_size_atk_mult") or {"2": 0.84, "3": 1.0, "4": 1.08}
+        hp_mult_map = self.cfg.get("party_size_hp_mult") or {
+            "2": 0.75,
+            "3": 1.0,
+            "4": 1.25,
+        }
+        atk_mult_map = self.cfg.get("party_size_atk_mult") or {
+            "2": 0.84,
+            "3": 1.0,
+            "4": 1.08,
+        }
         self.party_hp_mult = float(hp_mult_map.get(str(len(self.party)), 1.0))
         self.party_atk_mult = float(atk_mult_map.get(str(len(self.party)), 1.0))
         boss_hp = max(1, round(int(bcfg["hp"]) * self.party_hp_mult))
@@ -486,7 +594,9 @@ class _CoopBattleRunner:
 
         init_def = self.boss_base_def
         if self.mech_code == "hon_don_co_than":
-            init_def = round(self.boss_base_def * float(self.phases_cfg[0].get("def_mult", 2.20)))
+            init_def = round(
+                self.boss_base_def * float(self.phases_cfg[0].get("def_mult", 2.20))
+            )
 
         self.boss = Combatant(
             name=str(bcfg["name"]),
@@ -581,7 +691,9 @@ class _CoopBattleRunner:
 
         if self.mech_code == "cuu_u_ma_chu":
             if phase_num == 2:
-                sh_val = max(1, round(self.boss.max_hp * float(pcfg.get("shield_hp_pct", 0.18))))
+                sh_val = max(
+                    1, round(self.boss.max_hp * float(pcfg.get("shield_hp_pct", 0.18)))
+                )
                 self.boss.shield = max(self.boss.shield, sh_val)
                 self.shield_active = True
                 self.shield_timer = int(pcfg.get("shield_timer_actions", 3))
@@ -648,10 +760,20 @@ class _CoopBattleRunner:
                 if "unique_thach_tam_dao_bao" in p.effect_codes:
                     p.revive_used = True
                     p.cur_hp = 1
-                    self._log_event(f"**{member.name}** kích hoạt Áo Thạch Tâm, giữ lại 1 SL!", highlight=True)
+                    self._log_event(
+                        f"**{member.name}** kích hoạt Áo Thạch Tâm, giữ lại 1 SL!",
+                        highlight=True,
+                    )
                     return False
+            if p.companion_revive():
+                self._log_event(
+                    f"{member.name} hồi sinh với 1 Sinh Lực.", highlight=True
+                )
+                return False
             p.cur_hp = 0
-            self._log_event(f"**{member.name}** đã gục ngã trong chiến trận!", highlight=True)
+            self._log_event(
+                f"**{member.name}** đã gục ngã trong chiến trận!", highlight=True
+            )
             if not self._alive():
                 self.status = "lost"
             return True
@@ -663,7 +785,9 @@ class _CoopBattleRunner:
         ):
             p.time_ring_used = True
             p.gauge += 1000
-            self._log_event(f"**{member.name}** kích hoạt Nhẫn Thời Không, nhận ngay lượt hành động thêm!")
+            self._log_event(
+                f"**{member.name}** kích hoạt Nhẫn Thời Không, nhận ngay lượt hành động thêm!"
+            )
         return False
 
     def _apply_damage_to_member(
@@ -701,8 +825,12 @@ class _CoopBattleRunner:
                     lead.cur_hp = 0
                     self._log_event(f"{lead.name} của {member.name} đã vỡ khi hộ chủ!")
                     if lead.explode_mult > 0 and self.boss.cur_hp > 0:
-                        exp_dmg, _ = self._calc_member_hit(member, lead.explode_mult, allow_crit=False)
-                        self._apply_damage_to_boss(member, exp_dmg, allow_lifesteal=False, allow_reflect=False)
+                        exp_dmg, _ = self._calc_member_hit(
+                            member, lead.explode_mult, allow_crit=False
+                        )
+                        self._apply_damage_to_boss(
+                            member, exp_dmg, allow_lifesteal=False, allow_reflect=False
+                        )
 
         rem = round(dmg)
         had_shield = p.shield > 0
@@ -715,11 +843,19 @@ class _CoopBattleRunner:
             if had_shield and p.shield <= 0:
                 burst_base = p.shield_absorbed
                 p.shield_absorbed = 0
-                if "unique_tran_quoc_than_thuan" in p.effect_codes and burst_base > 0 and self.boss.cur_hp > 0:
+                if (
+                    "unique_tran_quoc_than_thuan" in p.effect_codes
+                    and burst_base > 0
+                    and self.boss.cur_hp > 0
+                ):
                     r = _refine_lvl(p, "tran_quoc_than_thuan")
                     burst = max(1, round(burst_base * (1.0 + 0.12 * r)))
-                    self._apply_damage_to_boss(member, burst, allow_lifesteal=False, allow_reflect=False)
-                    self._log_event(f"Trấn Quốc Thần Thuẫn của {member.name} phát nổ gây {burst:,} sát thương!")
+                    self._apply_damage_to_boss(
+                        member, burst, allow_lifesteal=False, allow_reflect=False
+                    )
+                    self._log_event(
+                        f"Trấn Quốc Thần Thuẫn của {member.name} phát nổ gây {burst:,} sát thương!"
+                    )
 
         if allow_reflect and self.boss.cur_hp > 0:
             ref_pct = 0.0
@@ -735,14 +871,20 @@ class _CoopBattleRunner:
                     ref_pct += pt / 100.0
             if ref_pct > 0:
                 ref_dmg = max(1, round(raw_dmg * ref_pct))
-                self._apply_damage_to_boss(member, ref_dmg, allow_lifesteal=False, allow_reflect=False)
+                self._apply_damage_to_boss(
+                    member, ref_dmg, allow_lifesteal=False, allow_reflect=False
+                )
 
         if allow_reflect:
             if p.school_id == "binh_gia":
                 p.stacks = min(5, p.stacks + 1)
-            if "set_thach_khoi_4" in p.effect_codes and p.set_thach_khoi_cd <= 0 and self.rng.random() < 0.20:
+            if (
+                "set_thach_khoi_4" in p.effect_codes
+                and p.set_thach_khoi_cd <= 0
+                and self.rng.random() < 0.20
+            ):
                 sh = max(1, round(p.max_hp * 0.08))
-                p.shield = max(p.shield, sh)
+                p.shield = max(p.shield, p.shield_amount(sh))
                 p.set_thach_khoi_cd = 3
 
         member.damage_mitigated += mitigated
@@ -759,6 +901,7 @@ class _CoopBattleRunner:
         *,
         extra_pen: float = 0.0,
         force_crit: bool = False,
+        dragon: bool = False,
         allow_crit: bool = True,
         is_skill: bool = False,
         is_basic: bool = False,
@@ -770,6 +913,7 @@ class _CoopBattleRunner:
             self.rng,
             extra_pen=extra_pen,
             force_crit=force_crit,
+            dragon=dragon,
             allow_crit=allow_crit,
             is_skill=is_skill,
             is_basic=is_basic,
@@ -791,7 +935,9 @@ class _CoopBattleRunner:
             p2 = self.phases_cfg[1]
             b.stunned = True
             b.def_down_val = max(b.def_down_val, float(p2.get("break_def_down", 0.15)))
-            b.def_down_turns = max(b.def_down_turns, int(p2.get("break_def_down_turns", 2)))
+            b.def_down_turns = max(
+                b.def_down_turns, int(p2.get("break_def_down_turns", 2))
+            )
             self._log_event(
                 f"**{source}** phá tan **Ma Thuẫn**! {b.name} bị Choáng 1 vòng & −15% Thủ!",
                 highlight=True,
@@ -815,6 +961,15 @@ class _CoopBattleRunner:
 
         rem = self._absorb_boss_shield(actual, member.name)
         b.cur_hp = max(0, b.cur_hp - rem)
+        if is_crit:
+            p.companion_crit()
+        if (
+            rem > 0
+            and "divine_skull_indulgence" in p.effect_codes
+            and 0 < b.cur_hp < b.max_hp * 0.05
+        ):
+            actual += b.cur_hp
+            b.cur_hp = 0
         member.damage_dealt += actual
 
         # Hấp Huyết của thành viên
@@ -839,7 +994,9 @@ class _CoopBattleRunner:
                 p.talisman_cd = max(0, p.talisman_cd - 1)
             if "set_doc_giao_4" in p.effect_codes:
                 p_dmg = max(1, round(_effective_player_atk(p) * 0.10))
-                _apply_poison_to_unit(b, p_dmg, _debuff_turns_from(p, 3), source_user_id=member.user_id)
+                _apply_poison_to_unit(
+                    b, p_dmg, _debuff_turns_from(p, 3), source_user_id=member.user_id
+                )
             cl = _engraving_val(p, "lv_cam_lieu")
             if cl > 0 and self.rng.random() < (cl / 100.0):
                 b.no_heal_turns = max(b.no_heal_turns, 1)
@@ -850,7 +1007,9 @@ class _CoopBattleRunner:
         # Phản sát thương của Hỗn Độn Cổ Thần Phase 2
         if allow_reflect and b.reflect_turns > 0 and b.reflect_val > 0 and member.alive:
             ref_dmg = max(1, round(actual * b.reflect_val))
-            self._apply_damage_to_member(member, ref_dmg, allow_reflect=False, bypass_guard=True)
+            self._apply_damage_to_member(
+                member, ref_dmg, allow_reflect=False, bypass_guard=True
+            )
 
         if b.cur_hp <= 0:
             self.status = "won"
@@ -950,10 +1109,16 @@ class _CoopBattleRunner:
         b = self.boss
         alive = self._alive()
 
-        off_cfg = self.gd.offhands.get(p.offhand_id) if (p.offhand_id and not p.two_handed) else None
+        off_cfg = (
+            self.gd.offhands.get(p.offhand_id)
+            if (p.offhand_id and not p.two_handed)
+            else None
+        )
         off_type = str(off_cfg["skill"]["type"]) if off_cfg else None
         off_ready = off_cfg is not None and p.offhand_cd == 0
-        w_ready = bool(p.weapon_id and p.weapon_id in self.gd.weapons and p.weapon_cd == 0)
+        w_ready = bool(
+            p.weapon_id and p.weapon_id in self.gd.weapons and p.weapon_cd == 0
+        )
 
         hp_ratio = p.cur_hp / max(1, p.max_hp)
         any_frozen = any(a.unit.frozen or a.unit.stunned for a in alive)
@@ -964,39 +1129,82 @@ class _CoopBattleRunner:
         urgent_dps = self.shield_active or (self.doom_timer is not None)
 
         # 1. Như Ý: ưu tiên tuyệt đối giải Đóng Băng cho đồng đội hoặc tẩy Bỏng toàn đội
-        if off_ready and off_type == "cleanse":
-            if any_frozen or burning_count >= 2 or (debuffed_count >= 2) or (hp_ratio < 0.65 and _has_debuffs_to_cleanse(p)):
-                return "offhand_skill", None
+        if (
+            off_ready
+            and off_type == "cleanse"
+            and (
+                any_frozen
+                or burning_count >= 2
+                or (debuffed_count >= 2)
+                or (hp_ratio < 0.65 and _has_debuffs_to_cleanse(p))
+            )
+        ):
+            return "offhand_skill", None
 
         # 2. Hồi Huyết Đan cứu nguy bản thân
         if p.potions_left > 0 and p.no_heal_turns == 0 and hp_ratio < 0.42:
             return "potion", None
 
         # 3. Dưỡng Kiếm Hồ Lô: hồi bản thân + đồng đội thấp máu nhất
-        if off_ready and off_type == "heal":
-            if (hp_ratio < 0.70 or lowest_ratio < 0.58) and (p.no_heal_turns == 0 or lowest_ally.unit.no_heal_turns == 0):
-                return "offhand_skill", None
+        if (
+            off_ready
+            and off_type == "heal"
+            and (hp_ratio < 0.70 or lowest_ratio < 0.58)
+            and (p.no_heal_turns == 0 or lowest_ally.unit.no_heal_turns == 0)
+        ):
+            return "offhand_skill", None
 
         # 4. Khiên nhóm & Đỡ đòn (Binh Gia Giáp Hoàn, Hộ Thuẫn, Phù Lục Kim Giáp Phù)
-        if p.school_id == "binh_gia" and p.sig_cd == 0:
-            if p.giap_hoan_turns == 0 and (self.current_phase >= 2 or hp_ratio < 0.85 or lowest_ratio < 0.72 or member.turns_taken == 1):
-                return "signature", None
+        if (
+            p.school_id == "binh_gia"
+            and p.sig_cd == 0
+            and p.giap_hoan_turns == 0
+            and (
+                self.current_phase >= 2
+                or hp_ratio < 0.85
+                or lowest_ratio < 0.72
+                or member.turns_taken == 1
+            )
+        ):
+            return "signature", None
 
-        if off_ready and off_type == "shield":
-            if p.shield <= 0 and (self.current_phase >= 2 or lowest_ratio < 0.75 or hp_ratio < 0.75):
-                return "offhand_skill", None
+        if (
+            off_ready
+            and off_type == "shield"
+            and p.shield <= 0
+            and (self.current_phase >= 2 or lowest_ratio < 0.75 or hp_ratio < 0.75)
+        ):
+            return "offhand_skill", None
 
         # 5. Nho Gia: giữ -25% Thủ cho cả tổ đội mọi lúc!
-        if p.school_id == "nho_gia" and p.sig_cd == 0:
-            if b.def_down_turns <= 1 or urgent_dps or self.mech_code == "hon_don_co_than":
-                return "signature", None
+        if (
+            p.school_id == "nho_gia"
+            and p.sig_cd == 0
+            and (
+                b.def_down_turns <= 1
+                or urgent_dps
+                or self.mech_code == "hon_don_co_than"
+            )
+        ):
+            return "signature", None
 
         # 6. Phù Lục Sư: chọn lá phù theo bối cảnh tổ đội
         if p.school_id == "phu_luc" and p.talisman_cd == 0:
-            if self.mech_code == "cuu_u_ma_chu" and self.current_phase == 3 and p.talismans.get("cam", 0) > 0 and b.no_heal_turns == 0:
+            if (
+                self.mech_code == "cuu_u_ma_chu"
+                and self.current_phase == 3
+                and p.talismans.get("cam", 0) > 0
+                and b.no_heal_turns == 0
+            ):
                 return "signature", "cam"
-            low_allies = sum(1 for a in alive if (a.unit.cur_hp / max(1, a.unit.max_hp)) < 0.68)
-            if p.talismans.get("kim", 0) > 0 and (low_allies >= 2 or hp_ratio < 0.55) and not urgent_dps:
+            low_allies = sum(
+                1 for a in alive if (a.unit.cur_hp / max(1, a.unit.max_hp)) < 0.68
+            )
+            if (
+                p.talismans.get("kim", 0) > 0
+                and (low_allies >= 2 or hp_ratio < 0.55)
+                and not urgent_dps
+            ):
                 return "signature", "kim"
             if p.talismans.get("loi", 0) > 0:
                 return "signature", "loi"
@@ -1008,8 +1216,17 @@ class _CoopBattleRunner:
         # 7. Mặc Gia: giữ Bản Mệnh Khôi Lỗi hóa lũy gánh đòn
         if p.school_id == "mac_gia" and p.sig_cd == 0:
             lead_dead = (not p.puppets) or p.puppets[0].cur_hp <= 0
-            lead_low = bool(p.puppets and p.puppets[0].cur_hp < p.puppets[0].max_hp * 0.55)
-            if lead_dead or lead_low or (self.current_phase >= 2 and (not p.puppets or p.puppets[0].fort_turns == 0)):
+            lead_low = bool(
+                p.puppets and p.puppets[0].cur_hp < p.puppets[0].max_hp * 0.55
+            )
+            if (
+                lead_dead
+                or lead_low
+                or (
+                    self.current_phase >= 2
+                    and (not p.puppets or p.puppets[0].fort_turns == 0)
+                )
+            ):
                 return "signature", None
 
         # 8. Nhiếp Hồn Linh: giảm Công & Tốc Boss cho toàn đội
@@ -1017,19 +1234,33 @@ class _CoopBattleRunner:
             return "offhand_skill", None
 
         # 9. Nếu Boss đang phản 15% sát thương mà máu bản thân quá thấp -> Thủ Thế tránh tự sát
-        if b.reflect_turns > 0 and b.reflect_val > 0 and hp_ratio < 0.22 and p.shield <= 0 and not urgent_dps:
+        if (
+            b.reflect_turns > 0
+            and b.reflect_val > 0
+            and hp_ratio < 0.22
+            and p.shield <= 0
+            and not urgent_dps
+        ):
             return "guard", None
 
         # 10. Kỹ năng dồn sát thương: Kiếm Lai!, Thần Nhân Lôi Cổ Thức, Binh Khí Kỹ, Phụ Khí công
         if p.school_id == "kiem_tu" and p.sig_cd == 0:
             return "signature", None
-        if p.school_id == "vo_phu" and p.sig_cd == 0 and (p.stacks >= 3 or urgent_dps or member.turns_taken >= 4):
+        if (
+            p.school_id == "vo_phu"
+            and p.sig_cd == 0
+            and (p.stacks >= 3 or urgent_dps or member.turns_taken >= 4)
+        ):
             return "signature", None
         if w_ready:
             return "weapon_skill", None
         if off_ready and off_type in ("dmg", "stun", "puppet"):
             return "offhand_skill", None
-        if off_ready and off_type == "reflect" and (member.role_code == "tank" or hp_ratio < 0.70):
+        if (
+            off_ready
+            and off_type == "reflect"
+            and (member.role_code == "tank" or hp_ratio < 0.70)
+        ):
             return "offhand_skill", None
         if p.school_id == "vo_phu" and p.sig_cd == 0:
             return "signature", None
@@ -1048,7 +1279,11 @@ class _CoopBattleRunner:
         action, talisman = self._choose_member_action(member)
 
         def _consume_force_crit(default_flag: bool = False) -> bool:
-            fc = default_flag or (p.first_attack and p.school_id == "kiem_tu") or p.guaranteed_crit_next
+            fc = (
+                default_flag
+                or (p.first_attack and p.school_id == "kiem_tu")
+                or p.guaranteed_crit_next
+            )
             p.guaranteed_crit_next = False
             return fc
 
@@ -1066,7 +1301,14 @@ class _CoopBattleRunner:
                     break
                 fc = (idx == 0 and force_first_crit) or (idx == 4 and fifth_true_shot)
                 h_pen = max(pen, 0.50) if (idx == 4 and fifth_true_shot) else pen
-                dmg, is_c = self._calc_member_hit(member, mult, extra_pen=h_pen, force_crit=fc, is_skill=True)
+                dmg, is_c = self._calc_member_hit(
+                    member,
+                    mult,
+                    extra_pen=h_pen,
+                    force_crit=fc,
+                    dragon=p.dragon_opener(action),
+                    is_skill=True,
+                )
                 self._apply_damage_to_boss(member, dmg, is_crit=is_c)
                 total_dmg += dmg
                 if is_c:
@@ -1087,13 +1329,17 @@ class _CoopBattleRunner:
             p.guarding = True
             healed = _heal_unit(p, p.max_hp * 0.05)
             member.healing_done += healed
-            self._log_event(f"{member.name} vào Thủ Thế (−50% sát thương, hút khiêu khích).")
+            self._log_event(
+                f"{member.name} vào Thủ Thế (−50% sát thương, hút khiêu khích)."
+            )
 
-        elif action == "weapon_skill":
+        elif action == "weapon_skill" and p.weapon_id is not None:
             w_cfg = self.gd.weapons[p.weapon_id]
             s_cfg = w_cfg["skill"]
             fc = _consume_force_crit(False)
-            fifth_shot = ("unique_thien_co_no" in p.effect_codes) and (p.weapon_id == "co_quan_no")
+            fifth_shot = ("unique_thien_co_no" in p.effect_codes) and (
+                p.weapon_id == "co_quan_no"
+            )
             dmg, crits = _run_skill_hits(
                 [float(x) for x in s_cfg["hits"]],
                 pen=float(s_cfg.get("pen", 0.0)),
@@ -1112,12 +1358,22 @@ class _CoopBattleRunner:
             if s_cfg.get("heal_dmg_pct") and member.alive:
                 member.healing_done += _heal_unit(p, dmg * float(s_cfg["heal_dmg_pct"]))
             if s_cfg.get("heal_hp_pct") and member.alive:
-                member.healing_done += _heal_unit(p, p.max_hp * float(s_cfg["heal_hp_pct"]))
+                member.healing_done += _heal_unit(
+                    p, p.max_hp * float(s_cfg["heal_hp_pct"])
+                )
             if s_cfg.get("atk_down"):
                 b.atk_down_val = max(b.atk_down_val, float(s_cfg["atk_down"]))
-                b.atk_down_turns = max(b.atk_down_turns, _debuff_turns_from(p, int(s_cfg.get("atk_down_turns", 2))))
+                b.atk_down_turns = max(
+                    b.atk_down_turns,
+                    _debuff_turns_from(p, int(s_cfg.get("atk_down_turns", 2))),
+                )
             if s_cfg.get("spd_down"):
-                _try_apply_slow(b, int(s_cfg["spd_down"]), _debuff_turns_from(p, int(s_cfg.get("spd_down_turns", 2))), self.rng)
+                _try_apply_slow(
+                    b,
+                    int(s_cfg["spd_down"]),
+                    _debuff_turns_from(p, int(s_cfg.get("spd_down_turns", 2))),
+                    self.rng,
+                )
             if s_cfg.get("cleanse_one"):
                 if p.dots:
                     p.dots.pop(0)
@@ -1127,24 +1383,34 @@ class _CoopBattleRunner:
                 elif p.atk_down_turns > 0:
                     p.atk_down_turns = 0
             if s_cfg.get("stun"):
-                st_ch = 1.0 if ("unique_loi_am_song_chuy" in p.effect_codes and b.shield > 0) else float(s_cfg["stun"])
+                st_ch = (
+                    1.0
+                    if ("unique_loi_am_song_chuy" in p.effect_codes and b.shield > 0)
+                    else float(s_cfg["stun"])
+                )
                 _try_apply_cc_to_boss(b, st_ch, self.rng)
             if s_cfg.get("gauge_pull"):
                 b.gauge = max(0, b.gauge - int(s_cfg["gauge_pull"]))
 
-            cd_val = int(s_cfg["cd"]) - (1 if p.two_handed else 0) - (1 if "unique_tinh_ha_phu_but" in p.effect_codes else 0)
+            cd_val = (
+                int(s_cfg["cd"])
+                - (1 if p.two_handed else 0)
+                - (1 if "unique_tinh_ha_phu_but" in p.effect_codes else 0)
+            )
             p.weapon_cd = max(1, cd_val)
             acted_offensively = True
-            self._log_event(f"{member.name} tung {s_cfg['name']} → {dmg:,}{' (Bạo Kích!)' if crits else ''}")
+            self._log_event(
+                f"{member.name} tung {s_cfg['name']} → {dmg:,}{' (Bạo Kích!)' if crits else ''}"
+            )
 
-        elif action == "offhand_skill":
+        elif action == "offhand_skill" and p.offhand_id is not None:
             o_cfg = self.gd.offhands[p.offhand_id]
             s_cfg = o_cfg["skill"]
             stype = str(s_cfg["type"])
 
             if stype == "shield":
                 sh = max(1, round(p.max_hp * float(s_cfg["shield_hp_pct"])))
-                p.shield = max(p.shield, sh)
+                p.shield = max(p.shield, p.shield_amount(sh))
                 ally_sh = _grant_party_barrier(member, alive, sh, 0.50)
                 self._log_event(
                     f"{member.name} dùng **{s_cfg['name']}** → khiên {sh:,} cho bản thân & lá chắn nhóm {ally_sh:,} cho đồng đội!"
@@ -1158,15 +1424,21 @@ class _CoopBattleRunner:
                 others = [a for a in alive if a.user_id != member.user_id]
                 ally_note = ""
                 if others:
-                    lowest = min(others, key=lambda a: a.unit.cur_hp / max(1, a.unit.max_hp))
+                    lowest = min(
+                        others, key=lambda a: a.unit.cur_hp / max(1, a.unit.max_hp)
+                    )
                     ally_healed = _heal_unit(lowest.unit, base_heal * 0.50)
                     member.healing_done += ally_healed
                     ally_note = f" & chia rượu hồi {ally_healed:,} SL cho {lowest.name}"
-                self._log_event(f"{member.name} dùng **{s_cfg['name']}** → hồi {self_healed:,} SL{ally_note}!")
+                self._log_event(
+                    f"{member.name} dùng **{s_cfg['name']}** → hồi {self_healed:,} SL{ally_note}!"
+                )
             elif stype == "reflect":
                 p.reflect_val = max(p.reflect_val, float(s_cfg["reflect_pct"]))
                 p.reflect_turns = max(p.reflect_turns, int(s_cfg["reflect_turns"]))
-                self._log_event(f"{member.name} bật {s_cfg['name']} (phản 50% sát thương 2 lượt).")
+                self._log_event(
+                    f"{member.name} bật {s_cfg['name']} (phản 50% sát thương 2 lượt)."
+                )
             elif stype == "cleanse":
                 cc_imm = int(s_cfg.get("cc_immune_turns", 2))
                 freed_names: list[str] = []
@@ -1191,25 +1463,40 @@ class _CoopBattleRunner:
                     )
             elif stype == "dmg":
                 fc = _consume_force_crit(False)
-                dmg, _ = _run_skill_hits([float(x) for x in s_cfg["hits"]], force_first_crit=fc)
-                _apply_burn_to_boss(member, b, float(s_cfg.get("burn_atk_pct", 0.15)), int(s_cfg.get("burn_turns", 2)))
+                dmg, _ = _run_skill_hits(
+                    [float(x) for x in s_cfg["hits"]], force_first_crit=fc
+                )
+                _apply_burn_to_boss(
+                    member,
+                    b,
+                    float(s_cfg.get("burn_atk_pct", 0.15)),
+                    int(s_cfg.get("burn_turns", 2)),
+                )
                 acted_offensively = True
                 self._log_event(f"{member.name} dùng {s_cfg['name']} → {dmg:,} + Bỏng.")
             elif stype == "stun":
                 fc = _consume_force_crit(False)
-                dmg, _ = _run_skill_hits([float(x) for x in s_cfg["hits"]], force_first_crit=fc)
+                dmg, _ = _run_skill_hits(
+                    [float(x) for x in s_cfg["hits"]], force_first_crit=fc
+                )
                 st = _try_apply_cc_to_boss(b, float(s_cfg.get("stun", 0.40)), self.rng)
                 acted_offensively = True
-                self._log_event(f"{member.name} dùng {s_cfg['name']} → {dmg:,}{' (Choáng!)' if st else ''}")
+                self._log_event(
+                    f"{member.name} dùng {s_cfg['name']} → {dmg:,}{' (Choáng!)' if st else ''}"
+                )
             elif stype == "debuff":
                 fc = _consume_force_crit(False)
-                dmg, _ = _run_skill_hits([float(x) for x in s_cfg["hits"]], force_first_crit=fc)
+                dmg, _ = _run_skill_hits(
+                    [float(x) for x in s_cfg["hits"]], force_first_crit=fc
+                )
                 turns = _debuff_turns_from(p, int(s_cfg.get("turns", 2)))
                 b.atk_down_val = max(b.atk_down_val, float(s_cfg.get("atk_down", 0.20)))
                 b.atk_down_turns = max(b.atk_down_turns, turns)
                 _try_apply_slow(b, int(s_cfg.get("spd_down", 15)), turns, self.rng)
                 acted_offensively = True
-                self._log_event(f"{member.name} rung **{s_cfg['name']}** → {dmg:,} (giảm 20% Công & 15 Tốc Boss cho cả đội!).")
+                self._log_event(
+                    f"{member.name} rung **{s_cfg['name']}** → {dmg:,} (giảm 20% Công & 15 Tốc Boss cho cả đội!)."
+                )
             elif stype == "puppet":
                 alive_pups = [pup for pup in p.puppets if pup.cur_hp > 0]
                 if alive_pups:
@@ -1222,22 +1509,27 @@ class _CoopBattleRunner:
                     has_vc = "unique_van_co_khoi_ti" in p.effect_codes
                     vc_r = _refine_lvl(p, "van_co_khoi_ti") if has_vc else 0
                     extra_atk = (
-                        (float(self.gd.uniques["xao_thu_khoi_ti"]["puppet_atk_bonus"]) if has_xao else 0.0)
-                        + (0.05 * vc_r if has_vc else 0.0)
-                    )
+                        float(self.gd.uniques["xao_thu_khoi_ti"]["puppet_atk_bonus"])
+                        if has_xao
+                        else 0.0
+                    ) + (0.05 * vc_r if has_vc else 0.0)
                     exp_mult = (
-                        float(self.gd.uniques["van_co_khoi_ti"]["explode_mult"]) + 0.25 * vc_r
+                        float(self.gd.uniques["van_co_khoi_ti"]["explode_mult"])
+                        + 0.25 * vc_r
                         if has_vc
                         else 0.0
                     )
                     kl = _engraving_val(p, "lv_khoi_linh") / 100.0
-                    pup_hp = max(1, round(p.max_hp * float(s_cfg["puppet_hp_pct"]) * (1.0 + kl)))
+                    pup_hp = max(
+                        1, round(p.max_hp * float(s_cfg["puppet_hp_pct"]) * (1.0 + kl))
+                    )
                     p.puppets.append(
                         PuppetState(
                             name="Khôi Lỗi Phụ",
                             max_hp=pup_hp,
                             cur_hp=pup_hp,
-                            atk_factor=(float(s_cfg["puppet_atk_pct"]) + extra_atk) * (1.0 + kl),
+                            atk_factor=(float(s_cfg["puppet_atk_pct"]) + extra_atk)
+                            * (1.0 + kl),
                             share=float(s_cfg["puppet_share"]),
                             temp_turns=int(s_cfg.get("puppet_turns", 3)),
                             inherit_pen=has_xao,
@@ -1248,7 +1540,7 @@ class _CoopBattleRunner:
 
             p.offhand_cd = int(s_cfg["cd"])
 
-        elif action == "signature":
+        elif action == "signature" and p.school_id is not None:
             sch_cfg = self.gd.schools[p.school_id]
             sig = sch_cfg["signature"]
             if p.school_id == "kiem_tu":
@@ -1258,7 +1550,7 @@ class _CoopBattleRunner:
                 p.sig_cd = int(sig["cd"])
                 acted_offensively = True
                 self._log_event(
-                    f"**{member.name}** xuất khiếu **\"Kiếm Lai!\"** → {dmg:,}{' (Bạo Kích!)' if crits else ''}",
+                    f'**{member.name}** xuất khiếu **"Kiếm Lai!"** → {dmg:,}{" (Bạo Kích!)" if crits else ""}',
                     highlight=(dmg >= round(self.boss.max_hp * 0.06)),
                 )
             elif p.school_id == "vo_phu":
@@ -1269,7 +1561,9 @@ class _CoopBattleRunner:
                 acted_offensively = True
                 self._log_event(
                     f"**{member.name}** tung **Thần Nhân Lôi Cổ Thức ({len(hits)} quyền)** → {dmg:,}{' (Bạo Kích!)' if crits else ''}",
-                    highlight=(len(hits) == 4 and dmg >= round(self.boss.max_hp * 0.06)),
+                    highlight=(
+                        len(hits) == 4 and dmg >= round(self.boss.max_hp * 0.06)
+                    ),
                 )
             elif p.school_id == "phu_luc":
                 t_choice = talisman or "loi"
@@ -1279,10 +1573,12 @@ class _CoopBattleRunner:
                     fc = _consume_force_crit(False)
                     dmg, crits = _run_skill_hits([2.40], pen=0.25, force_first_crit=fc)
                     acted_offensively = True
-                    self._log_event(f"{member.name} tế **Lôi Phù** → {dmg:,}{' (Bạo Kích!)' if crits else ''}")
+                    self._log_event(
+                        f"{member.name} tế **Lôi Phù** → {dmg:,}{' (Bạo Kích!)' if crits else ''}"
+                    )
                 elif t_choice == "kim":
                     sh = max(1, round(p.max_hp * 0.25))
-                    p.shield = max(p.shield, sh)
+                    p.shield = max(p.shield, p.shield_amount(sh))
                     p.dr_buff_val = max(p.dr_buff_val, 0.20)
                     p.dr_buff_turns = max(p.dr_buff_turns, 3)
                     ally_sh = _grant_party_barrier(member, alive, sh, 0.50)
@@ -1298,7 +1594,9 @@ class _CoopBattleRunner:
                     acted_offensively = True
                     self._log_event(
                         f"**{member.name}** dán **Sơn Thủy Cấm Chế Phù** → {dmg:,} (giảm 20% Tốc & Cấm Hồi Máu Boss 3 vòng!)",
-                        highlight=(self.mech_code == "cuu_u_ma_chu" and self.current_phase == 3),
+                        highlight=(
+                            self.mech_code == "cuu_u_ma_chu" and self.current_phase == 3
+                        ),
                     )
             elif p.school_id == "nho_gia":
                 fc = _consume_force_crit(False)
@@ -1307,14 +1605,18 @@ class _CoopBattleRunner:
                 b.def_down_turns = max(b.def_down_turns, _debuff_turns_from(p, 3))
                 p.sig_cd = int(sig["cd"])
                 acted_offensively = True
-                is_hi = self.mech_code == "hon_don_co_than" and self.current_phase == 1 and member.turns_taken <= 2
+                is_hi = (
+                    self.mech_code == "hon_don_co_than"
+                    and self.current_phase == 1
+                    and member.turns_taken <= 2
+                )
                 self._log_event(
                     f"**{member.name}** viết chữ 'Phá' (**Ngôn Xuất Pháp Tùy**) → {dmg:,} (−25% Thủ Boss cho cả tổ đội!)",
                     highlight=is_hi,
                 )
             elif p.school_id == "binh_gia":
                 sh = max(1, round(p.max_hp * 0.30))
-                p.shield = max(p.shield, sh)
+                p.shield = max(p.shield, p.shield_amount(sh))
                 p.giap_hoan_turns = 3
                 p.sig_cd = int(sig["cd"])
                 ally_sh = _grant_party_barrier(member, alive, sh, 0.50)
@@ -1343,7 +1645,9 @@ class _CoopBattleRunner:
                         lead.cur_hp = max(1, round(lead.max_hp * 0.50))
                     lead.fort_turns = 2
                 p.sig_cd = int(sig["cd"])
-                self._log_event(f"{member.name} thi triển **Mặc Thủ** — Khôi Lỗi hóa lũy gánh 60% sát thương & giữ tuyến đầu!")
+                self._log_event(
+                    f"{member.name} thi triển **Mặc Thủ** — Khôi Lỗi hóa lũy gánh 60% sát thương & giữ tuyến đầu!"
+                )
 
         else:
             # Đánh thường
@@ -1353,22 +1657,37 @@ class _CoopBattleRunner:
             total_b = dmg
 
             if p.double_basic_mult > 0 and self.status == "active" and member.alive:
-                d2, c2 = self._calc_member_hit(member, p.double_basic_mult, is_basic=True)
+                d2, c2 = self._calc_member_hit(
+                    member, p.double_basic_mult, is_basic=True
+                )
                 self._apply_damage_to_boss(member, d2, is_crit=c2)
                 total_b += d2
-            if "unique_hu_vo_song_kiem" in p.effect_codes and self.status == "active" and member.alive:
+            if (
+                "unique_hu_vo_song_kiem" in p.effect_codes
+                and self.status == "active"
+                and member.alive
+            ):
                 r = _refine_lvl(p, "hu_vo_song_kiem")
-                d_hu, c_hu = self._calc_member_hit(member, 0.50 + 0.06 * r, is_basic=True)
+                d_hu, c_hu = self._calc_member_hit(
+                    member, 0.50 + 0.06 * r, is_basic=True
+                )
                 self._apply_damage_to_boss(member, d_hu, is_crit=c_hu)
                 total_b += d_hu
-            if "unique_ba_vuong_thuong" in p.effect_codes and p.stacks >= 3 and self.status == "active" and member.alive:
+            if (
+                "unique_ba_vuong_thuong" in p.effect_codes
+                and p.stacks >= 3
+                and self.status == "active"
+                and member.alive
+            ):
                 d_bv, c_bv = self._calc_member_hit(member, 0.40, is_basic=True)
                 self._apply_damage_to_boss(member, d_bv, is_crit=c_bv)
                 total_b += d_bv
             if p.school_id == "vo_phu":
                 p.stacks = min(5, p.stacks + 1)
             acted_offensively = True
-            self._log_event(f"{member.name} đánh thường → {total_b:,}{' (Bạo Kích!)' if is_c else ''}")
+            self._log_event(
+                f"{member.name} đánh thường → {total_b:,}{' (Bạo Kích!)' if is_c else ''}"
+            )
 
         if acted_offensively:
             p.first_attack = False
@@ -1377,15 +1696,25 @@ class _CoopBattleRunner:
         if p.school_id == "kiem_tu" and self.status == "active" and member.alive:
             sw_mult = 0.30 if p.sword_boost_turns > 0 else 0.12
             sw_dmg, sw_c = self._calc_member_hit(member, sw_mult)
-            self._apply_damage_to_boss(member, sw_dmg, is_crit=sw_c, allow_reflect=False)
+            self._apply_damage_to_boss(
+                member, sw_dmg, is_crit=sw_c, allow_reflect=False
+            )
 
         if p.puppets and self.status == "active" and member.alive:
             for pup in list(p.puppets):
                 if pup.cur_hp <= 0 or self.status != "active":
                     continue
                 pup_pen = 0.0 if pup.inherit_pen else -p.pen
-                pup_dmg, _ = self._calc_member_hit(member, pup.atk_factor, extra_pen=pup_pen, allow_crit=False)
-                self._apply_damage_to_boss(member, pup_dmg, is_crit=False, allow_lifesteal=False, allow_reflect=False)
+                pup_dmg, _ = self._calc_member_hit(
+                    member, pup.atk_factor, extra_pen=pup_pen, allow_crit=False
+                )
+                self._apply_damage_to_boss(
+                    member,
+                    pup_dmg,
+                    is_crit=False,
+                    allow_lifesteal=False,
+                    allow_reflect=False,
+                )
                 if pup.fort_turns > 0:
                     pup.fort_turns -= 1
                 if pup.temp_turns > 0:
@@ -1393,22 +1722,42 @@ class _CoopBattleRunner:
                     if pup.temp_turns <= 0:
                         pup.cur_hp = 0
 
-        if "unique_khai_thien_dao" in p.effect_codes and member.turns_taken % 5 == 0 and self.status == "active" and member.alive:
+        if (
+            "unique_khai_thien_dao" in p.effect_codes
+            and member.turns_taken % 5 == 0
+            and self.status == "active"
+            and member.alive
+        ):
             r = _refine_lvl(p, "khai_thien_dao")
-            kt_dmg, kt_c = self._calc_member_hit(member, 4.00 + 0.25 * r, extra_pen=1.0, is_skill=True)
-            self._apply_damage_to_boss(member, kt_dmg, is_crit=kt_c, allow_reflect=False)
-            self._log_event(f"**{member.name}** giáng **Khai Thiên Nhất Kích** → {kt_dmg:,}!", highlight=True)
+            kt_dmg, kt_c = self._calc_member_hit(
+                member, 4.00 + 0.25 * r, extra_pen=1.0, is_skill=True
+            )
+            self._apply_damage_to_boss(
+                member, kt_dmg, is_crit=kt_c, allow_reflect=False
+            )
+            self._log_event(
+                f"**{member.name}** giáng **Khai Thiên Nhất Kích** → {kt_dmg:,}!",
+                highlight=True,
+            )
 
-        if "unique_thanh_nhan_gioi_xich" in p.effect_codes and member.turns_taken % 5 == 0 and self.status == "active":
+        if (
+            "unique_thanh_nhan_gioi_xich" in p.effect_codes
+            and member.turns_taken % 5 == 0
+            and self.status == "active"
+        ):
             b.silenced_turns = max(b.silenced_turns, 1)
-            self._log_event(f"{member.name} dùng Thánh Ngôn phong ấn {b.name} (Câm Lặng 1 vòng)!")
+            self._log_event(
+                f"{member.name} dùng Thánh Ngôn phong ấn {b.name} (Câm Lặng 1 vòng)!"
+            )
 
     def _execute_boss_turn(self) -> None:
         b = self.boss
         self.round_no += 1
         if self.round_no > self.max_rounds:
             self.status = "lost"
-            self._log_event(f"Hết giới hạn {self.max_rounds} vòng — tổ đội rút lui!", highlight=True)
+            self._log_event(
+                f"Hết giới hạn {self.max_rounds} vòng — tổ đội rút lui!", highlight=True
+            )
             return
 
         # 1. Độc / Bỏng trên Boss
@@ -1429,7 +1778,10 @@ class _CoopBattleRunner:
                 b.cur_hp = max(0, b.cur_hp - rem_dot)
                 if b.cur_hp <= 0:
                     self.status = "won"
-                    self._log_event(f"**{b.name}** gục ngã bởi Độc/Bỏng ({dot_total:,})!", highlight=True)
+                    self._log_event(
+                        f"**{b.name}** gục ngã bởi Độc/Bỏng ({dot_total:,})!",
+                        highlight=True,
+                    )
                     return
                 self._check_phase_transitions()
 
@@ -1465,7 +1817,9 @@ class _CoopBattleRunner:
         if b.stunned or b.frozen:
             b.stunned = False
             b.frozen = False
-            self._log_event(f"Vòng {self.round_no}: {b.name} bị khống chế, bỏ lỡ hành động!")
+            self._log_event(
+                f"Vòng {self.round_no}: {b.name} bị khống chế, bỏ lỡ hành động!"
+            )
             return
 
         alive = self._alive()
@@ -1473,9 +1827,14 @@ class _CoopBattleRunner:
             self.status = "lost"
             return
 
-        enrage_mult = self.enrage_atk_mult if self.round_no >= self.enrage_round else 1.0
+        enrage_mult = (
+            self.enrage_atk_mult if self.round_no >= self.enrage_round else 1.0
+        )
         if self.round_no == self.enrage_round:
-            self._log_event(f"Vòng {self.round_no}: **{b.name}** bước vào trạng thái Cuồng Nộ (+40% Công)!", highlight=True)
+            self._log_event(
+                f"Vòng {self.round_no}: **{b.name}** bước vào trạng thái Cuồng Nộ (+40% Công)!",
+                highlight=True,
+            )
 
         # 3. Thực thi cơ chế riêng theo từng Bí Cảnh & Phase
         if self.mech_code == "cuu_u_ma_chu":
@@ -1488,9 +1847,13 @@ class _CoopBattleRunner:
             target = _pick_weighted_target(alive, self.rng)
             raw_hit, _ = calc_hit_damage(b, target.unit, enrage_mult, self.rng)
             dealt = self._apply_damage_to_member(target, raw_hit)
-            self._log_event(f"Vòng {self.round_no}: {b.name} tấn công {target.name} → {dealt:,}")
+            self._log_event(
+                f"Vòng {self.round_no}: {b.name} tấn công {target.name} → {dealt:,}"
+            )
 
-    def _boss_turn_cuu_u(self, act_no: int, enrage_mult: float, was_silenced: bool) -> None:
+    def _boss_turn_cuu_u(
+        self, act_no: int, enrage_mult: float, was_silenced: bool
+    ) -> None:
         b = self.boss
         p1, p2, p3 = self.phases_cfg[0], self.phases_cfg[1], self.phases_cfg[2]
         alive = self._alive()
@@ -1505,7 +1868,9 @@ class _CoopBattleRunner:
                 hits_txt: list[str] = []
                 for m in list(self._alive()):
                     exp_raw = max(1, round(m.unit.max_hp * pct))
-                    dealt = self._apply_damage_to_member(m, exp_raw, allow_reflect=False)
+                    dealt = self._apply_damage_to_member(
+                        m, exp_raw, allow_reflect=False
+                    )
                     hits_txt.append(f"{m.name} −{dealt:,}")
                 self._log_event(
                     f"Vòng {self.round_no}: **Ma Thuẫn phát nổ (Cửu U Ma Bộc)!** ({', '.join(hits_txt)})",
@@ -1531,48 +1896,72 @@ class _CoopBattleRunner:
                 parts.append(f"{m.name} −{dealt:,}")
             drain_pct = float(p3.get("drain_heal_pct", 0.35))
             healed = _heal_unit(b, total_dealt * drain_pct)
-            heal_note = f" → Boss Hút Hồn hồi {healed:,} SL" if healed > 0 else " *(Hút Hồn bị chặn!)*"
-            self._log_event(f"Vòng {self.round_no}: {b.name} tung **Hút Hồn AoE** ({', '.join(parts)}){heal_note}")
+            heal_note = (
+                f" → Boss Hút Hồn hồi {healed:,} SL"
+                if healed > 0
+                else " *(Hút Hồn bị chặn!)*"
+            )
+            self._log_event(
+                f"Vòng {self.round_no}: {b.name} tung **Hút Hồn AoE** ({', '.join(parts)}){heal_note}"
+            )
             return
 
         # Phase 1 & 2: Quét ngang 2 mục tiêu mỗi 2 hành động, còn lại đánh đơn + Suy Nhược
         cleave_every = int(p1.get("cleave_every_actions", 2))
         if (not was_silenced) and act_no % cleave_every == 0 and len(alive) >= 2:
-            targets = _pick_cleave_targets(alive, int(p1.get("cleave_targets", 2)), self.rng)
+            targets = _pick_cleave_targets(
+                alive, int(p1.get("cleave_targets", 2)), self.rng
+            )
             c_mult = float(p1.get("cleave_mult", 0.72)) * enrage_mult
             parts = []
             for t in targets:
                 raw_h, _ = calc_hit_damage(b, t.unit, c_mult, self.rng)
                 dealt = self._apply_damage_to_member(t, raw_h)
                 parts.append(f"{t.name} −{dealt:,}")
-            self._log_event(f"Vòng {self.round_no}: {b.name} quét **Ma Trảo Hoành Tảo** → {', '.join(parts)}")
+            self._log_event(
+                f"Vòng {self.round_no}: {b.name} quét **Ma Trảo Hoành Tảo** → {', '.join(parts)}"
+            )
         else:
             target = _pick_weighted_target(alive, self.rng)
             raw_h, is_c = calc_hit_damage(b, target.unit, enrage_mult, self.rng)
             dealt = self._apply_damage_to_member(target, raw_h)
             weak_note = ""
-            if target.alive and self.rng.random() < float(p1.get("weaken_chance", 0.25)):
-                target.unit.atk_down_val = max(target.unit.atk_down_val, float(p1.get("weaken_atk_down", 0.10)))
-                target.unit.atk_down_turns = max(target.unit.atk_down_turns, int(p1.get("weaken_turns", 2)))
+            if target.alive and self.rng.random() < float(
+                p1.get("weaken_chance", 0.25)
+            ):
+                target.unit.atk_down_val = max(
+                    target.unit.atk_down_val, float(p1.get("weaken_atk_down", 0.10))
+                )
+                target.unit.atk_down_turns = max(
+                    target.unit.atk_down_turns, int(p1.get("weaken_turns", 2))
+                )
                 weak_note = " + Suy Nhược"
             self._log_event(
                 f"Vòng {self.round_no}: {b.name} đánh {target.name} → {dealt:,}{' (Bạo!)' if is_c else ''}{weak_note}"
             )
 
-    def _boss_turn_kiem_linh(self, act_no: int, enrage_mult: float, was_silenced: bool) -> None:
+    def _boss_turn_kiem_linh(
+        self, act_no: int, enrage_mult: float, was_silenced: bool
+    ) -> None:
         b = self.boss
         p1, p2, p3 = self.phases_cfg[0], self.phases_cfg[1], self.phases_cfg[2]
         alive = self._alive()
 
         # Phase 3: Vạn Kiếm Quy Tông AoE toàn đội
         if self.current_phase == 3:
-            aoe_m = float(p3.get("aoe_mult", 0.65)) * (1.0 + float(p3.get("atk_bonus_pct", 0.20))) * enrage_mult
+            aoe_m = (
+                float(p3.get("aoe_mult", 0.65))
+                * (1.0 + float(p3.get("atk_bonus_pct", 0.20)))
+                * enrage_mult
+            )
             parts: list[str] = []
             for m in list(alive):
                 raw_h, _ = calc_hit_damage(b, m.unit, aoe_m, self.rng)
                 dealt = self._apply_damage_to_member(m, raw_h)
                 parts.append(f"{m.name} −{dealt:,}")
-            self._log_event(f"Vòng {self.round_no}: {b.name} tung **Vạn Kiếm Quy Tông** → {', '.join(parts)}")
+            self._log_event(
+                f"Vòng {self.round_no}: {b.name} tung **Vạn Kiếm Quy Tông** → {', '.join(parts)}"
+            )
             return
 
         # Phase 1 & 2: Kiếm Khí Xuyên Phá (Tank khiêu khích chặn lại; không có Tank thì ngắm người máu thấp nhất!)
@@ -1583,7 +1972,10 @@ class _CoopBattleRunner:
             pen = float(p1.get("taunted_extra_pen", 0.10))
             hit_tag = " *(Tank chặn kiếm khí)*"
         else:
-            target = min(alive, key=lambda m: (m.unit.cur_hp / max(1, m.unit.max_hp), m.unit.cur_hp))
+            target = min(
+                alive,
+                key=lambda m: (m.unit.cur_hp / max(1, m.unit.max_hp), m.unit.cur_hp),
+            )
             mult = float(p1.get("snipe_mult", 1.15)) * enrage_mult
             pen = float(p1.get("snipe_extra_pen", 0.25))
             hit_tag = " **[Kiếm Khí Xuyên Phá mục tiêu yếu máu!]**"
@@ -1603,15 +1995,24 @@ class _CoopBattleRunner:
                 cands = [m for m in self._alive() if not m.unit.frozen]
                 if cands:
                     victim = self.rng.choice(cands)
-                    if _try_apply_cc_to_member(victim, float(p2.get("freeze_chance", 0.85)), self.rng, freeze=True):
+                    if _try_apply_cc_to_member(
+                        victim,
+                        float(p2.get("freeze_chance", 0.85)),
+                        self.rng,
+                        freeze=True,
+                    ):
                         self._log_event(
                             f"Vòng {self.round_no}: {b.name} phóng **Băng Kiếm Ấn** Đóng Băng **{victim.name}**!",
                             highlight=True,
                         )
                     else:
-                        self._log_event(f"Vòng {self.round_no}: {victim.name} kháng thành công Băng Kiếm Ấn!")
+                        self._log_event(
+                            f"Vòng {self.round_no}: {victim.name} kháng thành công Băng Kiếm Ấn!"
+                        )
 
-    def _boss_turn_hon_don(self, act_no: int, enrage_mult: float, was_silenced: bool) -> None:
+    def _boss_turn_hon_don(
+        self, act_no: int, enrage_mult: float, was_silenced: bool
+    ) -> None:
         b = self.boss
         p1, p2, p3 = self.phases_cfg[0], self.phases_cfg[1], self.phases_cfg[2]
         alive = self._alive()
@@ -1637,8 +2038,14 @@ class _CoopBattleRunner:
                 raw_h, _ = calc_hit_damage(b, m.unit, aoe_m, self.rng)
                 dealt = self._apply_damage_to_member(m, raw_h)
                 parts.append(f"{m.name} −{dealt:,}")
-            rem_txt = f" *(còn {self.doom_timer} vòng trước Diệt Thế!)*" if self.doom_timer is not None else ""
-            self._log_event(f"Vòng {self.round_no}: {b.name} giáng **Thiên Phạt AoE** → {', '.join(parts)}{rem_txt}")
+            rem_txt = (
+                f" *(còn {self.doom_timer} vòng trước Diệt Thế!)*"
+                if self.doom_timer is not None
+                else ""
+            )
+            self._log_event(
+                f"Vòng {self.round_no}: {b.name} giáng **Thiên Phạt AoE** → {', '.join(parts)}{rem_txt}"
+            )
             return
 
         # Phase 2: Phản 15% (đã bật liên tục) + Bỏng toàn đội mỗi 2 hành động
@@ -1653,7 +2060,9 @@ class _CoopBattleRunner:
                     raw_h, _ = calc_hit_damage(b, m.unit, aoe_m, self.rng)
                     dealt = self._apply_damage_to_member(m, raw_h)
                     if m.alive and m.unit.cc_immune_turns <= 0:
-                        m.unit.dots.append(DotEffect(kind="burn", damage=burn_dmg, turns=burn_t))
+                        m.unit.dots.append(
+                            DotEffect(kind="burn", damage=burn_dmg, turns=burn_t)
+                        )
                     parts.append(f"{m.name} −{dealt:,}")
                 self._log_event(
                     f"Vòng {self.round_no}: {b.name} phun **Hỗn Độn Viêm** toàn đội (+Bỏng {burn_dmg:,}/lượt) → {', '.join(parts)}"
@@ -1662,25 +2071,33 @@ class _CoopBattleRunner:
                 target = _pick_weighted_target(alive, self.rng)
                 raw_h, is_c = calc_hit_damage(b, target.unit, enrage_mult, self.rng)
                 dealt = self._apply_damage_to_member(target, raw_h)
-                self._log_event(f"Vòng {self.round_no}: {b.name} giáng chưởng vào {target.name} → {dealt:,}{' (Bạo!)' if is_c else ''}")
+                self._log_event(
+                    f"Vòng {self.round_no}: {b.name} giáng chưởng vào {target.name} → {dealt:,}{' (Bạo!)' if is_c else ''}"
+                )
             return
 
         # Phase 1: Thủ cực dày x2.2 + quét 2 mục tiêu mỗi 3 hành động
         cleave_every = int(p1.get("cleave_every_actions", 3))
         if (not was_silenced) and act_no % cleave_every == 0 and len(alive) >= 2:
-            targets = _pick_cleave_targets(alive, int(p1.get("cleave_targets", 2)), self.rng)
+            targets = _pick_cleave_targets(
+                alive, int(p1.get("cleave_targets", 2)), self.rng
+            )
             c_mult = float(p1.get("cleave_mult", 0.78)) * enrage_mult
             parts = []
             for t in targets:
                 raw_h, _ = calc_hit_damage(b, t.unit, c_mult, self.rng)
                 dealt = self._apply_damage_to_member(t, raw_h)
                 parts.append(f"{t.name} −{dealt:,}")
-            self._log_event(f"Vòng {self.round_no}: {b.name} quét **Thần Giáp Chấn** → {', '.join(parts)}")
+            self._log_event(
+                f"Vòng {self.round_no}: {b.name} quét **Thần Giáp Chấn** → {', '.join(parts)}"
+            )
         else:
             target = _pick_weighted_target(alive, self.rng)
             raw_h, is_c = calc_hit_damage(b, target.unit, enrage_mult, self.rng)
             dealt = self._apply_damage_to_member(target, raw_h)
-            self._log_event(f"Vòng {self.round_no}: {b.name} đánh {target.name} → {dealt:,}{' (Bạo!)' if is_c else ''}")
+            self._log_event(
+                f"Vòng {self.round_no}: {b.name} đánh {target.name} → {dealt:,}{' (Bạo!)' if is_c else ''}"
+            )
 
     def run(self) -> CoopBattleResult:
         """Chạy vòng lặp thanh hành động 1000 điểm cho tới khi thắng hoặc thua."""
@@ -1702,8 +2119,14 @@ class _CoopBattleRunner:
                 continue
 
             # Chọn chủ thể có thanh hành động cao nhất (ưu tiên tổ đội khi hòa)
-            best_member = max(ready_members, key=lambda m: m.unit.gauge) if ready_members else None
-            if best_member is not None and (not boss_ready or best_member.unit.gauge >= self.boss.gauge):
+            best_member = (
+                max(ready_members, key=lambda m: m.unit.gauge)
+                if ready_members
+                else None
+            )
+            if best_member is not None and (
+                not boss_ready or best_member.unit.gauge >= self.boss.gauge
+            ):
                 best_member.unit.gauge -= 1000
                 self._execute_member_turn(best_member)
             elif boss_ready:
@@ -1841,6 +2264,19 @@ def roll_coop_member_rewards(
     cfg = get_coop_config()
     dungeon = get_coop_dungeon(dungeon_id)
     rw = dungeon["rewards"]
+    if dungeon.get("min_level"):
+        return {
+            **rw,
+            "raw_sc": 0,
+            "raw_tuvi": 0,
+            "cong_hien": 0,
+            "manh_thien_dao": 0,
+            "items": [],
+            "cam_pity_after": cam_pity,
+            "pity_triggered": False,
+            "title_id": None,
+            "title_name": None,
+        }
     mvp_cfg = cfg.get("mvp_bonus") or {"linh_van_thach": 1, "cong_hien": 10}
 
     ilv = max(1, min(50, int(player_level)))
@@ -1863,8 +2299,12 @@ def roll_coop_member_rewards(
         now_ts=now_ts,
     )
 
-    lvt = int(rw.get("linh_van_thach", 2)) + (int(mvp_cfg.get("linh_van_thach", 1)) if is_mvp else 0)
-    ch = int(rw.get("cong_hien", 35)) + (int(mvp_cfg.get("cong_hien", 10)) if is_mvp else 0)
+    lvt = int(rw.get("linh_van_thach", 2)) + (
+        int(mvp_cfg.get("linh_van_thach", 1)) if is_mvp else 0
+    )
+    ch = int(rw.get("cong_hien", 35)) + (
+        int(mvp_cfg.get("cong_hien", 10)) if is_mvp else 0
+    )
     shard_chance = float(rw.get("manh_thien_dao_chance", 0.0))
     shards = 1 if (shard_chance > 0.0 and rng.random() < shard_chance) else 0
 

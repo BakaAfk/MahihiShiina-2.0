@@ -181,20 +181,30 @@ def format_story_pve_note(res: dict[str, Any] | None) -> str:
 
     lines: list[str] = []
     if win_bonus > 0:
-        lines.append(f"[Câu Chuyện] **Con Ngươi Của Hiền Giả**: Thưởng lãi ròng **+{fmt_coins(win_bonus)}**.")
+        lines.append(
+            f"[Câu Chuyện] **Con Ngươi Của Hiền Giả**: Thưởng lãi ròng **+{fmt_coins(win_bonus)}**."
+        )
     if loss_save > 0:
-        lines.append(f"[Câu Chuyện] **Lie Eater**: Triệt tiêu tổn thất, giữ lại **+{fmt_coins(loss_save)}**.")
+        lines.append(
+            f"[Câu Chuyện] **Lie Eater**: Triệt tiêu tổn thất, giữ lại **+{fmt_coins(loss_save)}**."
+        )
     if cashback > 0:
-        lines.append(f"[Câu Chuyện] **Thực Lực Tối Thượng**: Hoàn tiền thua **+{fmt_coins(cashback)}**.")
+        lines.append(
+            f"[Câu Chuyện] **Thực Lực Tối Thượng**: Hoàn tiền thua **+{fmt_coins(cashback)}**."
+        )
     if cap_hit:
-        lines.append("[Câu Chuyện] *(Đã đạt trần thưởng Casino từ Câu Chuyện trong hôm nay.)*")
+        lines.append(
+            "[Câu Chuyện] *(Đã đạt trần thưởng Casino từ Câu Chuyện trong hôm nay.)*"
+        )
 
     if not lines:
         return ""
     return "\n" + "\n".join(lines)
 
 
-def build_story_unlock_embeds(member: Any, unlocks: list[dict[str, Any]] | None) -> list[disnake.Embed]:
+def build_story_unlock_embeds(
+    member: Any, unlocks: list[dict[str, Any]] | None
+) -> list[disnake.Embed]:
     """Build ORV [Dòng Chảy Tinh Tú] announcement embeds for newly unlocked/upgraded Stories."""
     if not unlocks:
         return []
@@ -219,8 +229,7 @@ def build_story_unlock_embeds(member: Any, unlocks: list[dict[str, Any]] | None)
             or _obj_get(tinfo, "label", "name", default=f"Bậc {new_tier}")
         )
         tier_tag = str(
-            item.get("tier_tag")
-            or _obj_get(tinfo, "tag", default=f"[{tier_label}]")
+            item.get("tier_tag") or _obj_get(tinfo, "tag", default=f"[{tier_label}]")
         )
         color = _parse_color(
             item.get("tier_color") or _obj_get(tinfo, "color"),
@@ -238,7 +247,9 @@ def build_story_unlock_embeds(member: Any, unlocks: list[dict[str, Any]] | None)
 
         if is_upgrade and old_tier > 0:
             old_info = get_tier_info(old_tier)
-            old_label = str(_obj_get(old_info, "label", "name", default=f"Bậc {old_tier}"))
+            old_label = str(
+                _obj_get(old_info, "label", "name", default=f"Bậc {old_tier}")
+            )
             title = f"[Dòng Chảy Tinh Tú] Câu Chuyện Thăng Cấp — {tier_tag}"
             headline = (
                 f"Các Chòm Sao chấn động trước **{member_name}** ({member_ref}). "
@@ -254,7 +265,7 @@ def build_story_unlock_embeds(member: Any, unlocks: list[dict[str, Any]] | None)
         desc_lines = [
             headline,
             "",
-            f"- **Câu Chuyện:** **\"{story_name}\"**",
+            f'- **Câu Chuyện:** **"{story_name}"**',
             f"- **Phẩm cấp:** `{tier_tag}` (**{tier_label}**)",
         ]
         if effect_text:
@@ -356,7 +367,9 @@ class StoryCommands(commands.Cog):
         self.bot = bot
         self.db = get_economy_db()
 
-    async def _ensure_enabled(self, inter: disnake.ApplicationCommandInteraction) -> bool:
+    async def _ensure_enabled(
+        self, inter: disnake.ApplicationCommandInteraction
+    ) -> bool:
         if inter.guild is None:
             await send_error(inter, "Lệnh Câu Chuyện chỉ sử dụng trong server.")
             return False
@@ -392,14 +405,18 @@ class StoryCommands(commands.Cog):
         inter: disnake.ApplicationCommandInteraction,
         member: disnake.Member | None = None,
     ) -> None:
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
-        target = member if (member is not None and hasattr(member, "id")) else inter.author
+        target = (
+            member if (member is not None and hasattr(member, "id")) else inter.author
+        )
         if getattr(target, "bot", False):
             await send_error(inter, "Bot không có Câu Chuyện.")
             return
 
-        profile = await asyncio.to_thread(self.db.get_user_story_profile, inter.guild.id, target.id)
+        profile = await asyncio.to_thread(
+            self.db.get_user_story_profile, inter.guild.id, target.id
+        )
         cfg = config.get_setting("STORY_CONFIG", {}) or {}
         mods = profile.get("modifiers") or {}
         unlocked_tiers = _extract_unlocked_tiers(profile)
@@ -436,7 +453,7 @@ class StoryCommands(commands.Cog):
             footer="Dùng /story buffs để xem tổng hợp chỉ số • /story top để xem bảng xếp hạng",
         )
 
-        all_tier_keys = [int(k) for k in STORY_TIERS.keys()] if STORY_TIERS else [1]
+        all_tier_keys = [int(k) for k in STORY_TIERS] if STORY_TIERS else [1]
         global_max_tier = max(all_tier_keys)
 
         for sid in STORY_ORDER:
@@ -444,7 +461,9 @@ class StoryCommands(commands.Cog):
             tier = int(unlocked_tiers.get(sid, 0) or 0)
             if tier > 0:
                 tinfo = get_tier_info(tier)
-                tier_label = str(_obj_get(tinfo, "label", "name", default=f"Bậc {tier}"))
+                tier_label = str(
+                    _obj_get(tinfo, "label", "name", default=f"Bậc {tier}")
+                )
                 tier_tag = str(_obj_get(tinfo, "tag", default=f"[{tier_label}]"))
                 story_name = str(_obj_get(sdef, "name", default=sid))
                 effect_txt = format_story_effect(sid, tier, cfg)
@@ -496,14 +515,18 @@ class StoryCommands(commands.Cog):
         inter: disnake.ApplicationCommandInteraction,
         member: disnake.Member | None = None,
     ) -> None:
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
-        target = member if (member is not None and hasattr(member, "id")) else inter.author
+        target = (
+            member if (member is not None and hasattr(member, "id")) else inter.author
+        )
         if getattr(target, "bot", False):
             await send_error(inter, "Bot không có hiệu ứng Câu Chuyện.")
             return
 
-        profile = await asyncio.to_thread(self.db.get_user_story_profile, inter.guild.id, target.id)
+        profile = await asyncio.to_thread(
+            self.db.get_user_story_profile, inter.guild.id, target.id
+        )
         cfg = config.get_setting("STORY_CONFIG", {}) or {}
         mods = profile.get("modifiers") or {}
 
@@ -524,7 +547,8 @@ class StoryCommands(commands.Cog):
         daily_cap = int(mods.get("daily_casino_bonus_cap", 0) or 0)
         daily_used = int(profile.get("daily_casino_bonus_used", 0) or 0)
         daily_remaining = int(
-            profile.get("daily_casino_bonus_remaining", max(0, daily_cap - daily_used)) or 0
+            profile.get("daily_casino_bonus_remaining", max(0, daily_cap - daily_used))
+            or 0
         )
 
         buff_lines: list[str] = []
@@ -534,8 +558,14 @@ class StoryCommands(commands.Cog):
             )
         if work_cd_reduce_sec > 0 or work_cd_reduce_min > 0:
             cd_min_sec = int(cfg.get("work_cd_min_sec") or 0)
-            floor_note = f", tối thiểu {format_duration(cd_min_sec)}" if cd_min_sec > 0 else ""
-            shown_min = work_cd_reduce_min if work_cd_reduce_min > 0 else (work_cd_reduce_sec // 60)
+            floor_note = (
+                f", tối thiểu {format_duration(cd_min_sec)}" if cd_min_sec > 0 else ""
+            )
+            shown_min = (
+                work_cd_reduce_min
+                if work_cd_reduce_min > 0
+                else (work_cd_reduce_sec // 60)
+            )
             buff_lines.append(
                 f"- Giảm hồi chiêu `/work`: **-{shown_min} phút** *(trừ trước % Khí Vận{floor_note})*"
             )
@@ -609,11 +639,15 @@ class StoryCommands(commands.Cog):
     ):
         await self._run_story_buffs(inter, member)
 
-    async def _run_story_top(self, inter: disnake.ApplicationCommandInteraction) -> None:
-        if not await self._ensure_enabled(inter):
+    async def _run_story_top(
+        self, inter: disnake.ApplicationCommandInteraction
+    ) -> None:
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
 
-        rows = await asyncio.to_thread(self.db.get_story_leaderboard, inter.guild.id, 15)
+        rows = await asyncio.to_thread(
+            self.db.get_story_leaderboard, inter.guild.id, 15
+        )
         if not rows:
             await inter.response.send_message(
                 embed=info_embed(
@@ -665,7 +699,9 @@ class StoryCommands(commands.Cog):
             await send_error(inter, "Lệnh này chỉ sử dụng trong server.")
             return
 
-        setting_str = setting.strip() if isinstance(setting, str) and setting.strip() else None
+        setting_str = (
+            setting.strip() if isinstance(setting, str) and setting.strip() else None
+        )
         value_str = value.strip() if isinstance(value, str) and value.strip() else None
         defaults = config.DEFAULT_SETTINGS.get("STORY_CONFIG") or {}
         valid_keys = list(defaults.keys())
@@ -681,13 +717,19 @@ class StoryCommands(commands.Cog):
                 **_requester_kwargs(inter.author),
             )
             for group_title, bucket in _group_story_config_keys(valid_keys):
-                text = " • ".join(f"`{k}`: **{cfg.get(k, defaults.get(k))}**" for k in bucket)
-                embed.add_field(name=group_title, value=truncate(text, 1020), inline=False)
+                text = " • ".join(
+                    f"`{k}`: **{cfg.get(k, defaults.get(k))}**" for k in bucket
+                )
+                embed.add_field(
+                    name=group_title, value=truncate(text, 1020), inline=False
+                )
             await inter.response.send_message(embed=embed, ephemeral=True)
             return
 
         if setting_str is None:
-            await send_error(inter, "Vui lòng chọn `setting` cần thay đổi cùng với `value`.")
+            await send_error(
+                inter, "Vui lòng chọn `setting` cần thay đổi cùng với `value`."
+            )
             return
 
         if setting_str not in valid_keys:
@@ -716,7 +758,11 @@ class StoryCommands(commands.Cog):
         try:
             await asyncio.to_thread(config.update_config_patch, {full_path: value_str})
         except (ValueError, TypeError) as exc:
-            await send_error(inter, f"Giá trị không hợp lệ cho `{setting_str}`: {exc}", title="Cập nhật thất bại")
+            await send_error(
+                inter,
+                f"Giá trị không hợp lệ cho `{setting_str}`: {exc}",
+                title="Cập nhật thất bại",
+            )
             return
 
         new_val = config.get_nested(full_path)
@@ -769,7 +815,9 @@ class StoryCommands(commands.Cog):
         await self._run_story_config(inter, setting, value)
 
     @story_config.error
-    async def story_config_error(self, inter: disnake.ApplicationCommandInteraction, error):
+    async def story_config_error(
+        self, inter: disnake.ApplicationCommandInteraction, error
+    ):
         if isinstance(error, commands.MissingPermissions):
             await send_error(
                 inter,

@@ -13,13 +13,12 @@ from disnake.ext import commands
 import config
 from cogs.Economy.stories import announce_story_unlocks
 from utils.audit_logger import emit_log
-from utils.destiny_data import compute_work_payout
 from utils.economy_db import (
     CooldownError,
     EconomyError,
     InsufficientFundsError,
-    compute_effective_bank_cap,
     command_cooldown_seconds,
+    compute_effective_bank_cap,
     currency_name,
     fmt_coins,
     get_economy_db,
@@ -38,6 +37,7 @@ from utils.story_data import STORY_ORDER
 from utils.ui import (
     EmbedPaginatorView,
     Theme,
+    UserLike,
     chunk_items,
     disable_all_buttons,
     format_duration,
@@ -82,7 +82,9 @@ def _parse_amount(raw: str, available: int) -> int:
     try:
         val = int(text)
     except ValueError as exc:
-        raise EconomyError("Số tiền không hợp lệ. Nhập số nguyên dương, `all`, hoặc `half`.") from exc
+        raise EconomyError(
+            "Số tiền không hợp lệ. Nhập số nguyên dương, `all`, hoặc `half`."
+        ) from exc
     if val <= 0:
         raise EconomyError("Số tiền phải lớn hơn 0.")
     return val
@@ -102,10 +104,14 @@ ID_CONFIG_KEYS = {
     "alias_cooldown_sec": "CCCD_CONFIG.alias_cooldown_sec",
 }
 
-_DURATION_PART_RE = re.compile(r"(\d+)\s*([smhdgp]|phut|phút|gio|giờ|ngay|ngày)?", re.IGNORECASE)
+_DURATION_PART_RE = re.compile(
+    r"(\d+)\s*(phut|phút|gio|giờ|ngay|ngày|[smhdgp])?", re.IGNORECASE
+)
 
 
-def parse_due_duration_seconds(raw: str, *, min_sec: int = 60, max_sec: int = 604800) -> int:
+def parse_due_duration_seconds(
+    raw: str, *, min_sec: int = 60, max_sec: int = 604800
+) -> int:
     """Parse flexible due-date duration string (e.g. '2h', '30m', '1d', '1h30m', or plain minutes '120')."""
     text = str(raw or "").strip().lower()
     if not text:
@@ -114,8 +120,12 @@ def parse_due_duration_seconds(raw: str, *, min_sec: int = 60, max_sec: int = 60
         sec = int(text) * 60
     else:
         matches = list(_DURATION_PART_RE.finditer(text))
-        if not matches or "".join(m.group(0) for m in matches).replace(" ", "") != text.replace(" ", ""):
-            raise EconomyError("Thời hạn không hợp lệ. Nhập dạng `30m`, `2h`, `1d` hoặc số phút (ví dụ `120`).")
+        if not matches or "".join(m.group(0) for m in matches).replace(
+            " ", ""
+        ) != text.replace(" ", ""):
+            raise EconomyError(
+                "Thời hạn không hợp lệ. Nhập dạng `30m`, `2h`, `1d` hoặc số phút (ví dụ `120`)."
+            )
         sec = 0
         for m in matches:
             val = int(m.group(1))
@@ -142,8 +152,8 @@ class BorrowIdDebtorSignView(disnake.ui.View):
         self,
         db,
         guild_id: int,
-        debtor: disnake.abc.User,
-        lender: disnake.abc.User,
+        debtor: UserLike,
+        lender: UserLike,
         *,
         amount: int,
         interest_pct: int,
@@ -160,8 +170,12 @@ class BorrowIdDebtorSignView(disnake.ui.View):
         self.due_seconds = due_seconds
         self.min_payout = min_payout
 
-    @disnake.ui.button(label="Ký giấy nợ & nhận tiền", style=disnake.ButtonStyle.success)
-    async def sign_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+    @disnake.ui.button(
+        label="Ký giấy nợ & nhận tiền", style=disnake.ButtonStyle.success
+    )
+    async def sign_btn(
+        self, button: disnake.ui.Button, interaction: disnake.MessageInteraction
+    ):
         if interaction.author.id != self.debtor.id:
             await interaction.response.send_message(
                 f"Chỉ người vay ({self.debtor.mention}) mới có quyền ký nhận khoản vay này.",
@@ -193,7 +207,9 @@ class BorrowIdDebtorSignView(disnake.ui.View):
         except EconomyError as exc:
             disable_all_buttons(self)
             await interaction.response.edit_message(
-                embed=warning_embed("Không thể giải ngân", str(exc), requester=interaction.author),
+                embed=warning_embed(
+                    "Không thể giải ngân", str(exc), requester=interaction.author
+                ),
                 view=self,
             )
             return
@@ -210,12 +226,20 @@ class BorrowIdDebtorSignView(disnake.ui.View):
             ),
             requester=interaction.author,
         )
-        await interaction.response.edit_message(content=f"{self.debtor.mention} {self.lender.mention}", embed=embed, view=self)
+        await interaction.response.edit_message(
+            content=f"{self.debtor.mention} {self.lender.mention}",
+            embed=embed,
+            view=self,
+        )
 
     @disnake.ui.button(label="Hủy giao dịch", style=disnake.ButtonStyle.secondary)
-    async def cancel_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+    async def cancel_btn(
+        self, button: disnake.ui.Button, interaction: disnake.MessageInteraction
+    ):
         if interaction.author.id not in (self.debtor.id, self.lender.id):
-            await interaction.response.send_message("Bạn không tham gia giao dịch này.", ephemeral=True)
+            await interaction.response.send_message(
+                "Bạn không tham gia giao dịch này.", ephemeral=True
+            )
             return
         disable_all_buttons(self)
         await interaction.response.edit_message(
@@ -231,7 +255,7 @@ class BorrowIdDebtorSignView(disnake.ui.View):
 class LenderLoanTermsModal(disnake.ui.Modal):
     """Modal for the lender (phú ông) to choose interest rate (%) and due duration."""
 
-    def __init__(self, parent_view: "BorrowIdLenderView"):
+    def __init__(self, parent_view: BorrowIdLenderView):
         self.parent_view = parent_view
         cfg = parent_view.cccd_cfg
         default_interest = max(0, int(cfg.get("redeem_pct", 120)) - 100)
@@ -273,24 +297,33 @@ class LenderLoanTermsModal(disnake.ui.Modal):
             interest_pct = int(raw_interest)
         except ValueError:
             await inter.response.send_message(
-                embed=warning_embed("Lãi suất không hợp lệ", "Vui lòng nhập số nguyên (ví dụ `20`)."),
+                embed=warning_embed(
+                    "Lãi suất không hợp lệ", "Vui lòng nhập số nguyên (ví dụ `20`)."
+                ),
                 ephemeral=True,
             )
             return
         if interest_pct < 0 or interest_pct > max_interest:
             await inter.response.send_message(
-                embed=warning_embed("Lãi suất vượt giới hạn", f"Lãi suất phải nằm trong khoảng `0%` đến `{max_interest}%`."),
+                embed=warning_embed(
+                    "Lãi suất vượt giới hạn",
+                    f"Lãi suất phải nằm trong khoảng `0%` đến `{max_interest}%`.",
+                ),
                 ephemeral=True,
             )
             return
 
         try:
-            due_seconds = parse_due_duration_seconds(raw_due, min_sec=min_due, max_sec=max_due)
+            due_seconds = parse_due_duration_seconds(
+                raw_due, min_sec=min_due, max_sec=max_due
+            )
         except EconomyError as exc:
-            await inter.response.send_message(embed=warning_embed("Thời hạn không hợp lệ", str(exc)), ephemeral=True)
+            await inter.response.send_message(
+                embed=warning_embed("Thời hạn không hợp lệ", str(exc)), ephemeral=True
+            )
             return
 
-        redeem_total = max(pv.amount, int(round(pv.amount * (1.0 + interest_pct / 100.0))))
+        redeem_total = max(pv.amount, round(pv.amount * (1.0 + interest_pct / 100.0)))
         sign_view = BorrowIdDebtorSignView(
             pv.db,
             pv.guild_id,
@@ -314,13 +347,23 @@ class LenderLoanTermsModal(disnake.ui.Modal):
             color=Theme.INFO,
             requester=pv.lender,
         )
-        await inter.response.edit_message(content=pv.debtor.mention, embed=embed, view=sign_view)
+        await inter.response.edit_message(
+            content=pv.debtor.mention, embed=embed, view=sign_view
+        )
 
 
 class BorrowIdLenderView(disnake.ui.View):
     """Step 1 of /id borrow: Debtor asks Lender for a loan; Lender sets interest & due date or declines."""
 
-    def __init__(self, db, guild_id: int, debtor: disnake.abc.User, lender: disnake.abc.User, amount: int, cccd_cfg: dict):
+    def __init__(
+        self,
+        db,
+        guild_id: int,
+        debtor: UserLike,
+        lender: UserLike,
+        amount: int,
+        cccd_cfg: dict,
+    ):
         super().__init__(timeout=120)
         self.db = db
         self.guild_id = guild_id
@@ -329,8 +372,12 @@ class BorrowIdLenderView(disnake.ui.View):
         self.amount = amount
         self.cccd_cfg = cccd_cfg
 
-    @disnake.ui.button(label="Đặt lãi suất & thời hạn cho vay", style=disnake.ButtonStyle.primary)
-    async def set_terms_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+    @disnake.ui.button(
+        label="Đặt lãi suất & thời hạn cho vay", style=disnake.ButtonStyle.primary
+    )
+    async def set_terms_btn(
+        self, button: disnake.ui.Button, interaction: disnake.MessageInteraction
+    ):
         if interaction.author.id != self.lender.id:
             await interaction.response.send_message(
                 f"Chỉ chủ nợ được hỏi vay ({self.lender.mention}) mới có thể ra điều kiện cho vay.",
@@ -340,9 +387,13 @@ class BorrowIdLenderView(disnake.ui.View):
         await interaction.response.send_modal(LenderLoanTermsModal(self))
 
     @disnake.ui.button(label="Từ chối cho vay", style=disnake.ButtonStyle.danger)
-    async def decline_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+    async def decline_btn(
+        self, button: disnake.ui.Button, interaction: disnake.MessageInteraction
+    ):
         if interaction.author.id not in (self.lender.id, self.debtor.id):
-            await interaction.response.send_message("Bạn không tham gia giao dịch này.", ephemeral=True)
+            await interaction.response.send_message(
+                "Bạn không tham gia giao dịch này.", ephemeral=True
+            )
             return
         disable_all_buttons(self)
         msg = (
@@ -351,9 +402,33 @@ class BorrowIdLenderView(disnake.ui.View):
             else f"{self.debtor.mention} đã hủy yêu cầu xin vay."
         )
         await interaction.response.edit_message(
-            embed=warning_embed("Đã hủy yêu cầu vay", msg, requester=interaction.author),
+            embed=warning_embed(
+                "Đã hủy yêu cầu vay", msg, requester=interaction.author
+            ),
             view=self,
         )
+
+
+async def notify_theft(target: disnake.Member, thief: UserLike, result: dict) -> None:
+    if result["success"]:
+        outcome = (
+            f"CCCD của bạn đã bị cầm cố để lấy **{fmt_coins(result['borrowed_amount'])}**.\n"
+            f"Dùng `/id redeem` trả **{fmt_coins(result['redeem_total'])}** trước <t:{result['due_ts']}:F> "
+            "để tránh bị tự động trừ thu nhập."
+        )
+    elif result.get("blocked_by_shield"):
+        outcome = "Bảo Vệ CCCD đã chặn lượt trộm. Bạn đã dùng một khiên."
+    else:
+        outcome = "Lượt trộm thất bại. CCCD của bạn vẫn an toàn."
+    if result.get("shield_broken"):
+        outcome += "\nMột khiên Bảo Vệ CCCD của bạn đã vỡ."
+    await send_economy_dm(
+        target,
+        "Có người trộm CCCD của bạn"
+        if result["success"]
+        else "Có người định trộm CCCD của bạn",
+        f"{thief.mention} đã dùng `/id steal` nhắm vào bạn ở **{target.guild.name}**.\n{outcome}",
+    )
 
 
 class StealIdAliasQuizView(disnake.ui.View):
@@ -361,9 +436,9 @@ class StealIdAliasQuizView(disnake.ui.View):
 
     def __init__(
         self,
-        cog: "EconomyCommands",
+        cog: EconomyCommands,
         guild_id: int,
-        thief: disnake.abc.User,
+        thief: UserLike,
         target: disnake.Member,
         *,
         target_alias: str,
@@ -397,25 +472,6 @@ class StealIdAliasQuizView(disnake.ui.View):
             return False
         return True
 
-    async def _notify_target(self, result: dict) -> None:
-        if result["success"]:
-            outcome = (
-                f"CCCD của bạn đã bị cầm cố để lấy **{fmt_coins(result['borrowed_amount'])}**.\n"
-                f"Dùng `/id redeem` trả **{fmt_coins(result['redeem_total'])}** trước <t:{result['due_ts']}:F> "
-                "để tránh bị tự động trừ thu nhập."
-            )
-        elif result.get("blocked_by_shield"):
-            outcome = "Bảo Vệ CCCD đã chặn lượt trộm. Bạn đã dùng một khiên."
-        else:
-            outcome = "Lượt trộm thất bại. CCCD của bạn vẫn an toàn."
-        if result.get("shield_broken"):
-            outcome += "\nMột khiên Bảo Vệ CCCD của bạn đã vỡ."
-        await send_economy_dm(
-            self.target,
-            "Có người trộm CCCD của bạn" if result["success"] else "Có người định trộm CCCD của bạn",
-            f"{self.thief.mention} đã dùng `/id steal` nhắm vào bạn ở **{self.target.guild.name}**.\n{outcome}",
-        )
-
     def _make_cb(self, chosen_alias: str):
         async def _cb(interaction: disnake.MessageInteraction):
             if self._resolved:
@@ -424,32 +480,12 @@ class StealIdAliasQuizView(disnake.ui.View):
             self.stop()
             disable_all_buttons(self)
 
-            guessed_correctly = chosen_alias.strip().lower() == self.target_alias.strip().lower()
+            guessed_correctly = (
+                chosen_alias.strip().lower() == self.target_alias.strip().lower()
+            )
             rate_pct = int(self.cccd_cfg.get("pawn_pct", 10))
             redeem_pct = int(self.cccd_cfg.get("redeem_pct", 120))
             due_seconds = int(self.cccd_cfg.get("due_seconds", 7200))
-            cult_on = config.is_feature_enabled("cultivation", True)
-            thief_mods = (
-                await asyncio.to_thread(self.cog.db.get_destiny_modifiers, self.guild_id, self.thief.id)
-                if cult_on
-                else {}
-            )
-            target_mods = (
-                await asyncio.to_thread(self.cog.db.get_destiny_modifiers, self.guild_id, self.target.id)
-                if cult_on
-                else {}
-            )
-            iron_stacks = (
-                await asyncio.to_thread(self.cog.db.get_iron_shoe_stacks, self.guild_id, self.thief.id)
-                if cult_on and thief_mods.get("has_iron_shoe_dancer")
-                else 0
-            )
-            eff_cd = command_cooldown_seconds("id steal", thief_mods, iron_shoe_stacks=iron_stacks)
-            pw_effects = await asyncio.to_thread(
-                self.cog.db.get_effective_pathway_effects, self.guild_id, self.thief.id
-            )
-            refund_chance = float(pw_effects.get("cd_stamina_refund_pct", 0.0))
-            refund_cd = refund_chance > 0 and (random.random() * 100.0) < refund_chance
             try:
                 res = await asyncio.to_thread(
                     self.cog.db.attempt_steal_cccd,
@@ -457,21 +493,23 @@ class StealIdAliasQuizView(disnake.ui.View):
                     self.thief.id,
                     self.target.id,
                     guessed_correctly=guessed_correctly,
-                    success_chance=float(self.cccd_cfg.get("steal_success_chance", 0.30)),
-                    shield_block_chance=float(self.cccd_cfg.get("cccd_shield_block_chance", 0.70)),
-                    cooldown_sec=eff_cd,
+                    success_chance=float(
+                        self.cccd_cfg.get("steal_success_chance", 0.30)
+                    ),
+                    shield_block_chance=float(
+                        self.cccd_cfg.get("cccd_shield_block_chance", 0.70)
+                    ),
+                    cooldown_sec=int(self.cccd_cfg.get("steal_cooldown_sec", 7200)),
                     rate_pct=rate_pct,
                     redeem_pct=redeem_pct,
                     due_seconds=due_seconds,
                     min_payout=int(self.cccd_cfg.get("min_payout", 10)),
-                    payout_bonus_pct=int(thief_mods.get("id_steal_payout_pct", 0)) if cult_on else 0,
-                    target_refund_pct=int(target_mods.get("rob_refund_pct", 0)) if cult_on else 0,
-                    refund_cd=refund_cd,
-                    iron_shoe_increment=bool(cult_on and thief_mods.get("has_iron_shoe_dancer")),
                 )
             except EconomyError as exc:
                 await interaction.response.edit_message(
-                    embed=warning_embed("Không thể trộm CCCD", str(exc), requester=interaction.author),
+                    embed=warning_embed(
+                        "Không thể trộm CCCD", str(exc), requester=interaction.author
+                    ),
                     view=self,
                 )
                 return
@@ -493,7 +531,11 @@ class StealIdAliasQuizView(disnake.ui.View):
                     requester=interaction.author,
                 )
             elif res.get("blocked_by_shield"):
-                kept_txt = " *(Khiên không bị vỡ nhờ Linh Thú!)*" if res.get("shield_kept") else ""
+                kept_txt = (
+                    " *(Khiên không bị vỡ nhờ Linh Thú!)*"
+                    if res.get("shield_kept")
+                    else ""
+                )
                 embed = warning_embed(
                     "Bị Bảo Vệ CCCD chặn đứng",
                     (
@@ -517,16 +559,22 @@ class StealIdAliasQuizView(disnake.ui.View):
                     "Trộm CCCD và cắm nhà cái thành công",
                     (
                         f"{self.thief.mention} đã đoán đúng biệt danh, trộm trót lọt CCCD của {self.target.mention} và đem cắm nhà cái.{broken_note}\n\n"
-                        f"- {self.thief.mention} nhận **+{fmt_coins(res['borrowed_amount'])}** *({rate_pct}% tổng tài sản ví + bank)*.\n"
-                        f"- {self.target.mention} phải dùng `/id redeem` trả **{fmt_coins(res['redeem_total'])}** *({redeem_pct}%)* trước <t:{res['due_ts']}:R>.\n"
+                        f"- {self.thief.mention} nhận **+{fmt_coins(res['borrowed_amount'])}**.\n"
+                        f"- {self.target.mention} phải dùng `/id redeem` trả **{fmt_coins(res['redeem_total'])}** trước <t:{res['due_ts']}:R>.\n"
                         f"- Quá hạn **{format_duration(due_seconds)}** chưa chuộc sẽ bị **Anh Thơ Nụ siết nợ** tự động thu họ mỗi khi có tiền."
                     ),
                     requester=interaction.author,
                 )
-            mention = self.target.mention if res["success"] or res.get("blocked_by_shield") else None
+            mention = (
+                self.target.mention
+                if res["success"] or res.get("blocked_by_shield")
+                else None
+            )
             await asyncio.gather(
-                interaction.response.edit_message(content=mention, embed=embed, view=self),
-                self._notify_target(res),
+                interaction.response.edit_message(
+                    content=mention, embed=embed, view=self
+                ),
+                notify_theft(self.target, self.thief, res),
             )
 
         return _cb
@@ -537,41 +585,15 @@ class StealIdAliasQuizView(disnake.ui.View):
         self._resolved = True
         disable_all_buttons(self)
         try:
-            cult_on = config.is_feature_enabled("cultivation", True)
-            thief_mods = (
-                await asyncio.to_thread(self.cog.db.get_destiny_modifiers, self.guild_id, self.thief.id)
-                if cult_on
-                else {}
-            )
-            target_mods = (
-                await asyncio.to_thread(self.cog.db.get_destiny_modifiers, self.guild_id, self.target.id)
-                if cult_on
-                else {}
-            )
-            iron_stacks = (
-                await asyncio.to_thread(self.cog.db.get_iron_shoe_stacks, self.guild_id, self.thief.id)
-                if cult_on and thief_mods.get("has_iron_shoe_dancer")
-                else 0
-            )
-            eff_cd = command_cooldown_seconds("id steal", thief_mods, iron_shoe_stacks=iron_stacks)
-            pw_effects = await asyncio.to_thread(
-                self.cog.db.get_effective_pathway_effects, self.guild_id, self.thief.id
-            )
-            refund_chance = float(pw_effects.get("cd_stamina_refund_pct", 0.0))
-            refund_cd = refund_chance > 0 and (random.random() * 100.0) < refund_chance
             result = await asyncio.to_thread(
                 self.cog.db.attempt_steal_cccd,
                 self.guild_id,
                 self.thief.id,
                 self.target.id,
                 guessed_correctly=False,
-                cooldown_sec=eff_cd,
+                cooldown_sec=int(self.cccd_cfg.get("steal_cooldown_sec", 7200)),
                 rate_pct=int(self.cccd_cfg.get("pawn_pct", 10)),
                 min_payout=int(self.cccd_cfg.get("min_payout", 10)),
-                payout_bonus_pct=int(thief_mods.get("id_steal_payout_pct", 0)) if cult_on else 0,
-                target_refund_pct=int(target_mods.get("rob_refund_pct", 0)) if cult_on else 0,
-                refund_cd=refund_cd,
-                iron_shoe_increment=bool(cult_on and thief_mods.get("has_iron_shoe_dancer")),
             )
         except Exception:
             result = None
@@ -590,7 +612,7 @@ class StealIdAliasQuizView(disnake.ui.View):
             except Exception:
                 pass
         if result is not None:
-            await self._notify_target(result)
+            await notify_theft(self.target, self.thief, result)
 
 
 class PotionDiscoveryView(disnake.ui.View):
@@ -605,26 +627,41 @@ class PotionDiscoveryView(disnake.ui.View):
 
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.user_id:
-            await interaction.response.send_message("Chỉ chủ nhân vật phẩm mới có thể thao tác.", ephemeral=True)
+            await interaction.response.send_message(
+                "Chỉ chủ nhân vật phẩm mới có thể thao tác.", ephemeral=True
+            )
             return False
         return True
 
     @disnake.ui.button(label="Uống Ma Dược ngay", style=disnake.ButtonStyle.success)
-    async def drink_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+    async def drink_btn(
+        self, button: disnake.ui.Button, interaction: disnake.MessageInteraction
+    ):
         try:
-            res = await asyncio.to_thread(self.db.drink_stashed_potion, self.guild_id, self.user_id, self.pathway_id)
+            res = await asyncio.to_thread(
+                self.db.drink_stashed_potion,
+                self.guild_id,
+                self.user_id,
+                self.pathway_id,
+            )
         except EconomyError as exc:
-            await interaction.response.send_message(embed=warning_embed("Không thể uống", str(exc)), ephemeral=True)
+            await interaction.response.send_message(
+                embed=warning_embed("Không thể uống", str(exc)), ephemeral=True
+            )
             return
         pdef = get_pathway_def(res["pathway_id"])
+        potion_name = (
+            pdef.potion_item_name if pdef is not None else str(res["pathway_id"])
+        )
+        pathway_name = pdef.name if pdef is not None else str(res["pathway_id"])
         seq_info = res["profile"]["seq_info"]
         disable_all_buttons(self)
         embed = success_embed(
             "Thức tỉnh thành Phi Phàm Nhân",
             (
-                f"Bạn đã uống **{pdef.potion_item_name}** và chính thức bước vào **{pdef.name}**.\n\n"
+                f"Bạn đã uống **{potion_name}** và chính thức bước vào **{pathway_name}**.\n\n"
                 f"- **Danh Sách hiện tại:** {seq_info['sequence_label']} — **{seq_info['sequence_name']}** (*{seq_info['tier_label']}*)\n"
-                f"- **Thưởng `/work`:** `+{seq_info['work_bonus_pct']}%`\n\n"
+                f"- **{seq_info['effect_label']}:** `+{seq_info['effect_pct']}%`\n\n"
                 f"Thông tin **Phi Phàm Nhân** của bạn đã được hiển thị trong `/balance`. "
                 f"Dùng `/pathway profile` để theo dõi tiêu hóa và đột phá (chỉ mình bạn thấy)."
             ),
@@ -633,13 +670,16 @@ class PotionDiscoveryView(disnake.ui.View):
         await interaction.response.edit_message(embed=embed, view=self)
 
     @disnake.ui.button(label="Cất vào kho chờ đợi", style=disnake.ButtonStyle.secondary)
-    async def keep_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+    async def keep_btn(
+        self, button: disnake.ui.Button, interaction: disnake.MessageInteraction
+    ):
         pdef = get_pathway_def(self.pathway_id)
+        potion_name = pdef.potion_item_name if pdef is not None else self.pathway_id
         disable_all_buttons(self)
         embed = info_embed(
             "Đã cất Ma Dược vào kho",
             (
-                f"Bạn đã cất gọn **{pdef.potion_item_name}** vào kho riêng tư.\n"
+                f"Bạn đã cất gọn **{potion_name}** vào kho riêng tư.\n"
                 f"Bạn có thể tiếp tục `/work` tìm Con Đường khác, hoặc dùng `/pathway awaken` bất cứ lúc nào để uống."
             ),
             requester=interaction.author,
@@ -655,12 +695,31 @@ class EconomyCommands(commands.Cog):
         self.db = get_economy_db()
         self._active_steal_sessions: set[tuple[int, int]] = set()
 
-    async def _ensure_enabled(self, inter: disnake.ApplicationCommandInteraction) -> bool:
+    async def _maybe_trigger_ky_ngo(
+        self,
+        channel: object,
+        guild_id: int,
+        member: disnake.User | disnake.Member,
+        *,
+        source: str,
+    ) -> None:
+        cult_cog = self.bot.get_cog("CultivationCommands")
+        trigger_ky_ngo = getattr(cult_cog, "maybe_trigger_ky_ngo", None)
+        if callable(trigger_ky_ngo):
+            await trigger_ky_ngo(channel, guild_id, member, source=source)
+
+    async def _ensure_enabled(
+        self, inter: disnake.ApplicationCommandInteraction
+    ) -> bool:
         if inter.guild is None:
             await send_error(inter, "Lệnh Economy chỉ sử dụng trong server.")
             return False
         if not config.is_feature_enabled("economy", True):
-            await send_error(inter, "Hệ thống Economy hiện đang tạm tắt trong cấu hình server.", title="Tính năng đang tắt")
+            await send_error(
+                inter,
+                "Hệ thống Economy hiện đang tạm tắt trong cấu hình server.",
+                title="Tính năng đang tắt",
+            )
             return False
         ch_err = config.check_economy_channel_access(getattr(inter, "channel", None))
         if ch_err:
@@ -668,7 +727,9 @@ class EconomyCommands(commands.Cog):
             return False
         return True
 
-    def _compute_user_bank_rules_sync(self, guild_id: int, user_id: int, net_worth: int) -> dict[str, int]:
+    def _compute_user_bank_rules_sync(
+        self, guild_id: int, user_id: int, net_worth: int
+    ) -> dict[str, int]:
         eco_cfg = config.get_setting("ECONOMY_CONFIG", {}) or {}
         abs_cap = int(eco_cfg.get("bank_max_balance", 0) or 0)
         base_pct = int(eco_cfg.get("bank_max_pct", 0) or 0)
@@ -683,20 +744,12 @@ class EconomyCommands(commands.Cog):
             if abs_cap > 0:
                 cap_pct = int(mods.get("bank_cap_pct", 0))
                 if cap_pct > 0:
-                    abs_cap = int(round(abs_cap * (1.0 + cap_pct / 100.0)))
+                    abs_cap = round(abs_cap * (1.0 + cap_pct / 100.0))
             if 0 < base_pct < 100:
                 eff_pct = min(85, base_pct + int(mods.get("bank_pct_bonus", 0)))
             if base_fee > 0:
                 fee_red = int(mods.get("bank_fee_reduce_pct", 0))
-                eff_fee = max(0, int(round(base_fee * (1.0 - fee_red / 100.0))))
-
-        pet_bonuses = self.db.get_pet_bonuses(guild_id, user_id)
-        pet_cap_pct = int(pet_bonuses.get("bank_cap_pct", 0))
-        if pet_cap_pct > 0:
-            if abs_cap > 0:
-                abs_cap = int(round(abs_cap * (1.0 + pet_cap_pct / 100.0)))
-            if 0 < base_pct < 100:
-                eff_pct = min(90, eff_pct + pet_cap_pct)
+                eff_fee = max(0, round(base_fee * (1.0 - fee_red / 100.0)))
 
         effective_cap = compute_effective_bank_cap(
             net_worth,
@@ -713,16 +766,24 @@ class EconomyCommands(commands.Cog):
             "wd_cd": wd_cd,
         }
 
-    async def _run_balance(self, inter: disnake.ApplicationCommandInteraction, member: disnake.Member | None):
-        if not await self._ensure_enabled(inter):
+    async def _run_balance(
+        self,
+        inter: disnake.ApplicationCommandInteraction,
+        member: disnake.Member | None,
+    ):
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
         target = member or inter.author
         if target.bot:
             await send_error(inter, "Bot không có ví tiền.")
             return
 
+        guild = inter.guild
         wallet, rank = await asyncio.to_thread(
-            lambda: (self.db.get_wallet(inter.guild.id, target.id), self.db.get_user_rank(inter.guild.id, target.id))
+            lambda: (
+                self.db.get_wallet(guild.id, target.id),
+                self.db.get_user_rank(guild.id, target.id),
+            )
         )
         net_casino = wallet["casino_net"]
         net_sign = "+" if net_casino > 0 else ""
@@ -739,21 +800,34 @@ class EconomyCommands(commands.Cog):
             requester=inter.author,
         )
         bank_rules = await asyncio.to_thread(
-            self._compute_user_bank_rules_sync, inter.guild.id, target.id, wallet["net_worth"]
+            self._compute_user_bank_rules_sync,
+            inter.guild.id,
+            target.id,
+            wallet["net_worth"],
         )
         cult_prof = None
         if config.is_feature_enabled("cultivation", True):
-            cult_prof = await asyncio.to_thread(self.db.get_cultivation_profile, inter.guild.id, target.id)
+            cult_prof = await asyncio.to_thread(
+                self.db.get_cultivation_profile, inter.guild.id, target.id
+            )
         eff_cap = bank_rules["effective_cap"]
-        pct_label = f" ({bank_rules['eff_pct']}% tổng TS)" if bank_rules["eff_pct"] > 0 else ""
+        pct_label = (
+            f" ({bank_rules['eff_pct']}% tổng TS)" if bank_rules["eff_pct"] > 0 else ""
+        )
         bank_str = (
             f"**{fmt_coins(wallet['bank'])}** / `{fmt_coins(eff_cap)}`{pct_label}"
             if eff_cap > 0
             else f"**{fmt_coins(wallet['bank'])}**"
         )
-        embed.add_field(name="Ví tiền mặt", value=f"**{fmt_coins(wallet['balance'])}**", inline=True)
+        embed.add_field(
+            name="Ví tiền mặt", value=f"**{fmt_coins(wallet['balance'])}**", inline=True
+        )
         embed.add_field(name="Ngân hàng (An toàn)", value=bank_str, inline=True)
-        embed.add_field(name="Tổng tài sản", value=f"**{fmt_coins(wallet['net_worth'])}**", inline=True)
+        embed.add_field(
+            name="Tổng tài sản",
+            value=f"**{fmt_coins(wallet['net_worth'])}**",
+            inline=True,
+        )
         embed.add_field(
             name="Thu nhập từ Activity",
             value=f"**{fmt_coins(wallet['total_earned_activity'])}**\n*(Chat, Voice, Reaction, Daily, Work)*",
@@ -775,8 +849,12 @@ class EconomyCommands(commands.Cog):
                 if nr_info
                 else f"{r_info['badge']} **{r_info['name']}** (`{cult_prof['exp']:,} Tu Vi` — Đỉnh Phong)"
             )
-            embed.add_field(name="Cảnh giới Tu Luyện (/khivan)", value=tuvi_txt, inline=True)
-        pathway_prof = await asyncio.to_thread(self.db.get_pathway_profile, inter.guild.id, target.id)
+            embed.add_field(
+                name="Cảnh giới Tu Luyện (/khivan)", value=tuvi_txt, inline=True
+            )
+        pathway_prof = await asyncio.to_thread(
+            self.db.get_pathway_profile, inter.guild.id, target.id
+        )
         seq_info = pathway_prof["seq_info"]
         if seq_info["is_beyonder"]:
             embed.add_field(
@@ -788,26 +866,34 @@ class EconomyCommands(commands.Cog):
                 inline=True,
             )
         if config.is_feature_enabled("stories", True):
-            story_mods = await asyncio.to_thread(self.db.get_story_modifiers, inter.guild.id, target.id)
+            story_mods = await asyncio.to_thread(
+                self.db.get_story_modifiers, inter.guild.id, target.id
+            )
             if int(story_mods.get("unlocked_count", 0) or 0) > 0:
                 highest_label = str(story_mods.get("highest_tier_label") or "Lịch Sử")
                 story_txt = (
                     f"**{story_mods['unlocked_count']}/{len(STORY_ORDER)}** Câu Chuyện\n"
                     f"Cao nhất: **[{highest_label}]** • Điểm: `{story_mods.get('total_score', 0)}`"
                 )
-                embed.add_field(name="Câu Chuyện (/story)", value=story_txt, inline=True)
-        pet_bonuses = await asyncio.to_thread(self.db.get_pet_bonuses, inter.guild.id, target.id)
-        if pet_bonuses["equipped_pet"] is not None:
-            ep = pet_bonuses["equipped_pet"]
+                embed.add_field(
+                    name="Câu Chuyện (/story)", value=story_txt, inline=True
+                )
+        pet_bonuses = await asyncio.to_thread(
+            self.db.get_pet_bonuses, inter.guild.id, target.id
+        )
+        if pet_bonuses["equipped"]:
+            from utils.story_pet_data import PET_DEFS
+
             embed.add_field(
-                name="Linh Thú Đồng Hành (/pet)",
-                value=(
-                    f"{ep['tier_tag']} **{ep['name']}**\n"
-                    f"Cấp **Lv.{ep['level']}** • **{'★' * int(ep['stars'])}**"
+                name="Bạn đồng hành (/pet)",
+                value="\n".join(
+                    f"#{pet['id']} {PET_DEFS[pet['pet_id']]['name']} • Lv.{pet['level']}"
+                    for pet in pet_bonuses["equipped"]
                 ),
-                inline=True,
             )
-        cccd_loan = await asyncio.to_thread(self.db.get_cccd_loan, inter.guild.id, target.id)
+        cccd_loan = await asyncio.to_thread(
+            self.db.get_cccd_loan, inter.guild.id, target.id
+        )
         if cccd_loan is not None:
             lender_note = (
                 f" • Chủ nợ: <@{cccd_loan['lender_id']}>"
@@ -824,41 +910,59 @@ class EconomyCommands(commands.Cog):
                     f"**CCCD đang bị thế chấp/cầm cố**{lender_note}\n"
                     f"Cần chuộc: **{fmt_coins(cccd_loan['debt_remaining'])}** • Hạn: <t:{cccd_loan['due_ts']}:R>"
                 )
-            embed.add_field(name="Tình trạng CCCD (/id redeem)", value=cccd_txt, inline=False)
+            embed.add_field(
+                name="Tình trạng CCCD (/id redeem)", value=cccd_txt, inline=False
+            )
         await inter.response.send_message(embed=embed)
 
-    @commands.slash_command(name="balance", description="Xem số dư ví, ngân hàng và thống kê Economy")
+    @commands.slash_command(
+        name="balance", description="Xem số dư ví, ngân hàng và thống kê Economy"
+    )
     async def balance(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        member: disnake.Member = commands.Param(default=None, description="Thành viên muốn xem (bỏ trống = chính bạn)"),
+        member: disnake.Member = commands.Param(
+            default=None, description="Thành viên muốn xem (bỏ trống = chính bạn)"
+        ),
     ):
         await self._run_balance(inter, member)
 
-    @commands.slash_command(name="bal", description="Alias của /balance — Xem số dư ví tiền")
+    @commands.slash_command(
+        name="bal", description="Alias của /balance — Xem số dư ví tiền"
+    )
     async def bal(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        member: disnake.Member = commands.Param(default=None, description="Thành viên muốn xem"),
+        member: disnake.Member = commands.Param(
+            default=None, description="Thành viên muốn xem"
+        ),
     ):
         await self._run_balance(inter, member)
 
-    @commands.slash_command(name="daily", description="Điểm danh hằng ngày nhận coin và tích chuỗi streak")
+    @commands.slash_command(
+        name="daily", description="Điểm danh hằng ngày nhận coin và tích chuỗi streak"
+    )
     async def daily(self, inter: disnake.ApplicationCommandInteraction):
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
         eco_cfg = config.get_setting("ECONOMY_CONFIG", {}) or {}
         cult_on = config.is_feature_enabled("cultivation", True)
-        mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, inter.author.id) if cult_on else {}
+        mods = (
+            await asyncio.to_thread(
+                self.db.get_destiny_modifiers, inter.guild.id, inter.author.id
+            )
+            if cult_on
+            else {}
+        )
         d_mult = 1.0 + int(mods.get("daily_reward_pct", 0)) / 100.0
         try:
             res = await asyncio.to_thread(
                 self.db.claim_daily,
                 inter.guild.id,
                 inter.author.id,
-                base=int(round(int(eco_cfg.get("daily_base", 250)) * d_mult)),
-                streak_bonus=int(round(int(eco_cfg.get("daily_streak_bonus", 50)) * d_mult)),
-                streak_cap=int(round(int(eco_cfg.get("daily_streak_cap", 700)) * d_mult)),
+                base=round(int(eco_cfg.get("daily_base", 250)) * d_mult),
+                streak_bonus=round(int(eco_cfg.get("daily_streak_bonus", 50)) * d_mult),
+                streak_cap=round(int(eco_cfg.get("daily_streak_cap", 700)) * d_mult),
             )
         except CooldownError as exc:
             await inter.response.send_message(
@@ -874,11 +978,22 @@ class EconomyCommands(commands.Cog):
         exp_note = ""
         streak_box_note = ""
         if cult_on:
-            exp_res = await asyncio.to_thread(self.db.add_cultivation_exp, inter.guild.id, inter.author.id, 120)
+            exp_res = await asyncio.to_thread(
+                self.db.add_cultivation_exp, inter.guild.id, inter.author.id, 120
+            )
             exp_note = f"\nTu Vi tăng **+{exp_res['added_exp']:,}** (tổng `{exp_res['exp']:,}`)."
-            if mods.get("has_than_tai_streak") and res["streak"] % 5 == 0:
-                if await asyncio.to_thread(self.db.grant_inventory_by_effect, inter.guild.id, inter.author.id, "mystery_box", 1):
-                    streak_box_note = "\n🎁 **Thần Tài Nhập Thể**: Chuỗi chia hết cho 5 — tặng **+1 Hộp Quà Bí Ẩn**!"
+            if (
+                mods.get("has_than_tai_streak")
+                and res["streak"] % 5 == 0
+                and await asyncio.to_thread(
+                    self.db.grant_inventory_by_effect,
+                    inter.guild.id,
+                    inter.author.id,
+                    "mystery_box",
+                    1,
+                )
+            ):
+                streak_box_note = "\n🎁 **Thần Tài Nhập Thể**: Chuỗi chia hết cho 5 — tặng **+1 Hộp Quà Bí Ẩn**!"
 
         freeze_note = (
             "\n*(Đã tự động dùng **1x Đóng Băng Streak Daily** để giữ nguyên chuỗi của bạn!)*"
@@ -891,6 +1006,8 @@ class EconomyCommands(commands.Cog):
             if res.get("garnished", 0) > 0
             else ""
         )
+        if res.get("interest"):
+            freeze_note += f"\nBao gồm **{fmt_coins(res['interest'])}** tiền lãi."
         pet_lv = res.get("pet_level_up")
         pet_note = (
             f"\nLinh Thú **{pet_lv['pet_name']}** đã lên cấp **Lv.{pet_lv['new_level']}**!"
@@ -903,91 +1020,83 @@ class EconomyCommands(commands.Cog):
             author=inter.author,
             requester=inter.author,
         )
-        embed.add_field(name="Chuỗi điểm danh", value=f"**{res['streak']} ngày liên tiếp**", inline=True)
-        embed.add_field(name="Số dư ví hiện tại", value=f"**{fmt_coins(res['balance'])}**", inline=True)
+        embed.add_field(
+            name="Chuỗi điểm danh",
+            value=f"**{res['streak']} ngày liên tiếp**",
+            inline=True,
+        )
+        embed.add_field(
+            name="Số dư ví hiện tại",
+            value=f"**{fmt_coins(res['balance'])}**",
+            inline=True,
+        )
         await inter.response.send_message(embed=embed)
 
-        cult_cog = self.bot.get_cog("CultivationCommands")
-        if cult_cog is not None and hasattr(cult_cog, "maybe_trigger_ky_ngo"):
-            await cult_cog.maybe_trigger_ky_ngo(inter.channel, inter.guild.id, inter.author, source="daily")
+        await self._maybe_trigger_ky_ngo(
+            inter.channel, inter.guild.id, inter.author, source="daily"
+        )
 
-    @commands.slash_command(name="work", description="Làm việc kiếm thêm coin theo thời gian hồi")
+    @commands.slash_command(
+        name="work", description="Làm việc kiếm thêm coin theo thời gian hồi"
+    )
     async def work(self, inter: disnake.ApplicationCommandInteraction):
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
         eco_cfg = config.get_setting("ECONOMY_CONFIG", {}) or {}
         pathway_cfg = config.get_setting("PATHWAY_CONFIG", {}) or {}
         cult_on = config.is_feature_enabled("cultivation", True)
         stories_on = config.is_feature_enabled("stories", True)
-        mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, inter.author.id) if cult_on else {}
+        mods = (
+            await asyncio.to_thread(
+                self.db.get_destiny_modifiers, inter.guild.id, inter.author.id
+            )
+            if cult_on
+            else {}
+        )
         story_mods = (
-            await asyncio.to_thread(self.db.get_story_modifiers, inter.guild.id, inter.author.id)
+            await asyncio.to_thread(
+                self.db.get_story_modifiers, inter.guild.id, inter.author.id
+            )
             if stories_on
             else {}
         )
-        pathway_prof = await asyncio.to_thread(self.db.get_pathway_profile, inter.guild.id, inter.author.id)
-        pw_effects = await asyncio.to_thread(self.db.get_effective_pathway_effects, inter.guild.id, inter.author.id)
-        pet_bonuses = await asyncio.to_thread(self.db.get_pet_bonuses, inter.guild.id, inter.author.id)
-        wallet_now = await asyncio.to_thread(self.db.get_wallet, inter.guild.id, inter.author.id)
+        pathway_prof = await asyncio.to_thread(
+            self.db.get_pathway_profile, inter.guild.id, inter.author.id
+        )
+        pet_bonuses = await asyncio.to_thread(
+            self.db.get_pet_bonuses, inter.guild.id, inter.author.id
+        )
+        seq_info = pathway_prof["seq_info"]
         jdef = get_job_def(pathway_prof["job_id"])
-
-        iron_stacks = (
-            await asyncio.to_thread(self.db.get_iron_shoe_stacks, inter.guild.id, inter.author.id)
-            if cult_on and mods.get("has_iron_shoe_dancer")
-            else 0
-        )
-        shared_partners = (
-            await asyncio.to_thread(self.db.get_shared_blessing_partners, inter.guild.id, inter.author.id)
-            if cult_on and mods.get("has_shared_blessing")
-            else []
-        )
 
         w_min = int(eco_cfg.get("work_min", 80))
         w_max = int(eco_cfg.get("work_max", 180))
         cd_red = int(mods.get("work_cd_reduce_pct", 0)) if cult_on else 0
         story_cd_min = int(story_mods.get("work_cd_reduce_min", 0)) if stories_on else 0
         cd = command_cooldown_seconds(
-            "work",
-            mods,
-            story_mods=story_mods if stories_on else None,
-            iron_shoe_stacks=iron_stacks,
+            "work", mods, story_mods=story_mods if stories_on else None
         )
         raw_reward = random.randint(min(w_min, w_max), max(w_min, w_max))
-        story_work_pct = int(story_mods.get("work_reward_pct", 0)) if stories_on else 0
-        tier3_work_pct = int(story_mods.get("tier3_work_pct", 0)) if stories_on else 0
-        payout_info = compute_work_payout(
-            raw_reward,
-            destiny_mods=mods if cult_on else {},
-            pathway_work_pct=int(pw_effects.get("work_bonus_pct", 0)),
-            pet_work_pct=int(pet_bonuses.get("pet_work_pct", 0)),
-            story_work_pct=story_work_pct,
-            tier_unknown_work_pct=tier3_work_pct,
-            story_amp_pct=0.0,  # Đã khuếch đại sẵn trong story_mods bởi Con Đường ■■
-            iron_shoe_stack_pct=iron_stacks,
-            wallet_cash=int(wallet_now.get("balance", 0)),
+        path_pet_pct = float(seq_info.get("work_bonus_pct", 0)) + float(
+            pet_bonuses.get("pet_work_pct", 0)
         )
-        reward = int(payout_info["total"])
-        job = random.choice(jdef.work_scenarios) if jdef is not None else random.choice(WORK_SCENARIOS)
-
-        # Quá Tải Động Cơ: 20% xác suất cooldown lần kế tiếp tăng lên 3 giờ
-        overload_triggered = bool(cult_on and mods.get("has_engine_overload") and random.random() < 0.20)
-        # Con Đường Chung Mạt: tỉ lệ hoàn cooldown /work
-        refund_chance = float(pw_effects.get("cd_stamina_refund_pct", 0.0))
-        refund_cd = refund_chance > 0 and (random.random() * 100.0) < refund_chance
+        story_work_pct = int(story_mods.get("work_reward_pct", 0)) if stories_on else 0
+        job = (
+            random.choice(jdef.work_scenarios)
+            if jdef is not None
+            else random.choice(WORK_SCENARIOS)
+        )
 
         try:
             res = await asyncio.to_thread(
                 self.db.claim_work,
                 inter.guild.id,
                 inter.author.id,
-                reward=reward,
+                reward=raw_reward,
+                path_pet_pct=path_pet_pct,
                 cooldown_sec=cd,
                 job_title=job,
                 raw_reward=raw_reward,
-                overload_triggered=overload_triggered,
-                refund_cd=refund_cd,
-                iron_shoe_increment=bool(cult_on and mods.get("has_iron_shoe_dancer")),
-                shared_partner_ids=shared_partners,
             )
         except CooldownError as exc:
             cd_parts: list[str] = []
@@ -1010,23 +1119,37 @@ class EconomyCommands(commands.Cog):
             self.db.process_work_pathway_tick,
             inter.guild.id,
             inter.author.id,
-            lotm_drop_chance=float(pathway_cfg.get("lotm_drop_chance", 0.03)),
-            special_drop_chance=float(pathway_cfg.get("special_drop_chance", 0.02)),
-            affinity_drop_bonus=float(pathway_cfg.get("affinity_drop_bonus", 0.004)),
-            beyonder_lotm_drop_chance=float(pathway_cfg.get("beyonder_lotm_drop_chance", 0.01)),
-            beyonder_special_drop_chance=float(pathway_cfg.get("beyonder_special_drop_chance", 0.006)),
-            beyonder_affinity_bonus=float(pathway_cfg.get("beyonder_affinity_bonus", 0.002)),
-            potion_pity_max=int(pathway_cfg.get("potion_pity_works", 200)),
-            digestion_chance=float(pathway_cfg.get("digestion_chance", DIGESTION_TRIGGER_CHANCE)),
+            lotm_drop_chance=float(pathway_cfg.get("lotm_drop_chance", 0.036)),
+            special_drop_chance=float(pathway_cfg.get("special_drop_chance", 0.024)),
+            affinity_drop_bonus=float(pathway_cfg.get("affinity_drop_bonus", 0.005)),
+            beyonder_lotm_drop_chance=float(
+                pathway_cfg.get("beyonder_lotm_drop_chance", 0.015)
+            ),
+            beyonder_special_drop_chance=float(
+                pathway_cfg.get("beyonder_special_drop_chance", 0.01)
+            ),
+            beyonder_affinity_bonus=float(
+                pathway_cfg.get("beyonder_affinity_bonus", 0.003)
+            ),
+            potion_pity_max=int(pathway_cfg.get("potion_pity_works", 100)),
+            digestion_chance=float(
+                pathway_cfg.get("digestion_chance", DIGESTION_TRIGGER_CHANCE)
+            ),
             digestion_gain_min=int(pathway_cfg.get("digestion_gain_min", 20)),
             digestion_gain_max=int(pathway_cfg.get("digestion_gain_max", 30)),
-            material_chance=float(pathway_cfg.get("material_drop_chance", MATERIAL_DROP_CHANCE)),
-            material_pity_max=int(pathway_cfg.get("material_pity_works", MATERIAL_PITY_WORKS)),
+            material_chance=float(
+                pathway_cfg.get("material_drop_chance", MATERIAL_DROP_CHANCE)
+            ),
+            material_pity_max=int(
+                pathway_cfg.get("material_pity_works", MATERIAL_PITY_WORKS)
+            ),
         )
 
         exp_note = ""
         if cult_on:
-            exp_res = await asyncio.to_thread(self.db.add_cultivation_exp, inter.guild.id, inter.author.id, 45)
+            exp_res = await asyncio.to_thread(
+                self.db.add_cultivation_exp, inter.guild.id, inter.author.id, 45
+            )
             exp_note = f"\nTu Vi tăng **+{exp_res['added_exp']:,}**."
 
         job_prefix = f"**[{jdef.name}]** " if jdef is not None else ""
@@ -1043,20 +1166,19 @@ class EconomyCommands(commands.Cog):
             else ""
         )
         story_note = (
-            f"\nHiệu ứng Câu Chuyện: **+{payout_info['story_pct']:.0f}%** thưởng `/work`."
-            if payout_info["story_pct"] > 0
+            f"\nHiệu ứng Câu Chuyện: **+{story_work_pct}%** thưởng `/work`."
+            if story_work_pct > 0
             else ""
         )
-        if payout_info["tier3_pct"] > 0:
-            story_note += f"\nDiệt Thế Chấn Động (Bậc 3): **+{payout_info['tier3_pct']:.0f}%**."
-        if res.get("cd_refunded"):
-            story_note += "\n**Con Đường Chung Mạt:** Hoàn toàn bộ thời gian hồi lệnh `/work`!"
-        elif res.get("overload_triggered"):
-            story_note += "\n**Quá Tải Động Cơ:** Hồi chiêu `/work` lần tới tăng lên **3 giờ**!"
-        if res.get("shared_payouts"):
-            mentions = ", ".join(f"<@{p['user_id']}>" for p in res["shared_payouts"])
-            story_note += f"\n**Có Phúc Cùng Hưởng:** Chia đều `{fmt_coins(res['gross_reward'])}` cùng {mentions}."
-        job_tip = "\n*Mẹo: Dùng `/pathway job` để chọn nghề nghiệp của riêng bạn.*" if jdef is None else ""
+        if res.get("shared_with"):
+            story_note += (
+                f"\nĐã chia thưởng cho nhóm {len(res['shared_with']) + 1} người."
+            )
+        job_tip = (
+            "\n*Mẹo: Dùng `/pathway job` để chọn nghề nghiệp của riêng bạn.*"
+            if jdef is None
+            else ""
+        )
 
         embed = success_embed(
             "Hoàn thành công việc",
@@ -1064,14 +1186,22 @@ class EconomyCommands(commands.Cog):
             author=inter.author,
             requester=inter.author,
         )
-        cd_tags: list[str] = [format_duration(cd)]
+        cd_tags: list[str] = [
+            format_duration(max(0, res["next_work_ts"] - int(time.time())))
+        ]
         if story_cd_min > 0:
             cd_tags.append(f"Câu Chuyện -{story_cd_min}p")
         if cd_red > 0:
             cd_tags.append(f"Khí Vận -{cd_red}%")
         work_cd_suffix = f" *({' • '.join(cd_tags)})*"
-        embed.add_field(name="Ví hiện tại", value=f"**{fmt_coins(res['balance'])}**", inline=True)
-        embed.add_field(name="Lần làm việc tiếp theo", value=f"<t:{res['next_work_ts']}:R>{work_cd_suffix}", inline=True)
+        embed.add_field(
+            name="Ví hiện tại", value=f"**{fmt_coins(res['balance'])}**", inline=True
+        )
+        embed.add_field(
+            name="Lần làm việc tiếp theo",
+            value=f"<t:{res['next_work_ts']}:R>{work_cd_suffix}",
+            inline=True,
+        )
         await inter.response.send_message(embed=embed)
 
         # Secret private (ephemeral) notification for Beyonder drops & digestion
@@ -1086,22 +1216,27 @@ class EconomyCommands(commands.Cog):
 
             if dropped_pid:
                 pdef = get_pathway_def(dropped_pid)
-                if tick.get("first_discovery"):
-                    lines.append(FIRST_DISCOVERY_LORE)
-                    lines.append("-" * 28)
-                pity_tag = " *(Kích hoạt bảo hiểm)*" if tick.get("hit_pity") else ""
-                lines.append(
-                    f"**Bạn vừa nhặt được Ma Dược bí ẩn:** **{pdef.potion_item_name}**{pity_tag}\n"
-                    f"- Con Đường: **{pdef.name}**\n"
-                    f"- Danh Sách 9: **{pdef.sequence_name(9)}**"
-                )
-                if not p_seq["is_beyonder"]:
-                    lines.append("\nBạn muốn **uống ngay** để trở thành Phi Phàm Nhân hay **cất vào kho** chờ đợi?")
-                    view = PotionDiscoveryView(self.db, inter.guild.id, inter.author.id, pdef.id)
-                else:
+                if pdef is not None:
+                    if tick.get("first_discovery"):
+                        lines.append(FIRST_DISCOVERY_LORE)
+                        lines.append("-" * 28)
+                    pity_tag = " *(Kích hoạt bảo hiểm)*" if tick.get("hit_pity") else ""
                     lines.append(
-                        "\n*Đã tự động cất vào kho riêng. Bạn có thể mua **Thuốc Chuyển Đổi Con Đường (5,000)** ở `/shop` và dùng `/pathway switch` nếu muốn đổi Con Đường (giữ nguyên cấp Danh Sách).*"
+                        f"**Bạn vừa nhặt được Ma Dược bí ẩn:** **{pdef.potion_item_name}**{pity_tag}\n"
+                        f"- Con Đường: **{pdef.name}**\n"
+                        f"- Danh Sách 9: **{pdef.sequence_name(9)}**"
                     )
+                    if not p_seq["is_beyonder"]:
+                        lines.append(
+                            "\nBạn muốn **uống ngay** để trở thành Phi Phàm Nhân hay **cất vào kho** chờ đợi?"
+                        )
+                        view = PotionDiscoveryView(
+                            self.db, inter.guild.id, inter.author.id, pdef.id
+                        )
+                    else:
+                        lines.append(
+                            "\n*Đã tự động cất vào kho riêng. Bạn có thể mua **Thuốc Chuyển Đổi Con Đường (15,000)** ở `/shop` và dùng `/pathway switch` nếu muốn đổi Con Đường (đường mới bắt đầu ở DS9).*"
+                        )
 
             if dig_added > 0:
                 lines.append(
@@ -1109,7 +1244,9 @@ class EconomyCommands(commands.Cog):
                 )
             if dropped_mat:
                 cur_pdef = get_pathway_def(prof["pathway_id"])
-                mat_name = cur_pdef.characteristic_name if cur_pdef else "Đặc Tính Phi Phàm"
+                mat_name = (
+                    cur_pdef.characteristic_name if cur_pdef else "Đặc Tính Phi Phàm"
+                )
                 lines.append(
                     f"\n**Nhặt được nguyên liệu:** `+1 {mat_name}` (đang có **{prof['materials']}**)"
                 )
@@ -1136,38 +1273,55 @@ class EconomyCommands(commands.Cog):
                 source="work",
             )
 
-        cult_cog = self.bot.get_cog("CultivationCommands")
-        if cult_cog is not None and hasattr(cult_cog, "maybe_trigger_ky_ngo"):
-            await cult_cog.maybe_trigger_ky_ngo(inter.channel, inter.guild.id, inter.author, source="work")
+        await self._maybe_trigger_ky_ngo(
+            inter.channel, inter.guild.id, inter.author, source="work"
+        )
 
-    @commands.slash_command(name="deposit", description="Gửi coin từ ví vào ngân hàng (an toàn trước /rob)")
+    @commands.slash_command(
+        name="deposit", description="Gửi coin từ ví vào ngân hàng (an toàn trước /rob)"
+    )
     async def deposit(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        amount: str = commands.Param(description="Số tiền muốn gửi (hoặc nhập 'all' / 'half')"),
+        amount: str = commands.Param(
+            description="Số tiền muốn gửi (hoặc nhập 'all' / 'half')"
+        ),
     ):
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
-        wallet = await asyncio.to_thread(self.db.get_wallet, inter.guild.id, inter.author.id)
+        wallet = await asyncio.to_thread(
+            self.db.get_wallet, inter.guild.id, inter.author.id
+        )
         rules = await asyncio.to_thread(
-            self._compute_user_bank_rules_sync, inter.guild.id, inter.author.id, wallet["net_worth"]
+            self._compute_user_bank_rules_sync,
+            inter.guild.id,
+            inter.author.id,
+            wallet["net_worth"],
         )
         eff_cap = rules["effective_cap"]
         try:
             if amount.strip().lower() in ("all", "max") and eff_cap > 0:
                 remaining = max(0, eff_cap - wallet["bank"])
                 if remaining <= 0:
-                    pct_hint = f" ({rules['eff_pct']}% tổng tài sản)" if rules["eff_pct"] > 0 else ""
+                    pct_hint = (
+                        f" ({rules['eff_pct']}% tổng tài sản)"
+                        if rules["eff_pct"] > 0
+                        else ""
+                    )
                     raise EconomyError(
                         f"Ngân hàng của bạn đã đạt giới hạn tối đa (**{fmt_coins(eff_cap)}**{pct_hint}). Không thể gửi thêm!"
                     )
                 if wallet["balance"] <= 0:
-                    raise InsufficientFundsError(wallet["balance"], 1, "Ví của bạn hiện không có coin để gửi.")
+                    raise InsufficientFundsError(
+                        wallet["balance"], 1, "Ví của bạn hiện không có coin để gửi."
+                    )
                 parsed = min(wallet["balance"], remaining)
             else:
                 parsed = _parse_amount(amount, wallet["balance"])
                 if parsed <= 0:
-                    raise InsufficientFundsError(wallet["balance"], 1, "Ví của bạn hiện không có coin để gửi.")
+                    raise InsufficientFundsError(
+                        wallet["balance"], 1, "Ví của bạn hiện không có coin để gửi."
+                    )
             updated = await asyncio.to_thread(
                 self.db.bank_move,
                 inter.guild.id,
@@ -1182,15 +1336,9 @@ class EconomyCommands(commands.Cog):
             await send_error(inter, str(exc))
             return
 
-        extra_notes = []
-        if updated.get("interest_earned", 0) > 0:
-            extra_notes.append(f"Lãi **Kỳ Quan Thứ 8**: **+{fmt_coins(updated['interest_earned'])}**")
-        if updated.get("excess_refunded", 0) > 0:
-            extra_notes.append(f"Hoàn về ví phần vượt trần lãi: **{fmt_coins(updated['excess_refunded'])}**")
-        extra_str = ("\n" + "\n".join(extra_notes)) if extra_notes else ""
         embed = success_embed(
             "Đã gửi vào Ngân hàng",
-            f"Đã chuyển **{fmt_coins(parsed)}** vào tài khoản ngân hàng an toàn.{extra_str}",
+            f"Đã chuyển **{fmt_coins(parsed)}** vào tài khoản ngân hàng an toàn.",
             requester=inter.author,
         )
         pct_hint = f" ({rules['eff_pct']}% tổng TS)" if rules["eff_pct"] > 0 else ""
@@ -1199,26 +1347,41 @@ class EconomyCommands(commands.Cog):
             if eff_cap > 0
             else f"**{fmt_coins(updated['bank'])}**"
         )
-        embed.add_field(name="Ví tiền mặt", value=f"**{fmt_coins(updated['balance'])}**", inline=True)
+        embed.add_field(
+            name="Ví tiền mặt",
+            value=f"**{fmt_coins(updated['balance'])}**",
+            inline=True,
+        )
         embed.add_field(name="Ngân hàng", value=bank_after_str, inline=True)
         await inter.response.send_message(embed=embed)
 
-    @commands.slash_command(name="withdraw", description="Rút coin từ ngân hàng về ví để sử dụng / đặt cược")
+    @commands.slash_command(
+        name="withdraw", description="Rút coin từ ngân hàng về ví để sử dụng / đặt cược"
+    )
     async def withdraw(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        amount: str = commands.Param(description="Số tiền muốn rút (hoặc nhập 'all' / 'half')"),
+        amount: str = commands.Param(
+            description="Số tiền muốn rút (hoặc nhập 'all' / 'half')"
+        ),
     ):
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
-        wallet = await asyncio.to_thread(self.db.get_wallet, inter.guild.id, inter.author.id)
+        wallet = await asyncio.to_thread(
+            self.db.get_wallet, inter.guild.id, inter.author.id
+        )
         rules = await asyncio.to_thread(
-            self._compute_user_bank_rules_sync, inter.guild.id, inter.author.id, wallet["net_worth"]
+            self._compute_user_bank_rules_sync,
+            inter.guild.id,
+            inter.author.id,
+            wallet["net_worth"],
         )
         try:
             parsed = _parse_amount(amount, wallet["bank"])
             if parsed <= 0:
-                raise InsufficientFundsError(wallet["bank"], 1, "Ngân hàng của bạn hiện không có coin để rút.")
+                raise InsufficientFundsError(
+                    wallet["bank"], 1, "Ngân hàng của bạn hiện không có coin để rút."
+                )
             updated = await asyncio.to_thread(
                 self.db.bank_move,
                 inter.guild.id,
@@ -1244,25 +1407,41 @@ class EconomyCommands(commands.Cog):
 
         fee = int(updated.get("fee", 0) or 0)
         received = int(updated.get("received", parsed))
-        fee_note = f" *(Phí rút {updated.get('fee_pct', 0)}%: `-{fmt_coins(fee)}`, thực nhận **{fmt_coins(received)}**)*" if fee > 0 else ""
-        cd_note = f"\nLượt rút kế tiếp: <t:{updated['next_withdraw_ts']}:R>." if updated.get("next_withdraw_ts") else ""
+        fee_note = (
+            f" *(Phí rút {updated.get('fee_pct', 0)}%: `-{fmt_coins(fee)}`, thực nhận **{fmt_coins(received)}**)*"
+            if fee > 0
+            else ""
+        )
+        cd_note = (
+            f"\nLượt rút kế tiếp: <t:{updated['next_withdraw_ts']}:R>."
+            if updated.get("next_withdraw_ts")
+            else ""
+        )
         embed = success_embed(
             "Đã rút tiền từ Ngân hàng",
             f"Đã rút **{fmt_coins(parsed)}** về ví tiền mặt.{fee_note}{cd_note}",
             requester=inter.author,
         )
-        embed.add_field(name="Ví tiền mặt", value=f"**{fmt_coins(updated['balance'])}**", inline=True)
-        embed.add_field(name="Ngân hàng", value=f"**{fmt_coins(updated['bank'])}**", inline=True)
+        embed.add_field(
+            name="Ví tiền mặt",
+            value=f"**{fmt_coins(updated['balance'])}**",
+            inline=True,
+        )
+        embed.add_field(
+            name="Ngân hàng", value=f"**{fmt_coins(updated['bank'])}**", inline=True
+        )
         await inter.response.send_message(embed=embed)
 
-    @commands.slash_command(name="pay", description="Chuyển coin cho một thành viên khác")
+    @commands.slash_command(
+        name="pay", description="Chuyển coin cho một thành viên khác"
+    )
     async def pay(
         self,
         inter: disnake.ApplicationCommandInteraction,
         member: disnake.Member = commands.Param(description="Người nhận coin"),
         amount: int = commands.Param(ge=1, description="Số tiền muốn chuyển"),
     ):
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
         if member.bot:
             await send_error(inter, "Không thể chuyển coin cho bot.")
@@ -1273,10 +1452,12 @@ class EconomyCommands(commands.Cog):
 
         tax_pct = int(config.get_nested("ECONOMY_CONFIG.transfer_tax_pct", 0) or 0)
         if tax_pct > 0 and config.is_feature_enabled("cultivation", True):
-            mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, inter.author.id)
+            mods = await asyncio.to_thread(
+                self.db.get_destiny_modifiers, inter.guild.id, inter.author.id
+            )
             tax_red = int(mods.get("pay_tax_reduce_pct", 0))
             if tax_red > 0:
-                tax_pct = max(0, int(round(tax_pct * (1.0 - tax_red / 100.0))))
+                tax_pct = max(0, round(tax_pct * (1.0 - tax_red / 100.0)))
         try:
             res = await asyncio.to_thread(
                 self.db.transfer,
@@ -1290,17 +1471,31 @@ class EconomyCommands(commands.Cog):
             await send_error(inter, str(exc))
             return
 
-        tax_note = f"\nThuế giao dịch ({tax_pct}%): `{fmt_coins(res['tax'])}`" if res["tax"] > 0 else ""
+        tax_note = (
+            f"\nThuế giao dịch ({tax_pct}%): `{fmt_coins(res['tax'])}`"
+            if res["tax"] > 0
+            else ""
+        )
         embed = success_embed(
             "Chuyển khoản thành công",
             f"{inter.author.mention} đã chuyển **{fmt_coins(res['received'])}** cho {member.mention}.{tax_note}",
             requester=inter.author,
         )
-        embed.add_field(name="Ví còn lại của bạn", value=f"**{fmt_coins(res['sender_balance'])}**", inline=True)
-        embed.add_field(name=f"Ví của {member.display_name}", value=f"**{fmt_coins(res['receiver_balance'])}**", inline=True)
+        embed.add_field(
+            name="Ví còn lại của bạn",
+            value=f"**{fmt_coins(res['sender_balance'])}**",
+            inline=True,
+        )
+        embed.add_field(
+            name=f"Ví của {member.display_name}",
+            value=f"**{fmt_coins(res['receiver_balance'])}**",
+            inline=True,
+        )
         await inter.response.send_message(embed=embed)
 
-        big_threshold = int(config.get_nested("CASINO_CONFIG.big_win_log_threshold", 5000) or 5000)
+        big_threshold = int(
+            config.get_nested("CASINO_CONFIG.big_win_log_threshold", 5000) or 5000
+        )
         await emit_log(
             self.bot,
             guild_id=inter.guild.id,
@@ -1317,17 +1512,23 @@ class EconomyCommands(commands.Cog):
             respect_ignore_user=False,
         )
 
-    @commands.slash_command(name="rob", description="Thử cướp coin từ ví tiền mặt của thành viên khác")
+    @commands.slash_command(
+        name="rob", description="Thử cướp coin từ ví tiền mặt của thành viên khác"
+    )
     async def rob(
         self,
         inter: disnake.ApplicationCommandInteraction,
         member: disnake.Member = commands.Param(description="Mục tiêu muốn cướp"),
     ):
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
         eco_cfg = config.get_setting("ECONOMY_CONFIG", {}) or {}
         if not eco_cfg.get("rob_enabled", True):
-            await send_error(inter, "Tính năng `/rob` hiện đang tắt trong cấu hình server.", title="Đã tắt")
+            await send_error(
+                inter,
+                "Tính năng `/rob` hiện đang tắt trong cấu hình server.",
+                title="Đã tắt",
+            )
             return
         if member.bot or member.id == inter.author.id:
             await send_error(inter, "Hãy chọn một thành viên thật khác trong server.")
@@ -1340,41 +1541,64 @@ class EconomyCommands(commands.Cog):
         min_wallet = int(eco_cfg.get("rob_min_target_wallet", 100))
 
         cult_on = config.is_feature_enabled("cultivation", True)
-        robber_mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, inter.author.id) if cult_on else {}
-        if cult_on and robber_mods.get("forbid_rob_and_steal"):
-            await send_error(inter, "Bạn sở hữu **Công Dân Mẫu Mực** nên không thể sử dụng `/rob` hoặc `/id steal`.")
-            return
-        target_mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, member.id) if cult_on else {}
+        robber_mods = (
+            await asyncio.to_thread(
+                self.db.get_destiny_modifiers, inter.guild.id, inter.author.id
+            )
+            if cult_on
+            else {}
+        )
+        target_mods = (
+            await asyncio.to_thread(
+                self.db.get_destiny_modifiers, inter.guild.id, member.id
+            )
+            if cult_on
+            else {}
+        )
         rob_cd_red = 0
-        iron_stacks = 0
         if cult_on:
-            chance = max(5, min(85, chance + int(robber_mods.get("rob_chance_bonus", 0)) + int(target_mods.get("rob_vulnerability_bonus", 0))))
-            fine_pct = max(5, min(80, fine_pct + int(robber_mods.get("rob_fine_delta_pct", 0))))
+            chance = max(
+                5,
+                min(
+                    85,
+                    chance
+                    + int(robber_mods.get("rob_chance_bonus", 0))
+                    + int(target_mods.get("rob_vulnerability_bonus", 0)),
+                ),
+            )
+            fine_pct = max(
+                5, min(80, fine_pct + int(robber_mods.get("rob_fine_delta_pct", 0)))
+            )
             rob_cd_red = int(robber_mods.get("rob_cd_reduce_pct", 0))
-            if robber_mods.get("has_iron_shoe_dancer"):
-                iron_stacks = await asyncio.to_thread(self.db.get_iron_shoe_stacks, inter.guild.id, inter.author.id)
-        cd = command_cooldown_seconds("rob", robber_mods, iron_shoe_stacks=iron_stacks)
-        pw_effects = await asyncio.to_thread(self.db.get_effective_pathway_effects, inter.guild.id, inter.author.id)
-        refund_chance = float(pw_effects.get("cd_stamina_refund_pct", 0.0))
-        refund_cd = refund_chance > 0 and (random.random() * 100.0) < refund_chance
+        cd = command_cooldown_seconds("rob", robber_mods)
 
         # Check rob_charm (+20% chance) only when not on cooldown & target eligible
         charm_used = False
-        robber_w = await asyncio.to_thread(self.db.get_wallet, inter.guild.id, inter.author.id)
-        target_w = await asyncio.to_thread(self.db.get_wallet, inter.guild.id, member.id)
+        robber_w = await asyncio.to_thread(
+            self.db.get_wallet, inter.guild.id, inter.author.id
+        )
+        target_w = await asyncio.to_thread(
+            self.db.get_wallet, inter.guild.id, member.id
+        )
         now_ts = int(time.time())
-        if (robber_w["last_rob_ts"] <= 0 or (now_ts - robber_w["last_rob_ts"]) >= max(60, cd)) and target_w["balance"] >= min_wallet:
-            if await asyncio.to_thread(self.db.consume_inventory_by_effect, inter.guild.id, inter.author.id, "rob_charm"):
-                chance = min(95, chance + 20)
-                charm_used = True
+        if (
+            (
+                robber_w["last_rob_ts"] <= 0
+                or (now_ts - robber_w["last_rob_ts"]) >= max(60, cd)
+            )
+            and target_w["balance"] >= min_wallet
+            and await asyncio.to_thread(
+                self.db.consume_inventory_by_effect,
+                inter.guild.id,
+                inter.author.id,
+                "rob_charm",
+            )
+        ):
+            chance = min(95, chance + 20)
+            charm_used = True
 
         success = random.randint(1, 100) <= chance
         steal_pct = random.randint(min(min_pct, max_pct), max(min_pct, max_pct))
-        if cult_on:
-            def_red = int(target_mods.get("rob_defense_reduce_pct", 0))
-            if def_red > 0:
-                steal_pct = max(1, int(round(steal_pct * (1.0 - def_red / 100.0))))
-
         rob_shield_block_chance = float(eco_cfg.get("rob_shield_block_chance", 0.70))
         try:
             res = await asyncio.to_thread(
@@ -1388,14 +1612,11 @@ class EconomyCommands(commands.Cog):
                 min_target_wallet=min_wallet,
                 cooldown_sec=cd,
                 shield_block_chance=rob_shield_block_chance,
-                rob_payout_pct=int(robber_mods.get("rob_payout_pct", 0)) if cult_on else 0,
-                target_refund_pct=int(target_mods.get("rob_refund_pct", 0)) if cult_on else 0,
-                target_counter_bonus_pct=int(target_mods.get("rob_counter_bonus_pct", 0)) if cult_on else 0,
-                refund_cd=refund_cd,
-                iron_shoe_increment=bool(cult_on and robber_mods.get("has_iron_shoe_dancer")),
             )
         except CooldownError as exc:
-            cd_note = f" *(đã áp dụng Khí Vận -{rob_cd_red}%)*" if rob_cd_red > 0 else ""
+            cd_note = (
+                f" *(đã áp dụng Khí Vận -{rob_cd_red}%)*" if rob_cd_red > 0 else ""
+            )
             await inter.response.send_message(
                 embed=warning_embed(
                     "Đang bị cảnh sát để ý",
@@ -1411,17 +1632,25 @@ class EconomyCommands(commands.Cog):
 
         hap_tinh_note = ""
         if cult_on and target_mods.get("has_hap_tinh"):
-            ht_exp = await asyncio.to_thread(self.db.add_cultivation_exp, inter.guild.id, member.id, 150)
+            ht_exp = await asyncio.to_thread(
+                self.db.add_cultivation_exp, inter.guild.id, member.id, 150
+            )
             hap_tinh_note = f"\n🌀 **Hấp Tinh Đại Pháp**: {member.mention} hấp thụ **+{ht_exp['added_exp']:,} Tu Vi**!"
 
-        charm_note = "\n*(Đã dùng **Bùa Đạo Chích** +20% tỉ lệ thành công)*" if charm_used else ""
+        charm_note = (
+            "\n*(Đã dùng **Bùa Đạo Chích** +20% tỉ lệ thành công)*"
+            if charm_used
+            else ""
+        )
         shield_broken_note = (
             "\n*(**Khiên Chống Cướp** của mục tiêu đã bị xuyên phá và vỡ vụn)*"
             if res.get("shield_broken")
             else ""
         )
         if res.get("shield_triggered"):
-            kept_txt = " *(Khiên không bị vỡ nhờ Linh Thú!)*" if res.get("shield_kept") else ""
+            kept_txt = (
+                " *(Khiên không bị vỡ nhờ Linh Thú!)*" if res.get("shield_kept") else ""
+            )
             embed = make_embed(
                 title="Bị Chặn Bởi Khiên Chống Cướp!",
                 description=(
@@ -1431,8 +1660,16 @@ class EconomyCommands(commands.Cog):
                 color=Theme.PRIMARY,
                 requester=inter.author,
             )
-            embed.add_field(name="Ví của bạn", value=f"**{fmt_coins(res['robber_balance'])}**", inline=True)
-            embed.add_field(name=f"Ví của {member.display_name}", value=f"**{fmt_coins(res['target_balance'])}**", inline=True)
+            embed.add_field(
+                name="Ví của bạn",
+                value=f"**{fmt_coins(res['robber_balance'])}**",
+                inline=True,
+            )
+            embed.add_field(
+                name=f"Ví của {member.display_name}",
+                value=f"**{fmt_coins(res['target_balance'])}**",
+                inline=True,
+            )
         elif res["success"]:
             embed = make_embed(
                 title="Phi vụ thành công",
@@ -1440,8 +1677,16 @@ class EconomyCommands(commands.Cog):
                 color=Theme.WARNING,
                 requester=inter.author,
             )
-            embed.add_field(name="Ví của bạn", value=f"**{fmt_coins(res['robber_balance'])}**", inline=True)
-            embed.add_field(name=f"Ví của {member.display_name}", value=f"**{fmt_coins(res['target_balance'])}**", inline=True)
+            embed.add_field(
+                name="Ví của bạn",
+                value=f"**{fmt_coins(res['robber_balance'])}**",
+                inline=True,
+            )
+            embed.add_field(
+                name=f"Ví của {member.display_name}",
+                value=f"**{fmt_coins(res['target_balance'])}**",
+                inline=True,
+            )
         else:
             fine_text = (
                 f"bị phạt **{fmt_coins(res['amount'])}** bồi thường cho {member.mention}"
@@ -1454,11 +1699,27 @@ class EconomyCommands(commands.Cog):
                 color=Theme.ERROR,
                 requester=inter.author,
             )
-            embed.add_field(name="Ví của bạn", value=f"**{fmt_coins(res['robber_balance'])}**", inline=True)
-            embed.add_field(name=f"Ví của {member.display_name}", value=f"**{fmt_coins(res['target_balance'])}**", inline=True)
+            embed.add_field(
+                name="Ví của bạn",
+                value=f"**{fmt_coins(res['robber_balance'])}**",
+                inline=True,
+            )
+            embed.add_field(
+                name=f"Ví của {member.display_name}",
+                value=f"**{fmt_coins(res['target_balance'])}**",
+                inline=True,
+            )
 
-        rob_cd_suffix = f" *({format_duration(cd)} • Khí Vận -{rob_cd_red}%)*" if rob_cd_red > 0 else f" *({format_duration(cd)})*"
-        embed.add_field(name="Lần cướp tiếp theo", value=f"<t:{res['next_rob_ts']}:R>{rob_cd_suffix}", inline=True)
+        rob_cd_suffix = (
+            f" *({format_duration(cd)} • Khí Vận -{rob_cd_red}%)*"
+            if rob_cd_red > 0
+            else f" *({format_duration(cd)})*"
+        )
+        embed.add_field(
+            name="Lần cướp tiếp theo",
+            value=f"<t:{res['next_rob_ts']}:R>{rob_cd_suffix}",
+            inline=True,
+        )
 
         if res["success"]:
             outcome = f"Bạn bị lấy **{fmt_coins(res['amount'])}**."
@@ -1472,7 +1733,9 @@ class EconomyCommands(commands.Cog):
             inter.response.send_message(embed=embed),
             send_economy_dm(
                 member,
-                "Bạn bị cướp coin" if res["success"] else "Có người định cướp coin của bạn",
+                "Bạn bị cướp coin"
+                if res["success"]
+                else "Có người định cướp coin của bạn",
                 f"{inter.author.mention} đã dùng `/rob` nhắm vào bạn ở **{inter.guild.name}**.\n"
                 f"{outcome}\nSố dư ví sau lượt này: **{fmt_coins(res['target_balance'])}**.",
             ),
@@ -1494,13 +1757,20 @@ class EconomyCommands(commands.Cog):
             respect_ignore_user=False,
         )
 
-    async def _run_richest(self, inter: disnake.ApplicationCommandInteraction, mode: str):
-        if not await self._ensure_enabled(inter):
+    async def _run_richest(
+        self, inter: disnake.ApplicationCommandInteraction, mode: str
+    ):
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
-        rows = await asyncio.to_thread(self.db.get_leaderboard, inter.guild.id, sort_by=mode, limit=30)
+        rows = await asyncio.to_thread(
+            self.db.get_leaderboard, inter.guild.id, sort_by=mode, limit=30
+        )
         if not rows:
             await inter.response.send_message(
-                embed=info_embed("Bảng xếp hạng trống", "Chưa có thành viên nào sở hữu coin trong server."),
+                embed=info_embed(
+                    "Bảng xếp hạng trống",
+                    "Chưa có thành viên nào sở hữu coin trong server.",
+                ),
                 ephemeral=True,
             )
             return
@@ -1541,35 +1811,53 @@ class EconomyCommands(commands.Cog):
         if len(embeds) == 1:
             await inter.response.send_message(embed=embeds[0])
         else:
-            await inter.response.send_message(embed=embeds[0], view=EmbedPaginatorView(embeds, author_id=inter.author.id))
+            await inter.response.send_message(
+                embed=embeds[0],
+                view=EmbedPaginatorView(embeds, author_id=inter.author.id),
+            )
 
-    @commands.slash_command(name="richest", description="Xem bảng xếp hạng giàu nhất & cao thủ Casino")
+    @commands.slash_command(
+        name="richest", description="Xem bảng xếp hạng giàu nhất & cao thủ Casino"
+    )
     async def richest(
         self,
         inter: disnake.ApplicationCommandInteraction,
         mode: str = commands.Param(
             default="net_worth",
-            choices={"Tổng tài sản": "net_worth", "Lãi Casino": "casino_profit", "Thu nhập Activity": "activity"},
+            choices={
+                "Tổng tài sản": "net_worth",
+                "Lãi Casino": "casino_profit",
+                "Thu nhập Activity": "activity",
+            },
             description="Tiêu chí xếp hạng",
         ),
     ):
         await self._run_richest(inter, mode)
 
-    @commands.slash_command(name="history", description="Xem lịch sử giao dịch gần nhất của bạn")
+    @commands.slash_command(
+        name="history", description="Xem lịch sử giao dịch gần nhất của bạn"
+    )
     async def history(
         self,
         inter: disnake.ApplicationCommandInteraction,
         page: int = commands.Param(default=1, ge=1, description="Số trang"),
     ):
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
         res = await asyncio.to_thread(
-            self.db.get_transactions, inter.guild.id, user_id=inter.author.id, page=page, page_size=10
+            self.db.get_transactions,
+            inter.guild.id,
+            user_id=inter.author.id,
+            page=page,
+            page_size=10,
         )
         items = res["items"]
         if not items:
             await inter.response.send_message(
-                embed=info_embed("Chưa có giao dịch", "Bạn chưa có giao dịch nào được ghi nhận ở trang này."),
+                embed=info_embed(
+                    "Chưa có giao dịch",
+                    "Bạn chưa có giao dịch nào được ghi nhận ở trang này.",
+                ),
                 ephemeral=True,
             )
             return
@@ -1593,15 +1881,23 @@ class EconomyCommands(commands.Cog):
 
     # --- Admin Economy Management ---
 
-    @commands.slash_command(name="eco_admin", description="Quản trị số dư Economy của thành viên (Admin)")
+    @commands.slash_command(
+        name="eco_admin", description="Quản trị số dư Economy của thành viên (Admin)"
+    )
     @commands.has_permissions(administrator=True)
     async def eco_admin(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        action: str = commands.Param(choices=["give", "take", "set", "reset"], description="Thao tác"),
+        action: str = commands.Param(
+            choices=["give", "take", "set", "reset"], description="Thao tác"
+        ),
         member: disnake.Member = commands.Param(description="Thành viên mục tiêu"),
-        amount: int = commands.Param(default=0, ge=0, description="Số tiền (bỏ trống khi dùng reset)"),
-        reason: str = commands.Param(default="Điều chỉnh bởi Admin", description="Lý do điều chỉnh"),
+        amount: int = commands.Param(
+            default=0, ge=0, description="Số tiền (bỏ trống khi dùng reset)"
+        ),
+        reason: str = commands.Param(
+            default="Điều chỉnh bởi Admin", description="Lý do điều chỉnh"
+        ),
     ):
         if inter.guild is None:
             return
@@ -1655,14 +1951,20 @@ class EconomyCommands(commands.Cog):
                     source="admin_discord",
                     meta={"admin_id": str(inter.author.id), "reason": reason},
                 )
-                desc = f"Đã đặt lại toàn bộ ví & ngân hàng của {member.mention} về **0**."
+                desc = (
+                    f"Đã đặt lại toàn bộ ví & ngân hàng của {member.mention} về **0**."
+                )
         except EconomyError as exc:
             await send_error(inter, str(exc))
             return
 
         embed = success_embed("Đã cập nhật Economy", desc, requester=inter.author)
-        embed.add_field(name="Ví mới", value=f"**{fmt_coins(wallet['balance'])}**", inline=True)
-        embed.add_field(name="Ngân hàng", value=f"**{fmt_coins(wallet['bank'])}**", inline=True)
+        embed.add_field(
+            name="Ví mới", value=f"**{fmt_coins(wallet['balance'])}**", inline=True
+        )
+        embed.add_field(
+            name="Ngân hàng", value=f"**{fmt_coins(wallet['bank'])}**", inline=True
+        )
         embed.add_field(name="Lý do", value=reason, inline=False)
         await inter.response.send_message(embed=embed)
 
@@ -1678,14 +1980,25 @@ class EconomyCommands(commands.Cog):
             channel=inter.channel,
             title=f"Admin Economy ({action})",
             summary=f"{inter.author.display_name} thực hiện {action} ({fmt_coins(amount)}) với {member.display_name}. Lý do: {reason}",
-            details={"action": action, "amount": amount, "reason": reason, "wallet_after": wallet},
+            details={
+                "action": action,
+                "amount": amount,
+                "reason": reason,
+                "wallet_after": wallet,
+            },
             respect_ignore_user=False,
         )
 
     @eco_admin.error
-    async def eco_admin_error(self, inter: disnake.ApplicationCommandInteraction, error):
+    async def eco_admin_error(
+        self, inter: disnake.ApplicationCommandInteraction, error
+    ):
         if isinstance(error, commands.MissingPermissions):
-            await send_error(inter, "Bạn cần quyền `Administrator` để dùng lệnh này.", title="Thiếu quyền hạn")
+            await send_error(
+                inter,
+                "Bạn cần quyền `Administrator` để dùng lệnh này.",
+                title="Thiếu quyền hạn",
+            )
         else:
             await send_error(inter, f"Đã xảy ra lỗi: `{error}`")
 
@@ -1710,12 +2023,14 @@ class EconomyCommands(commands.Cog):
             description="Biệt danh CCCD tối đa 2 từ (bỏ trống để xem biệt danh hiện tại)",
         ),
     ):
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
         cccd_cfg = config.get_setting("CCCD_CONFIG", {}) or {}
         alias_cd = int(cccd_cfg.get("alias_cooldown_sec", 7200))
         if name is None:
-            info = await asyncio.to_thread(self.db.get_cccd_alias, inter.guild.id, inter.author.id)
+            info = await asyncio.to_thread(
+                self.db.get_cccd_alias, inter.guild.id, inter.author.id
+            )
             kind_note = (
                 "*(biệt danh do bạn tự đặt)*"
                 if info["is_custom"]
@@ -1769,10 +2084,12 @@ class EconomyCommands(commands.Cog):
     async def id_borrow(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        lender: disnake.Member = commands.Param(description="Chủ nợ / phú ông bạn muốn xin vay tiền"),
+        lender: disnake.Member = commands.Param(
+            description="Chủ nợ / phú ông bạn muốn xin vay tiền"
+        ),
         amount: str = commands.Param(description="Số tiền muốn xin vay"),
     ):
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
         if lender.bot or lender.id == inter.author.id:
             await send_error(inter, "Không thể xin vay tiền từ bot hoặc từ chính bạn.")
@@ -1780,19 +2097,28 @@ class EconomyCommands(commands.Cog):
 
         cccd_cfg = config.get_setting("CCCD_CONFIG", {}) or {}
         min_payout = int(cccd_cfg.get("min_payout", 10))
-        existing = await asyncio.to_thread(self.db.get_cccd_loan, inter.guild.id, inter.author.id)
+        existing = await asyncio.to_thread(
+            self.db.get_cccd_loan, inter.guild.id, inter.author.id
+        )
         if existing is not None:
-            await send_error(inter, "CCCD của bạn hiện đang bị thế chấp/cầm cố rồi, hãy `/id redeem` trước khi vay mới.")
+            await send_error(
+                inter,
+                "CCCD của bạn hiện đang bị thế chấp/cầm cố rồi, hãy `/id redeem` trước khi vay mới.",
+            )
             return
 
-        lender_w = await asyncio.to_thread(self.db.get_wallet, inter.guild.id, lender.id)
+        lender_w = await asyncio.to_thread(
+            self.db.get_wallet, inter.guild.id, lender.id
+        )
         try:
             amt = _parse_amount(amount, lender_w["balance"])
         except EconomyError as exc:
             await send_error(inter, str(exc))
             return
         if amt < min_payout:
-            await send_error(inter, f"Số tiền xin vay tối thiểu là **{fmt_coins(min_payout)}**.")
+            await send_error(
+                inter, f"Số tiền xin vay tối thiểu là **{fmt_coins(min_payout)}**."
+            )
             return
         if lender_w["balance"] < amt:
             await send_error(
@@ -1812,29 +2138,30 @@ class EconomyCommands(commands.Cog):
             color=Theme.WARNING,
             requester=inter.author,
         )
-        view = BorrowIdLenderView(self.db, inter.guild.id, inter.author, lender, amt, cccd_cfg)
-        await inter.response.send_message(content=lender.mention, embed=embed, view=view)
+        view = BorrowIdLenderView(
+            self.db, inter.guild.id, inter.author, lender, amt, cccd_cfg
+        )
+        await inter.response.send_message(
+            content=lender.mention, embed=embed, view=view
+        )
 
     async def _run_id_steal(
         self,
         inter: disnake.ApplicationCommandInteraction,
         member: disnake.Member,
     ) -> None:
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
         if member.bot or member.id == inter.author.id:
             await send_error(inter, "Không thể trộm CCCD của bot hoặc của chính bạn.")
             return
 
-        cult_on = config.is_feature_enabled("cultivation", True)
-        thief_mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, inter.author.id) if cult_on else {}
-        if cult_on and thief_mods.get("forbid_rob_and_steal"):
-            await send_error(inter, "Bạn sở hữu **Công Dân Mẫu Mực** nên không thể sử dụng `/rob` hoặc `/id steal`.")
-            return
-
         session_key = (inter.guild.id, inter.author.id)
         if session_key in self._active_steal_sessions:
-            await send_error(inter, "Bạn đang có một lượt đoán biệt danh `/id steal` chưa hoàn thành.")
+            await send_error(
+                inter,
+                "Bạn đang có một lượt đoán biệt danh `/id steal` chưa hoàn thành.",
+            )
             return
 
         # Reserve immediately before the first await so concurrent calls cannot open two quizzes
@@ -1843,19 +2170,13 @@ class EconomyCommands(commands.Cog):
         view: StealIdAliasQuizView | None = None
         try:
             cccd_cfg = config.get_setting("CCCD_CONFIG", {}) or {}
-            iron_stacks = (
-                await asyncio.to_thread(self.db.get_iron_shoe_stacks, inter.guild.id, inter.author.id)
-                if cult_on and thief_mods.get("has_iron_shoe_dancer")
-                else 0
-            )
-            eff_steal_cd = command_cooldown_seconds("id steal", thief_mods, iron_shoe_stacks=iron_stacks)
             try:
-                await asyncio.to_thread(
+                quote = await asyncio.to_thread(
                     self.db.check_steal_cccd_ready,
                     inter.guild.id,
                     inter.author.id,
                     member.id,
-                    cooldown_sec=eff_steal_cd,
+                    cooldown_sec=int(cccd_cfg.get("steal_cooldown_sec", 7200)),
                     rate_pct=int(cccd_cfg.get("pawn_pct", 10)),
                     min_payout=int(cccd_cfg.get("min_payout", 10)),
                 )
@@ -1873,63 +2194,42 @@ class EconomyCommands(commands.Cog):
                 await send_error(inter, str(exc))
                 return
 
-            # Nhắm Mắt Chọn Bừa: bỏ qua bước đoán biệt danh, random 50% đúng / 50% sai ngay lập tức
-            if cult_on and thief_mods.get("has_blind_steal_guess"):
-                target_mods = await asyncio.to_thread(self.db.get_destiny_modifiers, inter.guild.id, member.id)
-                pw_effects = await asyncio.to_thread(
-                    self.db.get_effective_pathway_effects, inter.guild.id, inter.author.id
-                )
-                refund_chance = float(pw_effects.get("cd_stamina_refund_pct", 0.0))
-                refund_cd = refund_chance > 0 and (random.random() * 100.0) < refund_chance
-                guessed_ok = random.random() < 0.50
-                res = await asyncio.to_thread(
-                    self.db.attempt_steal_cccd,
-                    inter.guild.id,
-                    inter.author.id,
-                    member.id,
-                    guessed_correctly=guessed_ok,
-                    success_chance=float(cccd_cfg.get("steal_success_chance", 0.30)),
-                    shield_block_chance=float(cccd_cfg.get("cccd_shield_block_chance", 0.70)),
-                    cooldown_sec=eff_steal_cd,
-                    rate_pct=int(cccd_cfg.get("pawn_pct", 10)),
-                    redeem_pct=int(cccd_cfg.get("redeem_pct", 120)),
-                    due_seconds=int(cccd_cfg.get("due_seconds", 7200)),
-                    min_payout=int(cccd_cfg.get("min_payout", 10)),
-                    payout_bonus_pct=int(thief_mods.get("id_steal_payout_pct", 0)),
-                    target_refund_pct=int(target_mods.get("rob_refund_pct", 0)),
-                    refund_cd=refund_cd,
-                    iron_shoe_increment=bool(thief_mods.get("has_iron_shoe_dancer")),
-                )
-                if res.get("wrong_alias"):
-                    embed = warning_embed(
-                        "Nhắm Mắt Chọn Bừa — Đoán sai (50/50)",
-                        f"{inter.author.mention} nhắm mắt chọn bừa và đoán sai biệt danh của {member.mention}. Thử lại <t:{res['next_steal_ts']}:R>.",
-                        requester=inter.author,
-                    )
-                elif res.get("blocked_by_shield"):
-                    embed = warning_embed(
-                        "Bị Bảo Vệ CCCD chặn đứng",
-                        f"{inter.author.mention} nhắm mắt đoán đúng nhưng bị **Bảo Vệ CCCD** của {member.mention} chặn lại. Thử lại <t:{res['next_steal_ts']}:R>.",
-                        requester=inter.author,
-                    )
-                elif not res.get("success"):
-                    embed = warning_embed(
-                        "Trộm CCCD thất bại",
-                        f"{inter.author.mention} nhắm mắt đoán đúng nhưng rút ví bị phát hiện. Thử lại <t:{res['next_steal_ts']}:R>.",
-                        requester=inter.author,
-                    )
-                else:
-                    embed = success_embed(
-                        "Nhắm Mắt Chọn Bừa — Trộm CCCD thành công",
-                        (
-                            f"{inter.author.mention} nhắm mắt đoán đúng và trộm CCCD của {member.mention} đem cắm nhà cái!\n"
-                            f"- Nhận **+{fmt_coins(res['borrowed_amount'])}** • {member.mention} cần chuộc **{fmt_coins(res['redeem_total'])}** trước <t:{res['due_ts']}:R>."
+            if quote.get("blind"):
+                try:
+                    result = await asyncio.to_thread(
+                        self.db.attempt_steal_cccd,
+                        inter.guild.id,
+                        inter.author.id,
+                        member.id,
+                        guessed_correctly=None,
+                        success_chance=float(
+                            cccd_cfg.get("steal_success_chance", 0.30)
                         ),
-                        requester=inter.author,
+                        shield_block_chance=float(
+                            cccd_cfg.get("cccd_shield_block_chance", 0.70)
+                        ),
+                        cooldown_sec=int(cccd_cfg.get("steal_cooldown_sec", 7200)),
+                        rate_pct=int(cccd_cfg.get("pawn_pct", 10)),
+                        redeem_pct=int(cccd_cfg.get("redeem_pct", 120)),
+                        due_seconds=int(cccd_cfg.get("due_seconds", 7200)),
+                        min_payout=int(cccd_cfg.get("min_payout", 10)),
                     )
-                await inter.response.send_message(embed=embed)
+                except EconomyError as exc:
+                    await send_error(inter, str(exc))
+                    return
+                if result["success"]:
+                    note = f"Nhận **{fmt_coins(result['borrowed_amount'])}**. Chủ CCCD phải trả **{fmt_coins(result['redeem_total'])}**."
+                elif result.get("wrong_alias"):
+                    note = "Đoán sai biệt danh."
+                elif result.get("blocked_by_shield"):
+                    note = "Bị chặn bởi Bảo Vệ CCCD."
+                else:
+                    note = "Đã bị phát hiện."
+                await inter.response.send_message(
+                    f"**Nhắm mắt chọn bừa** • {note} Lượt kế tiếp <t:{result['next_steal_ts']}:R>."
+                )
+                await notify_theft(member, inter.author, result)
                 return
-
             quiz = await asyncio.to_thread(
                 self.db.get_cccd_alias_quiz,
                 inter.guild.id,
@@ -1985,14 +2285,16 @@ class EconomyCommands(commands.Cog):
         description="Trả nợ để chuộc lại CCCD đang bị thế chấp/cầm cố và gỡ siết nợ Anh Thơ Nụ",
     )
     async def id_redeem(self, inter: disnake.ApplicationCommandInteraction):
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
         try:
-            res = await asyncio.to_thread(self.db.redeem_cccd, inter.guild.id, inter.author.id)
+            res = await asyncio.to_thread(
+                self.db.redeem_cccd, inter.guild.id, inter.author.id
+            )
         except InsufficientFundsError as exc:
             await send_error(
                 inter,
-                f"Tổng tiền ví + ngân hàng của bạn chưa đủ để chuộc CCCD (cần **{fmt_coins(exc.required)}**, hiện có **{fmt_coins(exc.available)}**).",
+                f"Tổng tiền ví + ngân hàng của bạn chưa đủ để chuộc CCCD (cần **{fmt_coins(exc.required)}**, hiện có **{fmt_coins(exc.balance)}**).",
             )
             return
         except EconomyError as exc:
@@ -2013,8 +2315,12 @@ class EconomyCommands(commands.Cog):
             ),
             requester=inter.author,
         )
-        embed.add_field(name="Ví còn lại", value=f"**{fmt_coins(res['balance'])}**", inline=True)
-        embed.add_field(name="Ngân hàng còn lại", value=f"**{fmt_coins(res['bank'])}**", inline=True)
+        embed.add_field(
+            name="Ví còn lại", value=f"**{fmt_coins(res['balance'])}**", inline=True
+        )
+        embed.add_field(
+            name="Ngân hàng còn lại", value=f"**{fmt_coins(res['bank'])}**", inline=True
+        )
         await inter.response.send_message(embed=embed)
 
     @id_group.sub_command(
@@ -2038,13 +2344,17 @@ class EconomyCommands(commands.Cog):
         if setting is None or value is None:
             cfg = config.get_setting("CCCD_CONFIG", {}) or {}
             lines = [f"- `{k}`: **{cfg.get(k)}**" for k in ID_CONFIG_KEYS]
-            embed = info_embed("Cấu hình CCCD hiện tại", "\n".join(lines), requester=inter.author)
+            embed = info_embed(
+                "Cấu hình CCCD hiện tại", "\n".join(lines), requester=inter.author
+            )
             await inter.response.send_message(embed=embed, ephemeral=True)
             return
 
         full_path = ID_CONFIG_KEYS[setting]
         try:
-            await asyncio.to_thread(config.update_config_patch, {full_path: value.strip()})
+            await asyncio.to_thread(
+                config.update_config_patch, {full_path: value.strip()}
+            )
         except (ValueError, TypeError) as exc:
             await send_error(inter, f"Giá trị không hợp lệ cho `{setting}`: {exc}")
             return
@@ -2057,9 +2367,15 @@ class EconomyCommands(commands.Cog):
         await inter.response.send_message(embed=embed, ephemeral=True)
 
     @id_config.error
-    async def id_config_error(self, inter: disnake.ApplicationCommandInteraction, error):
+    async def id_config_error(
+        self, inter: disnake.ApplicationCommandInteraction, error
+    ):
         if isinstance(error, commands.MissingPermissions):
-            await send_error(inter, "Bạn cần quyền `Manage Server` để dùng lệnh này.", title="Thiếu quyền hạn")
+            await send_error(
+                inter,
+                "Bạn cần quyền `Manage Server` để dùng lệnh này.",
+                title="Thiếu quyền hạn",
+            )
         else:
             await send_error(inter, f"Đã xảy ra lỗi: `{error}`")
 

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import functools
 import math
 import random
 import statistics
+from dataclasses import dataclass
 from typing import Any
 
 from pve.combat.builders import build_raid_battle
@@ -74,7 +74,9 @@ def expected_raid_single_ticket_damage(level: int) -> int:
     return max(100, round(total / len(sample_builds)))
 
 
-def compute_initial_raid_hp(active_count: int, raid_level: int, guild_hp_mult: float = 1.0) -> int:
+def compute_initial_raid_hp(
+    active_count: int, raid_level: int, guild_hp_mult: float = 1.0
+) -> int:
     """Sinh Lực khởi đầu = `max(1, N_active) * expected_damage(L) * 3 * 0.6 * hp_mult` (SPEC §8)."""
     gd = get_game_data()
     rcfg = gd.raids_cfg
@@ -146,16 +148,8 @@ def compute_raid_settlement_rewards(
 
     active = [p for p in participants if int(p.get("damage", 0)) > 0]
     active.sort(key=lambda x: int(x["damage"]), reverse=True)
-    total_participants = len(active)
-    total_damage = max(1, sum(int(x["damage"]) for x in active))
 
-    results: list[RaidParticipantReward] = []
-    for idx, entry in enumerate(active):
-        rank = idx + 1
-        uid = str(entry["user_id"])
-        dmg = int(entry["damage"])
-        share = dmg / total_damage
-
+    def exclusion(entry: dict[str, Any]) -> str | None:
         lv = int(entry.get("level", 1))
         realm_idx = int(entry.get("realm_idx", 0))
         acc_age = entry.get("account_age_days")
@@ -166,15 +160,28 @@ def compute_raid_settlement_rewards(
         elif lv < min_lv:
             ineligible_reason = f"Chưa đạt Cấp {min_lv}"
         elif acc_age is not None and float(acc_age) < float(min_account_age_days):
-            ineligible_reason = f"Tài khoản Discord chưa đủ {min_account_age_days} ngày tuổi"
+            ineligible_reason = (
+                f"Tài khoản Discord chưa đủ {min_account_age_days} ngày tuổi"
+            )
 
+        return ineligible_reason
+
+    classified = [(entry, exclusion(entry)) for entry in active]
+    eligible = [entry for entry, reason in classified if reason is None]
+    total_participants = len(eligible)
+    total_damage = max(1, sum(int(x["damage"]) for x in eligible))
+    results: list[RaidParticipantReward] = []
+    rank = 0
+    for entry, ineligible_reason in classified:
+        uid = str(entry["user_id"])
+        dmg = int(entry["damage"])
         if ineligible_reason is not None:
             results.append(
                 RaidParticipantReward(
                     user_id=uid,
-                    rank=rank,
+                    rank=0,
                     damage=dmg,
-                    share_pct=round(share * 100.0, 2),
+                    share_pct=0.0,
                     eligible=False,
                     ineligible_reason=ineligible_reason,
                     chests=[],
@@ -186,7 +193,9 @@ def compute_raid_settlement_rewards(
             continue
 
         # Xác định bậc hạng theo rank cố định (1, 2-3) rồi đến % top (10%, 50%, còn lại)
-        pct_pos = rank / max(1, total_participants)
+        rank += 1
+        share = dmg / total_damage
+        pct_pos = rank / total_participants
         selected_tier = rw_cfg["tiers"][-1]
         for tier in rw_cfg["tiers"]:
             if "rank_max" in tier and rank <= int(tier["rank_max"]):
@@ -202,7 +211,7 @@ def compute_raid_settlement_rewards(
             chests = list(selected_tier["chests"])
 
         base_ch = int(selected_tier["cong_hien"])
-        share_ch = min(int(rw_cfg["max_share_cong_hien"]), int(math.floor(100.0 * share)))
+        share_ch = min(int(rw_cfg["max_share_cong_hien"]), math.floor(100.0 * share))
         cong_hien = base_ch + share_ch
 
         is_last = bool(killed and killer_id and str(killer_id) == uid)
@@ -238,4 +247,4 @@ def compute_raid_settlement_rewards(
             )
         )
 
-    return results
+    return sorted(results, key=lambda reward: not reward.eligible)

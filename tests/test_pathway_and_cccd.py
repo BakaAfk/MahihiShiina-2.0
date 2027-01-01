@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import asyncio
-from copy import deepcopy
-from pathlib import Path
 import random
 import tempfile
 import threading
 import time
 import types
 import unittest
+from copy import deepcopy
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import config
-from cogs.Economy.economy import EconomyCommands, StealIdAliasQuizView, parse_due_duration_seconds
+from cogs.Economy.economy import (
+    EconomyCommands,
+    StealIdAliasQuizView,
+    parse_due_duration_seconds,
+)
 from cogs.Economy.shop import ShopCommands
 from utils.economy_db import CooldownError, EconomyDB, EconomyError
 from utils.pathway_data import (
@@ -22,10 +26,10 @@ from utils.pathway_data import (
     LOTM_PATHWAY_IDS,
     PATHWAYS,
     POTION_PITY_WORKS,
-    SEQUENCE_RULES,
     SPECIAL_PATHWAY_IDS,
     compute_breakthrough_chance,
     compute_pathway_drop_weights,
+    path_bonus,
     roll_pathway_potion_drop,
 )
 
@@ -33,9 +37,9 @@ from utils.pathway_data import (
 class TestPathwayDataAndMath(unittest.TestCase):
     def test_exact_custom_jobs_and_pathway_names(self):
         self.assertEqual(len(JOBS), 7)
-        self.assertEqual(len(PATHWAYS), 9)
+        self.assertEqual(len(PATHWAYS), 7)
         self.assertEqual(len(LOTM_PATHWAY_IDS), 4)
-        self.assertEqual(len(SPECIAL_PATHWAY_IDS), 5)
+        self.assertEqual(len(SPECIAL_PATHWAY_IDS), 3)
 
         # Verify exact user-specified job names
         job_names = {j.name for j in JOBS.values()}
@@ -53,40 +57,46 @@ class TestPathwayDataAndMath(unittest.TestCase):
         )
 
         # Verify exact user-specified custom pathway strings (untouched spelling/diacritics)
-        self.assertEqual(PATHWAYS["phong_phap"].name, "con đường hậu duệ phong pháp")
-        self.assertEqual(PATHWAYS["phong_phap"].sequence_name(9), "gieo 3 con xúc xắc")
-        self.assertEqual(PATHWAYS["phong_phap"].sequence_name(0), "vin vượng")
+        self.assertEqual(PATHWAYS["chung_mat"].name, "Con Đường Chung Mạt")
+        self.assertEqual(PATHWAYS["chung_mat"].sequence_name(9), "Hạt giống sinh mệnh")
+        self.assertEqual(PATHWAYS["chung_mat"].sequence_name(0), "Chung mạt quân vương")
 
-        self.assertEqual(PATHWAYS["thong_tri_vn"].name, "con duong thong tri viet nam")
-        self.assertEqual(PATHWAYS["thong_tri_vn"].sequence_name(9), "minh huy")
-        self.assertEqual(PATHWAYS["thong_tri_vn"].sequence_name(6), "congandanhdan")
-        self.assertEqual(PATHWAYS["thong_tri_vn"].sequence_name(0), "to lam")
+        self.assertEqual(PATHWAYS["oldest_dream"].name, "Con Đường ■■ (Oldest Dream)")
+        self.assertEqual(PATHWAYS["oldest_dream"].sequence_name(9), "Hóa thân")
+        self.assertEqual(
+            PATHWAYS["oldest_dream"].sequence_name(6), "Vua của thế giới không ngai"
+        )
+        self.assertEqual(PATHWAYS["oldest_dream"].sequence_name(0), "Oldest Dream")
 
         self.assertEqual(PATHWAYS["com_chuot"].name, "con đường thừa kế cơm chuột")
         self.assertEqual(PATHWAYS["com_chuot"].sequence_name(9), "vào net lần đầu")
         self.assertEqual(PATHWAYS["com_chuot"].sequence_name(0), "com chuot lao to")
 
     def test_drop_weights_and_beyonder_reduction(self):
-        # Mortal with cò đất: 3% LOTM + 2% Special + 0.4% affinity (phong_phap) = 5.4%
+        # Mortal with cò đất: 3.6% LOTM + 2.4% Special + 0.5% affinity (chung_mat) = 6.5%
         w_codat = compute_pathway_drop_weights("codat", is_beyonder=False)
-        self.assertAlmostEqual(sum(w_codat.values()), 0.054, places=6)
-        self.assertAlmostEqual(w_codat["phong_phap"], (0.02 / 5) + 0.004, places=6)
-        self.assertAlmostEqual(w_codat["thong_tri_vn"], 0.02 / 5, places=6)
-        self.assertAlmostEqual(w_codat["fool"], 0.03 / 4, places=6)
+        self.assertAlmostEqual(sum(w_codat.values()), 0.065, places=6)
+        self.assertAlmostEqual(w_codat["chung_mat"], (0.024 / 3) + 0.005, places=6)
+        self.assertAlmostEqual(w_codat["oldest_dream"], 0.024 / 3, places=6)
+        self.assertAlmostEqual(w_codat["fool"], 0.036 / 4, places=6)
 
-        # Beyonder who already drank phong_phap: reduced rate and excludes current pathway
-        w_bey = compute_pathway_drop_weights("codat", is_beyonder=True, current_pathway_id="phong_phap")
-        self.assertNotIn("phong_phap", w_bey)
-        self.assertLess(sum(w_bey.values()), 0.05)
+        # Beyonder who already drank chung_mat: reduced rate and excludes current pathway
+        w_bey = compute_pathway_drop_weights(
+            "codat", is_beyonder=True, current_pathway_id="chung_mat"
+        )
+        self.assertNotIn("chung_mat", w_bey)
+        self.assertLess(sum(w_bey.values()), 0.10)
 
     def test_pity_guarantee_still_allows_off_banner(self):
         # Guaranteed drop always returns a PathwayDef, and across 100 rolls includes off-banner pathways
         rng = random.Random(42)
         picks = {
-            roll_pathway_potion_drop("codat", is_beyonder=False, guaranteed=True, rng=rng).id
+            roll_pathway_potion_drop(
+                "codat", is_beyonder=False, guaranteed=True, rng=rng
+            ).id
             for _ in range(100)
         }
-        self.assertIn("phong_phap", picks)
+        self.assertIn("chung_mat", picks)
         self.assertGreater(len(picks), 1)
 
     def test_decreasing_breakthrough_caps_and_increasing_work_bonus(self):
@@ -97,8 +107,8 @@ class TestPathwayDataAndMath(unittest.TestCase):
         # Higher sequence (smaller number) always gives strictly higher /work bonus
         for seq in range(9, 0, -1):
             self.assertGreater(
-                SEQUENCE_RULES[seq - 1]["work_bonus_pct"],
-                SEQUENCE_RULES[seq]["work_bonus_pct"],
+                path_bonus("sun", seq - 1),
+                path_bonus("sun", seq),
             )
 
 
@@ -111,11 +121,11 @@ class TestPathwayAndCccdDB(unittest.TestCase):
     def tearDown(self):
         self._tmpdir.cleanup()
 
-    def test_80_work_pity_and_awaken_advance_switch(self):
+    def test_100_work_pity_and_awaken_advance_switch(self):
         uid = 101
         self.db.set_mundane_job(self.gid, uid, "codat")
 
-        # Force non-drop RNG (always 0.99) until 80th work triggers pity
+        # Force non-drop RNG (always 0.99) until 100th work triggers pity
         class HighRng(random.Random):
             def random(self):
                 return 0.99
@@ -126,7 +136,7 @@ class TestPathwayAndCccdDB(unittest.TestCase):
             self.assertIsNone(res["dropped_potion_id"])
             self.assertEqual(res["profile"]["potion_pity"], step)
 
-        # 80th work must trigger guaranteed drop + first_discovery = True
+        # 100th work must trigger guaranteed drop + first_discovery = True
         pity_res = self.db.process_work_pathway_tick(self.gid, uid, rng=hrng)
         self.assertIsNotNone(pity_res["dropped_potion_id"])
         self.assertTrue(pity_res["first_discovery"])
@@ -141,19 +151,23 @@ class TestPathwayAndCccdDB(unittest.TestCase):
 
         # Advance Seq 9 -> Seq 8 after full digestion + material
         for _ in range(8):
-            self.db.process_work_pathway_tick(self.gid, uid, digestion_chance=1.0, material_chance=1.0, rng=random.Random(1))
+            self.db.process_work_pathway_tick(
+                self.gid,
+                uid,
+                digestion_chance=1.0,
+                material_chance=1.0,
+                rng=random.Random(1),
+            )
         adv = self.db.advance_pathway(self.gid, uid, rng=random.Random(1))
         self.assertTrue(adv["success"])
         self.assertEqual(adv["new_seq"], 8)
 
-        # Drop another pathway into stash & buy pathway_switch (5,000) to switch while keeping Seq 8
-        other_pid = "thong_tri_vn" if dropped_id != "thong_tri_vn" else "com_chuot"
         # Seed default shop items and buy pathway_switch
         self.db.seed_default_shop_items(self.gid)
         items = self.db.list_shop_items(self.gid)
         switch_item = next(it for it in items if it["effect_code"] == "pathway_switch")
-        self.assertEqual(switch_item["price"], 5000)
-        self.db.credit(self.gid, uid, 6000)
+        self.assertEqual(switch_item["price"], 15000)
+        self.db.credit(self.gid, uid, 18000)
         self.db.buy_shop_item(self.gid, uid, switch_item["id"])
 
         # Put another pathway potion into stash via direct pity tick with low RNG
@@ -168,14 +182,13 @@ class TestPathwayAndCccdDB(unittest.TestCase):
 
         sw = self.db.switch_pathway_with_item(self.gid, uid, stashed_other)
         self.assertEqual(sw["new_pathway_id"], stashed_other)
-        # New Phase 1 rule: switching to a fresh pathway starts at Seq 9, and switching back restores Seq 8!
         self.assertEqual(sw["sequence_num"], 9)
-        self.assertFalse(sw["restored"])
-        self.db.grant_inventory_by_effect(self.gid, uid, "pathway_switch", 1)
-        sw_back = self.db.switch_pathway_with_item(self.gid, uid, dropped_id)
-        self.assertEqual(sw_back["new_pathway_id"], dropped_id)
-        self.assertEqual(sw_back["sequence_num"], 8)
-        self.assertTrue(sw_back["restored"])
+        self.assertEqual(sw["profile"]["materials"], 0)
+        back = self.db.switch_pathway_with_item(self.gid, uid, dropped_id)
+        self.assertEqual(back["sequence_num"], 8)
+        for field in ("materials", "digestion", "material_pity"):
+            self.assertEqual(back["profile"][field], tick2["profile"][field])
+        self.assertEqual(self.db.get_wallet(self.gid, uid)["balance"], 0)
 
     def test_cccd_pawn_redeem_and_anh_tho_nu_garnishment(self):
         borrower, owner = 201, 202
@@ -213,7 +226,9 @@ class TestPathwayAndCccdDB(unittest.TestCase):
         self.assertEqual(loan_mid["debt_remaining"], debt_total - 300)
 
         # Claim work for more than remaining debt -> clears debt & keeps surplus
-        work_res = self.db.claim_work(self.gid, owner, reward=debt_total, cooldown_sec=60)
+        work_res = self.db.claim_work(
+            self.gid, owner, reward=debt_total, cooldown_sec=60
+        )
         self.assertEqual(work_res["garnished"], debt_total - 300)
         self.assertEqual(work_res["debt_remaining"], 0)
         self.assertIsNone(self.db.get_cccd_loan(self.gid, owner))
@@ -241,15 +256,25 @@ class TestPathwayAndCccdDB(unittest.TestCase):
         )
         self.assertFalse(wrong_res["success"])
         self.assertTrue(wrong_res["wrong_alias"])
-        self.assertEqual(self.db.count_inventory_by_effect(self.gid, victim, "cccd_shield"), 1)
+        self.assertEqual(
+            self.db.count_inventory_by_effect(self.gid, victim, "cccd_shield"), 1
+        )
 
         # Correct alias guess + RNG 0.50 (< 0.70) -> blocked by Bảo Vệ CCCD shield
         res1 = self.db.attempt_steal_cccd(
-            self.gid, thief, victim, guessed_correctly=True, shield_block_chance=0.70, rng=FixedRng([0.50]), now_override=10000
+            self.gid,
+            thief,
+            victim,
+            guessed_correctly=True,
+            shield_block_chance=0.70,
+            rng=FixedRng([0.50]),
+            now_override=10000,
         )
         self.assertTrue(res1["blocked_by_shield"])
         self.assertFalse(res1["success"])
-        self.assertEqual(self.db.count_inventory_by_effect(self.gid, victim, "cccd_shield"), 0)
+        self.assertEqual(
+            self.db.count_inventory_by_effect(self.gid, victim, "cccd_shield"), 0
+        )
 
         # Immediate second attempt hits cooldown
         with self.assertRaises(CooldownError):
@@ -274,15 +299,25 @@ class TestPathwayAndCccdDB(unittest.TestCase):
 
     def test_cccd_alias_and_3_choice_quiz_and_rob_shield_70_pct(self):
         # 1-2 word alias validation + 2h cooldown
-        r1 = self.db.set_cccd_alias(self.gid, 501, "nhã nhã", cooldown_sec=7200, now_override=1000)
+        r1 = self.db.set_cccd_alias(
+            self.gid, 501, "nhã nhã", cooldown_sec=7200, now_override=1000
+        )
         self.assertEqual(r1["alias"], "nhã nhã")
         with self.assertRaises(CooldownError):
-            self.db.set_cccd_alias(self.gid, 501, "nhã mới", cooldown_sec=7200, now_override=2000)
+            self.db.set_cccd_alias(
+                self.gid, 501, "nhã mới", cooldown_sec=7200, now_override=2000
+            )
         with self.assertRaises(EconomyError):
-            self.db.set_cccd_alias(self.gid, 502, "một hai ba", cooldown_sec=7200, now_override=1000)
+            self.db.set_cccd_alias(
+                self.gid, 502, "một hai ba", cooldown_sec=7200, now_override=1000
+            )
 
-        self.db.set_cccd_alias(self.gid, 502, "dũng gầy", cooldown_sec=7200, now_override=1000)
-        self.db.set_cccd_alias(self.gid, 503, "cò đất", cooldown_sec=7200, now_override=1000)
+        self.db.set_cccd_alias(
+            self.gid, 502, "dũng gầy", cooldown_sec=7200, now_override=1000
+        )
+        self.db.set_cccd_alias(
+            self.gid, 503, "cò đất", cooldown_sec=7200, now_override=1000
+        )
 
         quiz = self.db.get_cccd_alias_quiz(self.gid, 501, rng=random.Random(7))
         self.assertEqual(quiz["target_alias"], "nhã nhã")
@@ -293,7 +328,9 @@ class TestPathwayAndCccdDB(unittest.TestCase):
         # User who has NOT set a custom alias must NOT leak their Discord display_name!
         unset_info = self.db.get_cccd_alias(self.gid, 599)
         self.assertFalse(unset_info["is_custom"])
-        unset_quiz = self.db.get_cccd_alias_quiz(self.gid, 599, fallback_name="Nguyen Van A", rng=random.Random(9))
+        unset_quiz = self.db.get_cccd_alias_quiz(
+            self.gid, 599, fallback_name="Nguyen Van A", rng=random.Random(9)
+        )
         self.assertEqual(unset_quiz["target_alias"], unset_info["alias"])
         self.assertNotIn("Nguyen Van", unset_quiz["choices"])
         self.assertEqual(len(set(unset_quiz["choices"])), 3)
@@ -324,7 +361,9 @@ class TestPathwayAndCccdDB(unittest.TestCase):
         self.assertTrue(rob_res["success"])
         self.assertFalse(rob_res["shield_triggered"])
         self.assertTrue(rob_res["shield_broken"])
-        self.assertEqual(self.db.count_inventory_by_effect(self.gid, victim, "rob_shield"), 0)
+        self.assertEqual(
+            self.db.count_inventory_by_effect(self.gid, victim, "rob_shield"), 0
+        )
 
     def test_pathway_and_cccd_runtime_config_patch(self):
         orig_cfg_file = config.CONFIG_FILE
@@ -346,7 +385,9 @@ class TestPathwayAndCccdDB(unittest.TestCase):
             )
             self.assertEqual(len(changes), 8)
             self.assertEqual(config.get_nested("PATHWAY_CONFIG.digestion_chance"), 0.80)
-            self.assertEqual(config.get_nested("CCCD_CONFIG.steal_success_chance"), 0.45)
+            self.assertEqual(
+                config.get_nested("CCCD_CONFIG.steal_success_chance"), 0.45
+            )
             self.assertEqual(config.get_nested("CCCD_CONFIG.steal_cooldown_sec"), 3600)
         finally:
             config.CONFIG_FILE = orig_cfg_file
@@ -384,7 +425,9 @@ class TestPathwayAndCccdDB(unittest.TestCase):
         self.db.credit(self.gid, debtor, 1000)
         self.assertEqual(self.db.get_wallet(self.gid, debtor)["balance"], 2000)
         self.assertEqual(self.db.get_wallet(self.gid, lender)["balance"], 9000)
-        self.assertEqual(self.db.get_cccd_loan(self.gid, debtor)["debt_remaining"], 1500)
+        self.assertEqual(
+            self.db.get_cccd_loan(self.gid, debtor)["debt_remaining"], 1500
+        )
 
         # Debtor redeems remaining 1,500 -> lender receives the rest (total 10,500 = +500 interest profit!)
         redeem = self.db.redeem_cccd(self.gid, debtor)
@@ -399,8 +442,12 @@ class TestPathwayAndCccdDB(unittest.TestCase):
         db2 = EconomyDB(Path(self._tmpdir.name) / "economy_second.db")
         uid = 777
 
-        with patch("utils.economy_db.secrets.choice", side_effect=["hột vịt", "sương mù"]):
-            quiz1 = self.db.get_cccd_alias_quiz(self.gid, uid, fallback_name="Public Name", rng=random.Random(1))
+        with patch(
+            "utils.economy_db.secrets.choice", side_effect=["hột vịt", "sương mù"]
+        ):
+            quiz1 = self.db.get_cccd_alias_quiz(
+                self.gid, uid, fallback_name="Public Name", rng=random.Random(1)
+            )
             info2 = db2.get_cccd_alias(self.gid, uid)
 
         self.assertEqual(quiz1["target_alias"], "hột vịt")
@@ -415,7 +462,9 @@ class TestPathwayAndCccdDB(unittest.TestCase):
         self.assertEqual(quiz1_again["target_alias"], "hột vịt")
 
         # Auto-persisting a default alias must NOT put the user on cooldown for their first custom /id alias
-        custom = self.db.set_cccd_alias(self.gid, uid, "nhã nhã", cooldown_sec=7200, now_override=5000)
+        custom = self.db.set_cccd_alias(
+            self.gid, uid, "nhã nhã", cooldown_sec=7200, now_override=5000
+        )
         self.assertEqual(custom["alias"], "nhã nhã")
         self.assertTrue(self.db.get_cccd_alias(self.gid, uid)["is_custom"])
 
@@ -482,7 +531,9 @@ class TestPathwayAndCccdDB(unittest.TestCase):
             inter_1 = _make_inter(lambda **kw: sent_1.append(kw))
             inter_2 = _make_inter(lambda **kw: sent_2.append(kw))
 
-            with patch.object(self.db, "check_steal_cccd_ready", side_effect=_slow_check):
+            with patch.object(
+                self.db, "check_steal_cccd_ready", side_effect=_slow_check
+            ):
                 await asyncio.gather(
                     cog._run_id_steal(inter_1, victim),
                     cog._run_id_steal(inter_2, victim),
@@ -490,7 +541,9 @@ class TestPathwayAndCccdDB(unittest.TestCase):
 
             all_sent = sent_1 + sent_2
             self.assertEqual(len(all_sent), 2)
-            quiz_msgs = [m for m in all_sent if isinstance(m.get("view"), StealIdAliasQuizView)]
+            quiz_msgs = [
+                m for m in all_sent if isinstance(m.get("view"), StealIdAliasQuizView)
+            ]
             reject_msgs = [m for m in all_sent if "view" not in m]
             self.assertEqual(len(quiz_msgs), 1)
             self.assertEqual(len(reject_msgs), 1)
@@ -510,17 +563,23 @@ class TestPathwayAndCccdDB(unittest.TestCase):
                 return orig_attempt(*args, **kwargs)
 
             wrong_btn = next(
-                b for b in quiz_view.children if b.label.strip().lower() != quiz_view.target_alias.strip().lower()
+                b
+                for b in quiz_view.children
+                if b.label.strip().lower() != quiz_view.target_alias.strip().lower()
             )
             edited_msgs: list[dict] = []
             btn_inter = types.SimpleNamespace(
                 author=thief,
                 response=types.SimpleNamespace(
-                    edit_message=AsyncMock(side_effect=lambda **kw: edited_msgs.append(kw)),
+                    edit_message=AsyncMock(
+                        side_effect=lambda **kw: edited_msgs.append(kw)
+                    ),
                 ),
             )
 
-            with patch.object(self.db, "attempt_steal_cccd", side_effect=_blocked_attempt):
+            with patch.object(
+                self.db, "attempt_steal_cccd", side_effect=_blocked_attempt
+            ):
                 grade_task = asyncio.create_task(wrong_btn.callback(btn_inter))
                 while not grading_started.is_set():
                     await asyncio.sleep(0.005)
@@ -531,7 +590,9 @@ class TestPathwayAndCccdDB(unittest.TestCase):
                 await cog._run_id_steal(inter_during, victim)
                 self.assertEqual(len(during_grade_sent), 1)
                 self.assertNotIn("view", during_grade_sent[0])
-                self.assertIn("chưa hoàn thành", during_grade_sent[0]["embed"].description)
+                self.assertIn(
+                    "chưa hoàn thành", during_grade_sent[0]["embed"].description
+                )
 
                 allow_finish.set()
                 await grade_task
@@ -540,14 +601,18 @@ class TestPathwayAndCccdDB(unittest.TestCase):
             self.assertNotIn((self.gid, thief_id), cog._active_steal_sessions)
             self.assertEqual(len(edited_msgs), 1)
             victim.send.assert_awaited_once()
-            self.assertIn("/id steal", victim.send.await_args.kwargs["embed"].description)
+            self.assertIn(
+                "/id steal", victim.send.await_args.kwargs["embed"].description
+            )
 
             after_grade_sent: list[dict] = []
             inter_after = _make_inter(lambda **kw: after_grade_sent.append(kw))
             await cog._run_id_steal(inter_after, victim)
             self.assertEqual(len(after_grade_sent), 1)
             self.assertNotIn("view", after_grade_sent[0])
-            self.assertIn("Đang hồi chiêu /id steal", after_grade_sent[0]["embed"].title)
+            self.assertIn(
+                "Đang hồi chiêu /id steal", after_grade_sent[0]["embed"].title
+            )
 
             # Case 5: on_timeout branch must also hold session until attempt_steal_cccd finishes
             thief2 = _make_user(804, "TimeoutThief")
@@ -564,7 +629,9 @@ class TestPathwayAndCccdDB(unittest.TestCase):
                 )
 
             t2_open: list[dict] = []
-            await cog._run_id_steal(_make_inter_t2(lambda **kw: t2_open.append(kw)), victim)
+            await cog._run_id_steal(
+                _make_inter_t2(lambda **kw: t2_open.append(kw)), victim
+            )
             t2_view = t2_open[0]["view"]
             t2_view.stop()
 
@@ -576,13 +643,17 @@ class TestPathwayAndCccdDB(unittest.TestCase):
                 allow_timeout_finish.wait(timeout=2.0)
                 return orig_attempt(*args, **kwargs)
 
-            with patch.object(self.db, "attempt_steal_cccd", side_effect=_blocked_timeout_attempt):
+            with patch.object(
+                self.db, "attempt_steal_cccd", side_effect=_blocked_timeout_attempt
+            ):
                 timeout_task = asyncio.create_task(t2_view.on_timeout())
                 while not timeout_started.is_set():
                     await asyncio.sleep(0.005)
 
                 t2_during: list[dict] = []
-                await cog._run_id_steal(_make_inter_t2(lambda **kw: t2_during.append(kw)), victim)
+                await cog._run_id_steal(
+                    _make_inter_t2(lambda **kw: t2_during.append(kw)), victim
+                )
                 self.assertEqual(len(t2_during), 1)
                 self.assertNotIn("view", t2_during[0])
                 self.assertIn("chưa hoàn thành", t2_during[0]["embed"].description)
@@ -599,7 +670,9 @@ class TestPathwayAndCccdDB(unittest.TestCase):
             winner_inter.author = winner
             await cog._run_id_steal(winner_inter, victim)
             view = winner_inter.response.send_message.await_args.kwargs["view"]
-            correct = next(button for button in view.children if button.label == view.target_alias)
+            correct = next(
+                button for button in view.children if button.label == view.target_alias
+            )
             btn_inter.author = winner
             with patch("utils.economy_db.random.random", return_value=0.0):
                 await correct.callback(btn_inter)
@@ -619,7 +692,9 @@ class TestPathwayAndCccdDB(unittest.TestCase):
         self.db.seed_default_shop_items(gid_custom)
 
         # Simulate pre-existing legacy default descriptions on gid_default, and admin-edited description on gid_custom
-        items_def = {it["effect_code"]: it for it in self.db.list_shop_items(gid_default)}
+        items_def = {
+            it["effect_code"]: it for it in self.db.list_shop_items(gid_default)
+        }
         self.db.update_shop_item(
             gid_default,
             items_def["rob_shield"]["id"],
@@ -631,7 +706,9 @@ class TestPathwayAndCccdDB(unittest.TestCase):
             description="TỰ ĐỘNG chặn 1 lần bị người khác /steal_id đem cắm nhà cái.",
         )
 
-        items_cus = {it["effect_code"]: it for it in self.db.list_shop_items(gid_custom)}
+        items_cus = {
+            it["effect_code"]: it for it in self.db.list_shop_items(gid_custom)
+        }
         self.db.update_shop_item(
             gid_custom,
             items_cus["rob_shield"]["id"],
@@ -643,14 +720,25 @@ class TestPathwayAndCccdDB(unittest.TestCase):
         self.assertEqual(self.db.seed_default_shop_items(gid_default), 0)
         self.assertEqual(self.db.seed_default_shop_items(gid_custom), 0)
 
-        after_def = {it["effect_code"]: it for it in self.db.list_shop_items(gid_default)}
+        after_def = {
+            it["effect_code"]: it for it in self.db.list_shop_items(gid_default)
+        }
         self.assertNotIn("chặn 1 lần", after_def["cccd_shield"]["description"])
         self.assertNotIn("/steal_id", after_def["cccd_shield"]["description"])
-        self.assertIn("tỉ lệ chặn theo cấu hình server", after_def["rob_shield"]["description"])
-        self.assertIn("tỉ lệ chặn theo cấu hình server", after_def["cccd_shield"]["description"])
+        self.assertIn(
+            "tỉ lệ chặn theo cấu hình server", after_def["rob_shield"]["description"]
+        )
+        self.assertIn(
+            "tỉ lệ chặn theo cấu hình server", after_def["cccd_shield"]["description"]
+        )
 
-        after_cus = {it["effect_code"]: it for it in self.db.list_shop_items(gid_custom)}
-        self.assertEqual(after_cus["rob_shield"]["description"], "Khiên VIP đã được Admin chỉnh sửa riêng.")
+        after_cus = {
+            it["effect_code"]: it for it in self.db.list_shop_items(gid_custom)
+        }
+        self.assertEqual(
+            after_cus["rob_shield"]["description"],
+            "Khiên VIP đã được Admin chỉnh sửa riêng.",
+        )
 
         # Verify /shop view tags pathway_switch with "/pathway switch" instead of "/use"
         shop_cog = ShopCommands.__new__(ShopCommands)
@@ -665,11 +753,15 @@ class TestPathwayAndCccdDB(unittest.TestCase):
                 author=types.SimpleNamespace(
                     id=1,
                     display_name="Buyer",
-                    display_avatar=types.SimpleNamespace(url="https://example.com/a.png"),
+                    display_avatar=types.SimpleNamespace(
+                        url="https://example.com/a.png"
+                    ),
                 ),
                 response=types.SimpleNamespace(
                     is_done=lambda: False,
-                    send_message=AsyncMock(side_effect=lambda **kw: sent_shop.append(kw)),
+                    send_message=AsyncMock(
+                        side_effect=lambda **kw: sent_shop.append(kw)
+                    ),
                 ),
             )
             await shop_cog._run_shop_view(inter)
@@ -679,7 +771,9 @@ class TestPathwayAndCccdDB(unittest.TestCase):
             if paginator is not None:
                 paginator.stop()
 
-            sw_field = next(f for f in all_fields if "Thuốc Chuyển Đổi Con Đường" in f.name)
+            sw_field = next(
+                f for f in all_fields if "Thuốc Chuyển Đổi Con Đường" in f.name
+            )
             self.assertIn("`Dùng bằng /pathway switch`", sw_field.value)
             self.assertNotIn("`Dùng bằng /use`", sw_field.value)
 

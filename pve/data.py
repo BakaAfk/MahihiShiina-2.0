@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import functools
 import json
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from pve.constants import ABYSS_AFFIX_IDS, ENGRAVING_IDS, RARITY_IDS, SCHOOL_IDS, SLOT_IDS
-
+from pve.constants import (
+    ABYSS_AFFIX_IDS,
+    ENGRAVING_IDS,
+    RARITY_IDS,
+    SCHOOL_IDS,
+    SLOT_IDS,
+)
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "game_data" / "pve"
 
@@ -76,7 +81,7 @@ def _extract_engraving_id_set(endgame_forge: dict[str, Any]) -> set[str] | None:
             return set(sub.keys())
         if isinstance(sub, list):
             return {str(x["id"]) for x in sub if isinstance(x, dict) and "id" in x}
-    lv_keys = {k for k in eng.keys() if isinstance(k, str) and k.startswith("lv_")}
+    lv_keys = {k for k in eng if isinstance(k, str) and k.startswith("lv_")}
     if lv_keys:
         return lv_keys
     return None
@@ -85,27 +90,62 @@ def _extract_engraving_id_set(endgame_forge: dict[str, Any]) -> set[str] | None:
 def _validate_game_data(gd: GameData) -> None:
     """Kiểm tra tính toàn vẹn của toàn bộ file JSON trước khi đưa vào RAM."""
     if set(gd.schools.keys()) != set(SCHOOL_IDS):
-        raise ValueError(f"schools.json không khớp danh sách 6 Lưu Phái: {list(gd.schools.keys())}")
+        raise ValueError(
+            f"schools.json không khớp danh sách 6 Lưu Phái: {list(gd.schools.keys())}"
+        )
     if len(gd.weapons) != 16:
-        raise ValueError(f"weapons.json phải có đúng 16 Chủ Khí, hiện có {len(gd.weapons)}")
+        raise ValueError(
+            f"weapons.json phải có đúng 16 Chủ Khí, hiện có {len(gd.weapons)}"
+        )
     if len(gd.offhands) != 8:
-        raise ValueError(f"weapons.json phải có đúng 8 Phụ Khí, hiện có {len(gd.offhands)}")
+        raise ValueError(
+            f"weapons.json phải có đúng 8 Phụ Khí, hiện có {len(gd.offhands)}"
+        )
     if set(gd.slots.keys()) != set(SLOT_IDS):
-        raise ValueError(f"items_base.json không khớp 7 vị trí trang bị: {list(gd.slots.keys())}")
+        raise ValueError(
+            f"items_base.json không khớp 7 vị trí trang bị: {list(gd.slots.keys())}"
+        )
     if set(gd.rarities.keys()) != set(RARITY_IDS):
-        raise ValueError(f"items_base.json không khớp 6 phẩm màu: {list(gd.rarities.keys())}")
+        raise ValueError(
+            f"items_base.json không khớp 6 phẩm màu: {list(gd.rarities.keys())}"
+        )
     if len(gd.affixes) != 14:
-        raise ValueError(f"affixes.json phải có đúng 14 dòng chỉ số, hiện có {len(gd.affixes)}")
-    if len(gd.sets) != 5:
-        raise ValueError(f"sets.json phải có đúng 5 bộ trang phục, hiện có {len(gd.sets)}")
+        raise ValueError(
+            f"affixes.json phải có đúng 14 dòng chỉ số, hiện có {len(gd.affixes)}"
+        )
+    recipes = gd.items_base["set_recipes"]
+    if set(gd.sets) != {
+        "thu_linh",
+        "thach_khoi",
+        "doc_giao",
+        "viem_ma",
+        "han_long",
+        "suong_mai",
+        "nhat_quang",
+        "thien_ha",
+    } or set(recipes) != {"suong_mai", "nhat_quang", "thien_ha"}:
+        raise ValueError("Danh sách bộ trang bị không khớp công thức chế tạo.")
+    for sid, recipe in recipes.items():
+        if (
+            recipe["linh_van_thach"] <= 0
+            or not 1 <= recipe["level"] <= 50
+            or gd.sets[sid]["rarity"] not in gd.rarities
+        ):
+            raise ValueError(f"Công thức không hợp lệ: {sid}")
     if len(gd.bosses_by_floor) != 10:
-        raise ValueError(f"bosses.json phải có đúng 10 boss tầng, hiện có {len(gd.bosses_by_floor)}")
+        raise ValueError(
+            f"bosses.json phải có đúng 10 boss tầng, hiện có {len(gd.bosses_by_floor)}"
+        )
     if len(gd.raid_bosses) != 3:
-        raise ValueError(f"raids.json phải có đúng 3 Hung Thú, hiện có {len(gd.raid_bosses)}")
+        raise ValueError(
+            f"raids.json phải có đúng 3 Hung Thú, hiện có {len(gd.raid_bosses)}"
+        )
 
     mythic_pool = gd.uniques_cfg.get("mythic_pool") or []
     if len(mythic_pool) != 8:
-        raise ValueError(f"uniques.json mythic_pool phải có đúng 8 Pháp Bảo Đỏ, hiện có {len(mythic_pool)}")
+        raise ValueError(
+            f"uniques.json mythic_pool phải có đúng 8 Pháp Bảo Đỏ, hiện có {len(mythic_pool)}"
+        )
     for uid in mythic_pool:
         u = gd.uniques.get(uid)
         if not u or u.get("rarity") != "do":
@@ -117,14 +157,20 @@ def _validate_game_data(gd: GameData) -> None:
         if slot not in gd.slots:
             raise ValueError(f"Unique '{uid}' có slot không hợp lệ: {slot}")
         if slot == "weapon" and btype not in gd.weapons:
-            raise ValueError(f"Unique weapon '{uid}' có base_type không tồn tại: {btype}")
+            raise ValueError(
+                f"Unique weapon '{uid}' có base_type không tồn tại: {btype}"
+            )
         if slot == "offhand" and btype not in gd.offhands:
-            raise ValueError(f"Unique offhand '{uid}' có base_type không tồn tại: {btype}")
+            raise ValueError(
+                f"Unique offhand '{uid}' có base_type không tồn tại: {btype}"
+            )
 
     # Kiểm tra các cấu hình Endgame khi có mặt
     if gd.abyss:
         abyss_affixes = gd.abyss.get("affixes")
-        if not isinstance(abyss_affixes, dict) or set(abyss_affixes.keys()) != set(ABYSS_AFFIX_IDS):
+        if not isinstance(abyss_affixes, dict) or set(abyss_affixes.keys()) != set(
+            ABYSS_AFFIX_IDS
+        ):
             raise ValueError(
                 f"abyss.json phải có đúng 8 Thiên Kiếp {list(ABYSS_AFFIX_IDS)}, hiện có: "
                 f"{list(abyss_affixes.keys()) if isinstance(abyss_affixes, dict) else type(abyss_affixes)}"

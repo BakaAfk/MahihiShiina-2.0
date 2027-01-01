@@ -9,7 +9,6 @@ import disnake
 from disnake.ext import commands
 
 import config
-from cogs.Economy.stories import announce_story_unlocks
 from utils.economy_db import (
     EconomyError,
     get_economy_db,
@@ -62,7 +61,9 @@ class JobChooseView(disnake.ui.View):
             jdef = JOBS[jid]
             btn = disnake.ui.Button(
                 label=jdef.name,
-                style=disnake.ButtonStyle.success if jid == current_job_id else disnake.ButtonStyle.secondary,
+                style=disnake.ButtonStyle.success
+                if jid == current_job_id
+                else disnake.ButtonStyle.secondary,
                 row=idx // 4,
             )
             btn.callback = self._make_cb(jid)
@@ -70,16 +71,22 @@ class JobChooseView(disnake.ui.View):
 
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.user_id:
-            await interaction.response.send_message("Chỉ người gọi lệnh mới có thể chọn nghề.", ephemeral=True)
+            await interaction.response.send_message(
+                "Chỉ người gọi lệnh mới có thể chọn nghề.", ephemeral=True
+            )
             return False
         return True
 
     def _make_cb(self, job_id: str):
         async def _cb(interaction: disnake.MessageInteraction):
             try:
-                await asyncio.to_thread(self.db.set_mundane_job, self.guild_id, self.user_id, job_id)
+                await asyncio.to_thread(
+                    self.db.set_mundane_job, self.guild_id, self.user_id, job_id
+                )
             except EconomyError as exc:
-                await interaction.response.send_message(embed=warning_embed("Lỗi chọn nghề", str(exc)), ephemeral=True)
+                await interaction.response.send_message(
+                    embed=warning_embed("Lỗi chọn nghề", str(exc)), ephemeral=True
+                )
                 return
             jdef = JOBS[job_id]
             disable_all_buttons(self)
@@ -96,7 +103,9 @@ class JobChooseView(disnake.ui.View):
 class PotionSelectView(disnake.ui.View):
     """Private buttons to drink a stashed potion (awaken or switch Pathway)."""
 
-    def __init__(self, db, guild_id: int, user_id: int, pathway_ids: list[str], *, mode: str):
+    def __init__(
+        self, db, guild_id: int, user_id: int, pathway_ids: list[str], *, mode: str
+    ):
         super().__init__(timeout=120)
         self.db = db
         self.guild_id = guild_id
@@ -107,7 +116,9 @@ class PotionSelectView(disnake.ui.View):
             pdef = get_pathway_def(pid)
             if pdef is None:
                 continue
-            label = f"{pdef.potion_item_name} (x{qty})"[:80]
+            label = (
+                pdef.name if mode == "switch" else f"{pdef.potion_item_name} (x{qty})"
+            )[:80]
             btn = disnake.ui.Button(
                 label=label,
                 style=disnake.ButtonStyle.primary,
@@ -118,7 +129,9 @@ class PotionSelectView(disnake.ui.View):
 
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.user_id:
-            await interaction.response.send_message("Chỉ chủ nhân kho Ma Dược mới có thể thao tác.", ephemeral=True)
+            await interaction.response.send_message(
+                "Chỉ chủ nhân kho Ma Dược mới có thể thao tác.", ephemeral=True
+            )
             return False
         return True
 
@@ -126,11 +139,23 @@ class PotionSelectView(disnake.ui.View):
         async def _cb(interaction: disnake.MessageInteraction):
             try:
                 if self.mode == "awaken":
-                    res = await asyncio.to_thread(self.db.drink_stashed_potion, self.guild_id, self.user_id, pathway_id)
+                    res = await asyncio.to_thread(
+                        self.db.drink_stashed_potion,
+                        self.guild_id,
+                        self.user_id,
+                        pathway_id,
+                    )
                 else:
-                    res = await asyncio.to_thread(self.db.switch_pathway_with_item, self.guild_id, self.user_id, pathway_id)
+                    res = await asyncio.to_thread(
+                        self.db.switch_pathway_with_item,
+                        self.guild_id,
+                        self.user_id,
+                        pathway_id,
+                    )
             except EconomyError as exc:
-                await interaction.response.send_message(embed=warning_embed("Không thể thực hiện", str(exc)), ephemeral=True)
+                await interaction.response.send_message(
+                    embed=warning_embed("Không thể thực hiện", str(exc)), ephemeral=True
+                )
                 return
 
             disable_all_buttons(self)
@@ -138,34 +163,28 @@ class PotionSelectView(disnake.ui.View):
             prof = res["profile"]
             s_info = prof["seq_info"]
             pdef = get_pathway_def(s_info["pathway_id"])
+            pdef_name = pdef.name if pdef is not None else str(s_info["pathway_id"])
+            potion_name = (
+                pdef.potion_item_name if pdef is not None else str(s_info["pathway_id"])
+            )
             if self.mode == "awaken":
                 embed = success_embed(
                     "Thức tỉnh thành Phi Phàm Nhân",
                     (
-                        f"Bạn đã uống **{pdef.potion_item_name}** và bước vào **{pdef.name}**.\n\n"
+                        f"Bạn đã uống **{potion_name}** và bước vào **{pdef_name}**.\n\n"
                         f"- **Danh Sách hiện tại:** {s_info['sequence_label']} — **{s_info['sequence_name']}** (*{s_info['tier_label']}*)\n"
-                        f"- **Hiệu ứng:** {s_info['effect_summary']}\n"
+                        f"- **{s_info['effect_label']}:** `+{s_info['effect_pct']}%`\n"
                         f"- Thông tin **Phi Phàm Nhân** đã xuất hiện trong `/balance`."
                     ),
                     requester=interaction.author,
                 )
             else:
-                cost_note = (
-                    "**Chân Vương Của Vạn Lối (Miễn phí chuyển đổi)**"
-                    if res.get("free_switch")
-                    else "**1x Thuốc Chuyển Đổi Con Đường**"
-                )
-                progress_note = (
-                    f"Khôi phục cấp đã lưu: **{s_info['sequence_label']}**"
-                    if res.get("restored")
-                    else f"Bắt đầu mới tại: **{s_info['sequence_label']}** *(cấp của Con Đường cũ đã được lưu lại)*"
-                )
                 embed = success_embed(
                     "Chuyển đổi Con Đường thành công",
                     (
-                        f"Bạn đã dùng {cost_note} và chuyển sang **{pdef.name}**.\n\n"
-                        f"- **{progress_note}** — **{s_info['sequence_name']}** (*{s_info['tier_label']}*)\n"
-                        f"- **Hiệu ứng:** {s_info['effect_summary']}"
+                        f"Bạn đã chuyển sang **{pdef_name}**.\n\n"
+                        f"- **Danh Sách:** {s_info['sequence_label']} — **{s_info['sequence_name']}** (*{s_info['tier_label']}*)\n"
+                        f"- **{s_info['effect_label']}:** `+{s_info['effect_pct']}%`"
                     ),
                     requester=interaction.author,
                 )
@@ -186,12 +205,16 @@ class AdvanceConfirmView(disnake.ui.View):
 
     async def interaction_check(self, interaction: disnake.MessageInteraction) -> bool:
         if interaction.author.id != self.user_id:
-            await interaction.response.send_message("Chỉ chủ nhân lệnh mới có thể bấm.", ephemeral=True)
+            await interaction.response.send_message(
+                "Chỉ chủ nhân lệnh mới có thể bấm.", ephemeral=True
+            )
             return False
         return True
 
     @disnake.ui.button(label="Uống Ma Dược Đột Phá", style=disnake.ButtonStyle.danger)
-    async def confirm_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+    async def confirm_btn(
+        self, button: disnake.ui.Button, interaction: disnake.MessageInteraction
+    ):
         try:
             res = await asyncio.to_thread(
                 self.db.advance_pathway,
@@ -200,7 +223,9 @@ class AdvanceConfirmView(disnake.ui.View):
                 lose_control_penalty=self.lose_control_penalty,
             )
         except EconomyError as exc:
-            await interaction.response.send_message(embed=warning_embed("Không thể đột phá", str(exc)), ephemeral=True)
+            await interaction.response.send_message(
+                embed=warning_embed("Không thể đột phá", str(exc)), ephemeral=True
+            )
             return
 
         disable_all_buttons(self)
@@ -208,14 +233,15 @@ class AdvanceConfirmView(disnake.ui.View):
         prof = res["profile"]
         s_info = prof["seq_info"]
         pdef = get_pathway_def(res["pathway_id"])
+        pdef_name = pdef.name if pdef is not None else str(res["pathway_id"])
         if res["success"]:
             embed = success_embed(
                 "Đột phá Danh Sách thành công",
                 (
                     f"Bạn đã vượt qua tiếng thì thầm điên loạn (tỉ lệ `{res['chance_pct']:.1f}%`) và tấn thăng.\n\n"
-                    f"- **Con Đường:** **{pdef.name}**\n"
+                    f"- **Con Đường:** **{pdef_name}**\n"
                     f"- **Danh Sách mới:** {s_info['sequence_label']} — **{s_info['sequence_name']}** (*{s_info['tier_label']}*)\n"
-                    f"- **Hiệu ứng mới:** {s_info['effect_summary']}"
+                    f"- **{s_info['effect_label']}:** `+{s_info['effect_pct']}%`"
                 ),
                 requester=interaction.author,
             )
@@ -231,22 +257,18 @@ class AdvanceConfirmView(disnake.ui.View):
                 requester=interaction.author,
             )
         await interaction.response.edit_message(embed=embed, view=self)
-        story_unlocks = res.get("story_unlocks") or []
-        if res["success"] and story_unlocks and config.is_feature_enabled("stories", True):
-            await announce_story_unlocks(
-                None,
-                interaction.channel,
-                self.guild_id,
-                interaction.author,
-                story_unlocks,
-                source="pathway_advance",
-            )
 
     @disnake.ui.button(label="Hủy", style=disnake.ButtonStyle.secondary)
-    async def cancel_btn(self, button: disnake.ui.Button, interaction: disnake.MessageInteraction):
+    async def cancel_btn(
+        self, button: disnake.ui.Button, interaction: disnake.MessageInteraction
+    ):
         disable_all_buttons(self)
         await interaction.response.edit_message(
-            embed=info_embed("Đã hủy đột phá", "Bạn quyết định chờ tiêu hóa thêm cho an toàn.", requester=interaction.author),
+            embed=info_embed(
+                "Đã hủy đột phá",
+                "Bạn quyết định chờ tiêu hóa thêm cho an toàn.",
+                requester=interaction.author,
+            ),
             view=self,
         )
 
@@ -258,7 +280,9 @@ class PathwayCommands(commands.Cog):
         self.bot = bot
         self.db = get_economy_db()
 
-    async def _ensure_enabled(self, inter: disnake.ApplicationCommandInteraction) -> bool:
+    async def _ensure_enabled(
+        self, inter: disnake.ApplicationCommandInteraction
+    ) -> bool:
         if inter.guild is None:
             await send_error(inter, "Lệnh này chỉ sử dụng trong server.")
             return False
@@ -274,15 +298,22 @@ class PathwayCommands(commands.Cog):
     # ------------------------------------------------------------------
     # /pathway (single top-level command group: job, profile, awaken, advance, switch, config)
     # ------------------------------------------------------------------
-    @commands.slash_command(name="pathway", description="Quản lý nghề nghiệp /work và hồ sơ Con Đường Phi Phàm")
+    @commands.slash_command(
+        name="pathway",
+        description="Quản lý nghề nghiệp /work và hồ sơ Con Đường Phi Phàm",
+    )
     async def pathway_group(self, inter: disnake.ApplicationCommandInteraction):
         pass
 
-    @pathway_group.sub_command(name="job", description="Chọn nghề nghiệp cho lệnh /work")
+    @pathway_group.sub_command(
+        name="job", description="Chọn nghề nghiệp cho lệnh /work"
+    )
     async def pathway_job(self, inter: disnake.ApplicationCommandInteraction):
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
-        prof = await asyncio.to_thread(self.db.get_pathway_profile, inter.guild.id, inter.author.id)
+        prof = await asyncio.to_thread(
+            self.db.get_pathway_profile, inter.guild.id, inter.author.id
+        )
         cur_job = get_job_def(prof["job_id"])
         lines = []
         for jid in JOB_ORDER:
@@ -293,7 +324,9 @@ class PathwayCommands(commands.Cog):
         embed = make_embed(
             title="Danh sách Nghề Nghiệp",
             description=(
-                f"Nghề hiện tại: **{cur_job.name}**\n\n" if cur_job else "Bạn chưa chọn nghề nào.\n\n"
+                f"Nghề hiện tại: **{cur_job.name}**\n\n"
+                if cur_job
+                else "Bạn chưa chọn nghề nào.\n\n"
             )
             + "\n".join(lines)
             + "\n\n*Tất cả các nghề có mức lương cơ bản như nhau — chọn nghề bạn thích bên dưới.*",
@@ -303,13 +336,18 @@ class PathwayCommands(commands.Cog):
         view = JobChooseView(self.db, inter.guild.id, inter.author.id, prof["job_id"])
         await inter.response.send_message(embed=embed, view=view, ephemeral=True)
 
-    @pathway_group.sub_command(name="profile", description="Xem hồ sơ Phi Phàm, kho Ma Dược và tiến độ tiêu hóa (riêng tư)")
+    @pathway_group.sub_command(
+        name="profile",
+        description="Xem hồ sơ Phi Phàm, kho Ma Dược và tiến độ tiêu hóa (riêng tư)",
+    )
     async def pathway_profile(self, inter: disnake.ApplicationCommandInteraction):
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
         pathway_cfg = config.get_setting("PATHWAY_CONFIG", {}) or {}
         pity_max = int(pathway_cfg.get("potion_pity_works", POTION_PITY_WORKS))
-        prof = await asyncio.to_thread(self.db.get_pathway_profile, inter.guild.id, inter.author.id)
+        prof = await asyncio.to_thread(
+            self.db.get_pathway_profile, inter.guild.id, inter.author.id
+        )
         s_info = prof["seq_info"]
         cur_job = get_job_def(prof["job_id"])
 
@@ -319,7 +357,9 @@ class PathwayCommands(commands.Cog):
             for pid, qty in stash_counts.items():
                 pdef = get_pathway_def(pid)
                 if pdef:
-                    stash_lines.append(f"- **{pdef.potion_item_name}** (`{pdef.name}`) x**{qty}**")
+                    stash_lines.append(
+                        f"- **{pdef.potion_item_name}** (`{pdef.name}`) x**{qty}**"
+                    )
             stash_txt = "\n".join(stash_lines)
         else:
             stash_txt = "*Trống — hãy đi `/work` để tìm kiếm.*"
@@ -338,22 +378,28 @@ class PathwayCommands(commands.Cog):
 
         if s_info["is_beyonder"]:
             pdef = get_pathway_def(s_info["pathway_id"])
+            pdef_name = pdef.name if pdef is not None else str(s_info["pathway_id"])
+            char_name = (
+                pdef.characteristic_name if pdef is not None else "Đặc Tính Phi Phàm"
+            )
             embed.add_field(
                 name="Con Đường & Danh Sách",
                 value=(
-                    f"**{pdef.name}**\n"
+                    f"**{pdef_name}**\n"
                     f"**{s_info['sequence_label']}** — **{s_info['sequence_name']}**\n"
-                    f"Cấp bậc: *{s_info['tier_label']}* • Hiệu ứng: **{s_info['effect_summary']}**"
+                    f"Cấp bậc: *{s_info['tier_label']}* • {s_info['effect_label']}: **`+{s_info['effect_pct']}%`**"
                 ),
                 inline=False,
             )
             if s_info["next_sequence"] is not None:
-                bt_chance = compute_breakthrough_chance(s_info["next_sequence"], prof["digestion"])
+                bt_chance = compute_breakthrough_chance(
+                    s_info["next_sequence"], prof["digestion"]
+                )
                 embed.add_field(
                     name="Tiến độ tiêu hóa & Đột phá",
                     value=(
                         f"Tiêu hóa: `{make_digestion_bar(prof['digestion'])}`\n"
-                        f"Nguyên liệu ({pdef.characteristic_name}): **{prof['materials']}/{s_info['materials_for_next']}**\n"
+                        f"Nguyên liệu ({char_name}): **{prof['materials']}/{s_info['materials_for_next']}**\n"
                         f"Tỉ lệ đột phá Danh Sách {s_info['next_sequence']} hiện tại: **`{bt_chance:.1f}%`** "
                         f"*(tối đa `{s_info['max_breakthrough_pct']}%` khi tiêu hóa 100%)*"
                     ),
@@ -375,16 +421,21 @@ class PathwayCommands(commands.Cog):
         embed.add_field(name="Kho Ma Dược đang cất", value=stash_txt, inline=False)
         await inter.response.send_message(embed=embed, ephemeral=True)
 
-    @pathway_group.sub_command(name="awaken", description="Uống 1 Ma Dược đã cất trong kho để thức tỉnh thành Phi Phàm Nhân")
+    @pathway_group.sub_command(
+        name="awaken",
+        description="Uống 1 Ma Dược đã cất trong kho để thức tỉnh thành Phi Phàm Nhân",
+    )
     async def pathway_awaken(self, inter: disnake.ApplicationCommandInteraction):
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
-        prof = await asyncio.to_thread(self.db.get_pathway_profile, inter.guild.id, inter.author.id)
+        prof = await asyncio.to_thread(
+            self.db.get_pathway_profile, inter.guild.id, inter.author.id
+        )
         if prof["seq_info"]["is_beyonder"]:
             await inter.response.send_message(
                 embed=warning_embed(
                     "Bạn đã là Phi Phàm Nhân",
-                    "Để đổi sang Con Đường khác trong kho, hãy mua **Thuốc Chuyển Đổi Con Đường (5,000)** ở `/shop` và dùng `/pathway switch`.",
+                    "Để đổi sang Con Đường khác trong kho, hãy mua **Thuốc Chuyển Đổi Con Đường (15,000)** ở `/shop` và dùng `/pathway switch`.",
                     requester=inter.author,
                 ),
                 ephemeral=True,
@@ -407,37 +458,55 @@ class PathwayCommands(commands.Cog):
             color=Theme.VOICE,
             requester=inter.author,
         )
-        view = PotionSelectView(self.db, inter.guild.id, inter.author.id, prof["stash"], mode="awaken")
+        view = PotionSelectView(
+            self.db, inter.guild.id, inter.author.id, prof["stash"], mode="awaken"
+        )
         await inter.response.send_message(embed=embed, view=view, ephemeral=True)
 
-    @pathway_group.sub_command(name="advance", description="Đột phá lên Danh Sách tiếp theo")
+    @pathway_group.sub_command(
+        name="advance", description="Đột phá lên Danh Sách tiếp theo"
+    )
     async def pathway_advance(self, inter: disnake.ApplicationCommandInteraction):
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
         pathway_cfg = config.get_setting("PATHWAY_CONFIG", {}) or {}
         lose_penalty = int(pathway_cfg.get("lose_control_digestion_penalty", 20))
-        prof = await asyncio.to_thread(self.db.get_pathway_profile, inter.guild.id, inter.author.id)
+        prof = await asyncio.to_thread(
+            self.db.get_pathway_profile, inter.guild.id, inter.author.id
+        )
         s_info = prof["seq_info"]
         if not s_info["is_beyonder"]:
             await inter.response.send_message(
-                embed=warning_embed("Chưa thức tỉnh", "Bạn chưa uống Ma Dược nào. Hãy dùng `/pathway awaken` trước.", requester=inter.author),
+                embed=warning_embed(
+                    "Chưa thức tỉnh",
+                    "Bạn chưa uống Ma Dược nào. Hãy dùng `/pathway awaken` trước.",
+                    requester=inter.author,
+                ),
                 ephemeral=True,
             )
             return
         if s_info["next_sequence"] is None:
             await inter.response.send_message(
-                embed=success_embed("Đã đạt Chân Thần", "Bạn đã ở **Danh Sách 0 — Chân Thần**, không thể đột phá cao hơn nữa.", requester=inter.author),
+                embed=success_embed(
+                    "Đã đạt Chân Thần",
+                    "Bạn đã ở **Danh Sách 0 — Chân Thần**, không thể đột phá cao hơn nữa.",
+                    requester=inter.author,
+                ),
                 ephemeral=True,
             )
             return
 
         pdef = get_pathway_def(s_info["pathway_id"])
+        pdef_name = pdef.name if pdef is not None else str(s_info["pathway_id"])
+        char_name = (
+            pdef.characteristic_name if pdef is not None else "Đặc Tính Phi Phàm"
+        )
         needed = s_info["materials_for_next"]
         if prof["materials"] < needed:
             await inter.response.send_message(
                 embed=warning_embed(
                     "Chưa đủ nguyên liệu đột phá",
-                    f"Cần **{needed}** `{pdef.characteristic_name}` để đột phá lên **Danh Sách {s_info['next_sequence']}** "
+                    f"Cần **{needed}** `{char_name}` để đột phá lên **Danh Sách {s_info['next_sequence']}** "
                     f"(bạn đang có **{prof['materials']}**). Hãy tiếp tục `/work` để thu thập.",
                     requester=inter.author,
                 ),
@@ -445,7 +514,9 @@ class PathwayCommands(commands.Cog):
             )
             return
 
-        chance_pct = compute_breakthrough_chance(s_info["next_sequence"], prof["digestion"])
+        chance_pct = compute_breakthrough_chance(
+            s_info["next_sequence"], prof["digestion"]
+        )
         warn_line = (
             "\n*Độ tiêu hóa chưa đạt 100% — tỉ lệ thành công đang bị giảm và có nguy cơ Mất Kiểm Soát.*"
             if prof["digestion"] < 100
@@ -454,37 +525,48 @@ class PathwayCommands(commands.Cog):
         embed = make_embed(
             title=f"Nghi thức Đột Phá -> Danh Sách {s_info['next_sequence']}",
             description=(
-                f"- **Con Đường:** **{pdef.name}**\n"
+                f"- **Con Đường:** **{pdef_name}**\n"
                 f"- **Hiện tại:** {s_info['sequence_label']} — **{s_info['sequence_name']}**\n"
                 f"- **Độ tiêu hóa:** `{make_digestion_bar(prof['digestion'])}`\n"
-                f"- **Nguyên liệu tiêu hao:** `{needed}x {pdef.characteristic_name}`\n"
+                f"- **Nguyên liệu tiêu hao:** `{needed}x {char_name}`\n"
                 f"- **Tỉ lệ thành công:** **`{chance_pct:.1f}%`** *(tối đa `{s_info['max_breakthrough_pct']}%`)*"
                 f"{warn_line}"
             ),
             color=Theme.WARNING,
             requester=inter.author,
         )
-        view = AdvanceConfirmView(self.db, inter.guild.id, inter.author.id, lose_control_penalty=lose_penalty)
+        view = AdvanceConfirmView(
+            self.db, inter.guild.id, inter.author.id, lose_control_penalty=lose_penalty
+        )
         await inter.response.send_message(embed=embed, view=view, ephemeral=True)
 
-    @pathway_group.sub_command(name="switch", description="Dùng Thuốc Chuyển Đổi Con Đường (5,000 ở /shop) để đổi sang Con Đường khác")
+    @pathway_group.sub_command(
+        name="switch",
+        description="Dùng Thuốc Chuyển Đổi Con Đường (15,000 ở /shop) để đổi sang Con Đường khác",
+    )
     async def pathway_switch(self, inter: disnake.ApplicationCommandInteraction):
-        if not await self._ensure_enabled(inter):
+        if not await self._ensure_enabled(inter) or inter.guild is None:
             return
-        prof = await asyncio.to_thread(self.db.get_pathway_profile, inter.guild.id, inter.author.id)
+        prof = await asyncio.to_thread(
+            self.db.get_pathway_profile, inter.guild.id, inter.author.id
+        )
         s_info = prof["seq_info"]
         if not s_info["is_beyonder"]:
             await inter.response.send_message(
-                embed=warning_embed("Chưa cần đổi Con Đường", "Bạn chưa uống Ma Dược nào — hãy dùng `/pathway awaken` miễn phí.", requester=inter.author),
+                embed=warning_embed(
+                    "Chưa cần đổi Con Đường",
+                    "Bạn chưa uống Ma Dược nào — hãy dùng `/pathway awaken` miễn phí.",
+                    requester=inter.author,
+                ),
                 ephemeral=True,
             )
             return
 
-        saved_progress = await asyncio.to_thread(self.db.get_saved_pathway_progress, inter.guild.id, inter.author.id)
-        other_potions = [pid for pid in prof["stash"] if pid != s_info["pathway_id"]]
-        for saved_pid in saved_progress:
-            if saved_pid != s_info["pathway_id"] and saved_pid not in other_potions:
-                other_potions.append(saved_pid)
+        other_potions = [
+            pid
+            for pid in dict.fromkeys([*prof["stash"], *prof["unlocked"]])
+            if pid != s_info["pathway_id"]
+        ]
         if not other_potions:
             await inter.response.send_message(
                 embed=warning_embed(
@@ -500,13 +582,18 @@ class PathwayCommands(commands.Cog):
             title="Chuyển Đổi Con Đường",
             description=(
                 f"Con Đường hiện tại: **{s_info['pathway_name']}** (**{s_info['sequence_label']}**)\n\n"
-                "Chọn Con Đường mới bên dưới để chuyển đổi (tiêu hao **1x Thuốc Chuyển Đổi Con Đường** mua giá `5,000` ở `/shop`, "
-                "**cấp Danh Sách của từng Con Đường được lưu riêng**):"
+                "Mở đường mới ở DS9 cần Ma Dược và Thuốc Chuyển Đổi (15.000). "
+                "Quay lại đường đã mở giữ tiến độ, phí 3.000 (miễn phí khi đủ 7 DS0).\n"
+                + "\n".join(
+                    f"• {pid} — DS{seq}" for pid, seq in prof["unlocked"].items()
+                )
             ),
             color=Theme.VOICE,
             requester=inter.author,
         )
-        view = PotionSelectView(self.db, inter.guild.id, inter.author.id, other_potions, mode="switch")
+        view = PotionSelectView(
+            self.db, inter.guild.id, inter.author.id, other_potions, mode="switch"
+        )
         await inter.response.send_message(embed=embed, view=view, ephemeral=True)
 
     @pathway_group.sub_command(
@@ -530,13 +617,17 @@ class PathwayCommands(commands.Cog):
         if setting is None or value is None:
             cfg = config.get_setting("PATHWAY_CONFIG", {}) or {}
             lines = [f"- `{k}`: **{cfg.get(k)}**" for k in PATHWAY_CONFIG_KEYS]
-            embed = info_embed("Cấu hình Pathway hiện tại", "\n".join(lines), requester=inter.author)
+            embed = info_embed(
+                "Cấu hình Pathway hiện tại", "\n".join(lines), requester=inter.author
+            )
             await inter.response.send_message(embed=embed, ephemeral=True)
             return
 
         full_path = PATHWAY_CONFIG_KEYS[setting]
         try:
-            await asyncio.to_thread(config.update_config_patch, {full_path: value.strip()})
+            await asyncio.to_thread(
+                config.update_config_patch, {full_path: value.strip()}
+            )
         except (ValueError, TypeError) as exc:
             await send_error(inter, f"Giá trị không hợp lệ cho `{setting}`: {exc}")
             return
@@ -549,9 +640,15 @@ class PathwayCommands(commands.Cog):
         await inter.response.send_message(embed=embed, ephemeral=True)
 
     @pathway_config.error
-    async def pathway_config_error(self, inter: disnake.ApplicationCommandInteraction, error):
+    async def pathway_config_error(
+        self, inter: disnake.ApplicationCommandInteraction, error
+    ):
         if isinstance(error, commands.MissingPermissions):
-            await send_error(inter, "Bạn cần quyền `Manage Server` để dùng lệnh này.", title="Thiếu quyền hạn")
+            await send_error(
+                inter,
+                "Bạn cần quyền `Manage Server` để dùng lệnh này.",
+                title="Thiếu quyền hạn",
+            )
         else:
             await send_error(inter, f"Đã xảy ra lỗi: `{error}`")
 
