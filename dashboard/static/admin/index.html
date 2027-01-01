@@ -469,6 +469,14 @@
               <input type="number" step="0.1" min="0" max="100" class="input-text cfg-field" data-path="PVE_CONFIG.hunt_raid_spawn_chance" data-kind="float" />
             </label>
             <label class="field">
+              <span>Tỉ lệ triệu hồi Hung Thú khi Khiêu Chiến (%)</span>
+              <input type="number" step="0.1" min="0" max="100" class="input-text cfg-field" data-path="PVE_CONFIG.boss_raid_spawn_chance" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Tỉ lệ triệu hồi Hung Thú khi đánh Vực (%)</span>
+              <input type="number" step="0.1" min="0" max="100" class="input-text cfg-field" data-path="PVE_CONFIG.abyss_raid_spawn_chance" data-kind="float" />
+            </label>
+            <label class="field">
               <span>Giới hạn lệnh/giờ bật Tâm Ma</span>
               <input type="number" min="10" max="1000" class="input-text cfg-field" data-path="PVE_CONFIG.captcha_actions_per_hour" data-kind="int" />
             </label>
@@ -492,15 +500,15 @@
           <div class="form-grid-3">
             <label class="field">
               <span>Nhóm Quỷ Bí (0-1)</span>
-              <input type="number" step="0.01" min="0" max="1" class="input-text cfg-field" data-path="PATHWAY_CONFIG.lotm_drop_chance" data-kind="float" />
+              <input type="number" step="0.001" min="0" max="1" class="input-text cfg-field" data-path="PATHWAY_CONFIG.lotm_drop_chance" data-kind="float" />
             </label>
             <label class="field">
               <span>Nhóm Đặc Biệt (0-1)</span>
-              <input type="number" step="0.01" min="0" max="1" class="input-text cfg-field" data-path="PATHWAY_CONFIG.special_drop_chance" data-kind="float" />
+              <input type="number" step="0.001" min="0" max="1" class="input-text cfg-field" data-path="PATHWAY_CONFIG.special_drop_chance" data-kind="float" />
             </label>
             <label class="field">
               <span>Cộng thêm nghề liên quan (0-0.5)</span>
-              <input type="number" step="0.01" min="0" max="0.5" class="input-text cfg-field" data-path="PATHWAY_CONFIG.affinity_drop_bonus" data-kind="float" />
+              <input type="number" step="0.001" min="0" max="0.5" class="input-text cfg-field" data-path="PATHWAY_CONFIG.affinity_drop_bonus" data-kind="float" />
             </label>
           </div>
 
@@ -508,15 +516,15 @@
           <div class="form-grid-3">
             <label class="field">
               <span>Nhóm Quỷ Bí sau khi uống (0-1)</span>
-              <input type="number" step="0.01" min="0" max="1" class="input-text cfg-field" data-path="PATHWAY_CONFIG.beyonder_lotm_drop_chance" data-kind="float" />
+              <input type="number" step="0.001" min="0" max="1" class="input-text cfg-field" data-path="PATHWAY_CONFIG.beyonder_lotm_drop_chance" data-kind="float" />
             </label>
             <label class="field">
               <span>Nhóm Đặc Biệt sau khi uống (0-1)</span>
-              <input type="number" step="0.01" min="0" max="1" class="input-text cfg-field" data-path="PATHWAY_CONFIG.beyonder_special_drop_chance" data-kind="float" />
+              <input type="number" step="0.001" min="0" max="1" class="input-text cfg-field" data-path="PATHWAY_CONFIG.beyonder_special_drop_chance" data-kind="float" />
             </label>
             <label class="field">
               <span>Cộng nghề liên quan sau khi uống (0-0.5)</span>
-              <input type="number" step="0.01" min="0" max="0.5" class="input-text cfg-field" data-path="PATHWAY_CONFIG.beyonder_affinity_bonus" data-kind="float" />
+              <input type="number" step="0.001" min="0" max="0.5" class="input-text cfg-field" data-path="PATHWAY_CONFIG.beyonder_affinity_bonus" data-kind="float" />
             </label>
           </div>
 
@@ -528,7 +536,7 @@
             </label>
             <label class="field">
               <span>Tỉ lệ tiêu hóa mỗi /work (0.05-1)</span>
-              <input type="number" step="0.01" min="0.05" max="1" class="input-text cfg-field" data-path="PATHWAY_CONFIG.digestion_chance" data-kind="float" />
+              <input type="number" step="0.001" min="0.05" max="1" class="input-text cfg-field" data-path="PATHWAY_CONFIG.digestion_chance" data-kind="float" />
             </label>
             <label class="field">
               <span>Giảm tiêu hóa khi Mất Kiểm Soát (%)</span>
@@ -543,8 +551,12 @@
               <input type="number" min="1" max="100" class="input-text cfg-field" data-path="PATHWAY_CONFIG.digestion_gain_max" data-kind="int" />
             </label>
             <label class="field">
-              <span>Tỉ lệ rơi Đặc Tính mỗi /work (0.05-1)</span>
-              <input type="number" step="0.01" min="0.05" max="1" class="input-text cfg-field" data-path="PATHWAY_CONFIG.material_drop_chance" data-kind="float" />
+              <span>Tỉ lệ rơi Đặc Tính mỗi /work (0.01-1)</span>
+              <input type="number" step="0.001" min="0.01" max="1" class="input-text cfg-field" data-path="PATHWAY_CONFIG.material_drop_chance" data-kind="float" />
+            </label>
+            <label class="field">
+              <span>Xác nhập ma (% tương đối)</span>
+              <input type="number" min="0" max="100" class="input-text cfg-field" data-path="PATHWAY_CONFIG.material_destiny_bonus_pct" data-kind="int" />
             </label>
             <label class="field">
               <span>Bảo hiểm Đặc Tính (số lần /work)</span>
@@ -557,73 +569,48 @@
         <section class="panel-card">
           <div class="panel-head">
             <h3>Linh Thú Đồng Hành (/pet)</h3>
-            <p class="muted">Cấu hình giá quay Gacha Khế Ước, tỉ lệ rơi 5 bậc (tổng = 100%), bảo hiểm, EXP thụ động và chi phí nâng cấp Linh Thú.</p>
+            <p class="muted">Cấu hình giá triệu hồi, tỉ lệ cơ bản, bảo hiểm (pity), trần tỉ lệ và EXP bạn đồng hành.</p>
           </div>
-
-          <div class="sub-divider">Khế Ước Linh Thú — Chi phí &amp; Tỉ lệ rơi (Tổng 5 bậc = 100%)</div>
           <div class="form-grid-3">
             <label class="field">
-              <span>Phí quay x1 Khế Ước (SC)</span>
-              <input type="number" min="50" max="1000000" class="input-text cfg-field" data-path="PET_CONFIG.roll_1_cost" data-kind="int" />
+              <span>Giá quay x1 (mmb)</span>
+              <input type="number" min="100" max="500000" class="input-text cfg-field" data-path="PET_CONFIG.roll_1_cost" data-kind="int" />
             </label>
             <label class="field">
-              <span>Phí quay x10 Khế Ước (SC)</span>
-              <input type="number" min="500" max="10000000" class="input-text cfg-field" data-path="PET_CONFIG.roll_10_cost" data-kind="int" />
+              <span>Giá quay x10 (mmb)</span>
+              <input type="number" min="1000" max="5000000" class="input-text cfg-field" data-path="PET_CONFIG.roll_10_cost" data-kind="int" />
             </label>
             <label class="field">
-              <span>Tỉ lệ Phổ Thông (%)</span>
-              <input type="number" step="0.1" min="0" max="100" class="input-text cfg-field" data-path="PET_CONFIG.rate_common" data-kind="float" />
+              <span>Đổi Vé Epic+ (Tinh Hoa)</span>
+              <input type="number" min="50" max="50000" class="input-text cfg-field" data-path="PET_CONFIG.epic_ticket_essence_cost" data-kind="int" />
             </label>
             <label class="field">
-              <span>Tỉ lệ Hiếm (%)</span>
-              <input type="number" step="0.1" min="0" max="100" class="input-text cfg-field" data-path="PET_CONFIG.rate_rare" data-kind="float" />
+              <span>Bảo hiểm Sử Thi (lượt)</span>
+              <input type="number" min="1" max="200" class="input-text cfg-field" data-path="PET_CONFIG.pity_epic" data-kind="int" />
             </label>
             <label class="field">
-              <span>Tỉ lệ Sử Thi — Tím (%)</span>
-              <input type="number" step="0.1" min="0" max="100" class="input-text cfg-field" data-path="PET_CONFIG.rate_epic" data-kind="float" />
+              <span>Bảo hiểm Huyền Thoại (lượt)</span>
+              <input type="number" min="1" max="500" class="input-text cfg-field" data-path="PET_CONFIG.pity_legendary" data-kind="int" />
             </label>
             <label class="field">
-              <span>Tỉ lệ Huyền Thoại — Cam (%)</span>
-              <input type="number" step="0.1" min="0" max="100" class="input-text cfg-field" data-path="PET_CONFIG.rate_legendary" data-kind="float" />
+              <span>Bảo hiểm Thần Thoại (lượt)</span>
+              <input type="number" min="1" max="5000" class="input-text cfg-field" data-path="PET_CONFIG.pity_mythic" data-kind="int" />
             </label>
             <label class="field">
-              <span>Tỉ lệ Thần Thoại — Đỏ (%)</span>
-              <input type="number" step="0.05" min="0" max="100" class="input-text cfg-field" data-path="PET_CONFIG.rate_mythic" data-kind="float" />
-            </label>
-          </div>
-
-          <div class="sub-divider">Bảo hiểm Gacha &amp; Chi phí nâng cấp Linh Thú</div>
-          <div class="form-grid-3">
-            <label class="field">
-              <span>Bảo hiểm Tím (số lượt quay)</span>
-              <input type="number" min="2" max="200" class="input-text cfg-field" data-path="PET_CONFIG.pity_epic" data-kind="int" />
+              <span>Trần Huyền Thoại (%)</span>
+              <input type="number" step="0.1" min="0.1" max="50" class="input-text cfg-field" data-path="PET_CONFIG.max_legendary_rate" data-kind="float" />
             </label>
             <label class="field">
-              <span>Bảo hiểm Cam — Huyền Thoại (số lượt)</span>
-              <input type="number" min="5" max="1000" class="input-text cfg-field" data-path="PET_CONFIG.pity_legendary" data-kind="int" />
+              <span>Trần Thần Thoại (%)</span>
+              <input type="number" step="0.1" min="0.1" max="20" class="input-text cfg-field" data-path="PET_CONFIG.max_mythic_rate" data-kind="float" />
             </label>
             <label class="field">
-              <span>Bảo hiểm Đỏ — Thần Thoại (số lượt)</span>
-              <input type="number" min="10" max="5000" class="input-text cfg-field" data-path="PET_CONFIG.pity_mythic" data-kind="int" />
+              <span>EXP mỗi lần /daily</span>
+              <input type="number" min="0" max="200" class="input-text cfg-field" data-path="PET_CONFIG.exp_daily" data-kind="int" />
             </label>
             <label class="field">
-              <span>Tinh Hoa nâng cấp cơ bản (/pet upgrade)</span>
-              <input type="number" min="1" max="10000" class="input-text cfg-field" data-path="PET_CONFIG.upgrade_essence_base" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>Coin nâng cấp cơ bản (/pet upgrade)</span>
-              <input type="number" min="0" max="1000000" class="input-text cfg-field" data-path="PET_CONFIG.upgrade_coin_base" data-kind="int" />
-            </label>
-            <label class="field">
-              <span>EXP thụ động cho Pet (/daily &amp; /work)</span>
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
-                <input type="number" min="0" max="200" class="input-text cfg-field" data-path="PET_CONFIG.exp_daily" data-kind="int" title="EXP /daily" />
-                <input type="number" min="0" max="200" class="input-text cfg-field" data-path="PET_CONFIG.exp_work" data-kind="int" title="EXP /work" />
-              </div>
-            </label>
-            <label class="field">
-              <span>Tỉ lệ hiệu lực Linh Thú (%)</span>
-              <input type="number" min="50" max="200" class="input-text cfg-field" data-path="PET_CONFIG.effect_scale_pct" data-kind="int" />
+              <span>EXP mỗi lần /work</span>
+              <input type="number" min="0" max="200" class="input-text cfg-field" data-path="PET_CONFIG.exp_work" data-kind="int" />
             </label>
           </div>
         </section>

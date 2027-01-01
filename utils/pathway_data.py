@@ -1,81 +1,99 @@
-"""Mundane Jobs & Secret Beyonder Pathway (Quỷ Bí Chi Chủ) data and balanced math.
-
-All 7 jobs share identical base /work pay; each job has its own funny /work flavor
-scenarios and secretly grants +2% drop chance to its related Pathway.
-All 7 Pathways share identical Sequence 9 -> 0 breakthrough caps and /work bonuses.
-"""
+"""Jobs, sequence rules and per-path progression effects."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import random
+from dataclasses import dataclass
 from typing import Any
 
 # Balanced Sequence progression: 9 (lowest) down to 0 (True God / Chân Thần).
 # max_breakthrough_pct: max success chance when advancing TO this sequence at 100% digestion.
 SEQUENCE_RULES: dict[int, dict[str, Any]] = {
-    9: {"work_bonus_pct": 5, "materials_needed": 1, "max_breakthrough_pct": 100, "tier_label": "Phi Phàm Nhân"},
-    8: {"work_bonus_pct": 10, "materials_needed": 1, "max_breakthrough_pct": 100, "tier_label": "Phi Phàm Nhân"},
-    7: {"work_bonus_pct": 16, "materials_needed": 1, "max_breakthrough_pct": 85, "tier_label": "Phi Phàm Nhân (Trung Vị)"},
-    6: {"work_bonus_pct": 22, "materials_needed": 1, "max_breakthrough_pct": 75, "tier_label": "Phi Phàm Nhân (Trung Vị)"},
-    5: {"work_bonus_pct": 30, "materials_needed": 1, "max_breakthrough_pct": 65, "tier_label": "Phi Phàm Nhân (Cao Vị)"},
-    4: {"work_bonus_pct": 40, "materials_needed": 2, "max_breakthrough_pct": 55, "tier_label": "Bán Thần"},
-    3: {"work_bonus_pct": 52, "materials_needed": 2, "max_breakthrough_pct": 45, "tier_label": "Bán Thần"},
-    2: {"work_bonus_pct": 65, "materials_needed": 2, "max_breakthrough_pct": 35, "tier_label": "Thiên Sứ"},
-    1: {"work_bonus_pct": 80, "materials_needed": 3, "max_breakthrough_pct": 25, "tier_label": "Thiên Sứ"},
-    0: {"work_bonus_pct": 100, "materials_needed": 3, "max_breakthrough_pct": 15, "tier_label": "Chân Thần"},
+    9: {
+        "materials_needed": 1,
+        "max_breakthrough_pct": 100,
+        "tier_label": "Phi Phàm Nhân",
+    },
+    8: {
+        "materials_needed": 1,
+        "max_breakthrough_pct": 100,
+        "tier_label": "Phi Phàm Nhân",
+    },
+    7: {
+        "materials_needed": 1,
+        "max_breakthrough_pct": 85,
+        "tier_label": "Phi Phàm Nhân (Trung Vị)",
+    },
+    6: {
+        "materials_needed": 1,
+        "max_breakthrough_pct": 75,
+        "tier_label": "Phi Phàm Nhân (Trung Vị)",
+    },
+    5: {
+        "materials_needed": 1,
+        "max_breakthrough_pct": 65,
+        "tier_label": "Phi Phàm Nhân (Cao Vị)",
+    },
+    4: {
+        "materials_needed": 2,
+        "max_breakthrough_pct": 55,
+        "tier_label": "Bán Thần",
+    },
+    3: {
+        "materials_needed": 2,
+        "max_breakthrough_pct": 45,
+        "tier_label": "Bán Thần",
+    },
+    2: {
+        "materials_needed": 2,
+        "max_breakthrough_pct": 35,
+        "tier_label": "Thiên Sứ",
+    },
+    1: {
+        "materials_needed": 3,
+        "max_breakthrough_pct": 25,
+        "tier_label": "Thiên Sứ",
+    },
+    0: {
+        "materials_needed": 3,
+        "max_breakthrough_pct": 15,
+        "tier_label": "Chân Thần",
+    },
 }
 
-# Drop rate & digestion constants (giảm 5 lần theo bản cân bằng Đợt 1)
-LOTM_GROUP_DROP_CHANCE = 0.03        # 3% total across the 4 LOTM pathways (mortal)
-SPECIAL_GROUP_DROP_CHANCE = 0.02     # 2% total across the special pathways (mortal)
-AFFINITY_DROP_BONUS = 0.004          # +0.4% bonus for the pathway linked to current job
-
-BEYONDER_LOTM_DROP_CHANCE = 0.01     # 1% after drinking a potion
-BEYONDER_SPECIAL_DROP_CHANCE = 0.006 # 0.6% after drinking a potion
-BEYONDER_AFFINITY_BONUS = 0.002      # +0.2% affinity bonus after drinking a potion
-
-POTION_PITY_WORKS = 200              # Guaranteed potion drop on 200th /work
-DIGESTION_TRIGGER_CHANCE = 0.044     # 4.4% chance /work triggers potion digestion (giảm 5x)
+LOTM_GROUP_DROP_CHANCE = 0.036
+SPECIAL_GROUP_DROP_CHANCE = 0.024
+AFFINITY_DROP_BONUS = 0.005
+BEYONDER_LOTM_DROP_CHANCE = 0.015
+BEYONDER_SPECIAL_DROP_CHANCE = 0.010
+BEYONDER_AFFINITY_BONUS = 0.003
+POTION_PITY_WORKS = 100
+DIGESTION_TRIGGER_CHANCE = 0.08
 DIGESTION_GAIN_MIN = 20
 DIGESTION_GAIN_MAX = 30
-MATERIAL_DROP_CHANCE = 0.024         # 2.4% chance /work drops a Beyonder Characteristic (giảm 5x)
-MATERIAL_PITY_WORKS = 40             # Guaranteed characteristic every 40 works
-LOSE_CONTROL_DIGESTION_PENALTY = 20  # Lose 20% digestion on failed breakthrough
+MATERIAL_DROP_CHANCE = 0.035
+MATERIAL_PITY_WORKS = 38
 
-# Hiệu ứng chuyên biệt cho từng Con Đường theo Danh Sách (index 0 = DS 9, ..., index 9 = DS 0)
-PATHWAY_EFFECT_TABLES: dict[str, dict[str, tuple[float, ...]]] = {
-    "fool": {
-        "exp_bonus_pct": (10, 16, 24, 30, 40, 50, 60, 70, 80, 100),
-    },
-    "door": {
-        "pet_exp_bonus_pct": (10, 16, 24, 30, 40, 50, 60, 70, 80, 100),
-    },
-    "error": {
-        "pet_gacha_epic_add_pct": (0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0),
-        "pet_gacha_leg_add_pct": (0.15, 0.30, 0.45, 0.60, 0.80, 1.00, 1.20, 1.45, 1.70, 2.00),
-        "pet_gacha_mythic_add_pct": (0.02, 0.05, 0.08, 0.12, 0.16, 0.20, 0.25, 0.30, 0.35, 0.40),
-    },
-    "sun": {
-        "work_bonus_pct": (10, 20, 30, 50, 75, 100, 125, 150, 175, 200),
-    },
-    "com_chuot": {
-        "pve_material_bonus_pct": (5, 10, 15, 20, 25, 30, 35, 40, 45, 50),
-    },
-    "chung_mat": {
-        "cd_stamina_refund_pct": (5, 6, 8, 9, 11, 13, 15, 18, 21, 25),
-    },
-    "oldest_dream": {
-        "story_amp_pct": (3, 5, 7, 10, 13, 16, 20, 25, 30, 35),
-    },
-    # Hai con đường special cũ giữ nguyên thưởng /work chuẩn của SEQUENCE_RULES
-    "phong_phap": {
-        "work_bonus_pct": (5, 10, 16, 22, 30, 40, 52, 65, 80, 100),
-    },
-    "thong_tri_vn": {
-        "work_bonus_pct": (5, 10, 16, 22, 30, 40, 52, 65, 80, 100),
-    },
+STANDARD = (10, 16, 24, 30, 40, 50, 60, 70, 80, 100)
+PATH_EFFECTS = {
+    "fool": ("Tu Vi", STANDARD),
+    "door": ("EXP Companion", STANDARD),
+    "error": ("Tỉ lệ Epic trở lên", (10, 16, 24, 32, 42, 52, 64, 76, 88, 100)),
+    "sun": ("Thưởng /work", (10, 20, 30, 50, 75, 100, 125, 150, 175, 200)),
+    "com_chuot": ("Tốc độ hồi Linh Lực", STANDARD),
+    "chung_mat": (
+        "Cơ hội hoàn hồi chiêu hoặc Linh Lực",
+        (5, 6, 8, 9, 11, 13, 15, 18, 21, 25),
+    ),
+    "oldest_dream": ("Hiệu ứng Câu Chuyện", (3, 5, 7, 10, 13, 16, 20, 25, 30, 35)),
 }
+
+
+def path_bonus(path: str, seq: int) -> int:
+    return PATH_EFFECTS[path][1][9 - seq]
+
+
+LOSE_CONTROL_DIGESTION_PENALTY = 20  # Lose 20% digestion on failed breakthrough
 
 FIRST_DISCOVERY_LORE = (
     "**Bí Mật Thế Giới Phi Phàm**\n"
@@ -86,7 +104,7 @@ FIRST_DISCOVERY_LORE = (
     "- **Danh Sách 4, 3:** Bán Thần\n"
     "- **Danh Sách 2, 1:** Thiên Sứ\n"
     "- **Danh Sách 0:** Chân Thần\n\n"
-    "Uống Ma Dược sẽ khiến bạn trở thành **Phi Phàm Nhân** (hiện trong `/balance`) và tăng thưởng `/work` theo Danh Sách. "
+    "Uống Ma Dược sẽ khiến bạn trở thành **Phi Phàm Nhân** (hiện trong `/balance`) và nhận hiệu ứng riêng theo Danh Sách. "
     "Hoặc bạn có thể **cất vào kho** để chờ đợi con đường khác."
 )
 
@@ -169,12 +187,12 @@ PATHWAYS: dict[str, PathwayDef] = {
         sequences=(
             "Kẻ Trộm",
             "Kẻ Lừa Đảo",
-            "Nhà Giải Mã",
-            "Đạo Hỏa Nhân",
+            "Giải Mật Học Giả",
+            "Hỏa Đạo Sư",
             "Đạo Mộng Giả",
             "Ký Sinh Giả",
-            "Thầy Dạy Khinh Nhờn",
-            "Ngựa Gỗ Thành Troy",
+            "Kẻ Khai Phá Vận Mệnh",
+            "Ngựa Thành Troy",
             "Thời Chi Trùng",
             "Sai Lầm (Error)",
         ),
@@ -199,44 +217,44 @@ PATHWAYS: dict[str, PathwayDef] = {
             "Thái Dương (Sun)",
         ),
     ),
-    "phong_phap": PathwayDef(
-        id="phong_phap",
-        name="con đường hậu duệ phong pháp",
+    "chung_mat": PathwayDef(
+        id="chung_mat",
+        name="Con Đường Chung Mạt",
         group="special",
-        emoji="🎲",
-        potion_item_name="Bộ 3 Con Xúc Xắc Bị Nguyền",
-        characteristic_name="Hợp Đồng Cầm Cố Đỏ",
+        emoji="🌑",
+        potion_item_name="Hạt giống sinh mệnh",
+        characteristic_name="Mảnh Chung Mạt",
         sequences=(
-            "gieo 3 con xúc xắc",
-            "vay tiền bạn đại học",
-            "cho tôi mượn cccd",
-            "nhà máy dệt here we go",
-            "trả xong nợ gia nhập đa cấp",
-            "chiến binh bđs",
-            "trader tiền ảo",
-            "thánh nhân dạy làm giàu",
-            "trương mĩ lan",
-            "vin vượng",
+            "Hạt giống sinh mệnh",
+            "Mầm non ký ức",
+            "Cánh hoa vạn sắc",
+            "Linh thể vô tức",
+            "Hành giả vận mệnh",
+            "Tiên phong điềm báo",
+            "Khách viếng tang lễ",
+            "Lệnh sứ tuyệt diệt",
+            "Ngụy thần chi chủ",
+            "Chung mạt quân vương",
         ),
     ),
-    "thong_tri_vn": PathwayDef(
-        id="thong_tri_vn",
-        name="con duong thong tri viet nam",
+    "oldest_dream": PathwayDef(
+        id="oldest_dream",
+        name="Con Đường ■■ (Oldest Dream)",
         group="special",
         emoji="⭐",
-        potion_item_name="Tờ Giấy Mời Lên Phường",
-        characteristic_name="Con Dấu Đỏ Quyền Lực",
+        potion_item_name="Kịch bản đầu tiên",
+        characteristic_name="Mảnh Kịch Bản",
         sequences=(
-            "minh huy",
-            "công an thử việc",
-            "congan gương mẫu",
-            "congandanhdan",
-            "congan xin",
-            "congan xin hon",
-            "congan vip",
-            "thu truong bo cong",
-            "cong an jj do nch la xin hon",
-            "to lam",
+            "Hóa thân",
+            "Người sống sót của kịch bản",
+            "Tinh tọa",
+            "Vua của thế giới không ngai",
+            "Thảm họa",
+            "Chòm sao thần thoại",
+            "Vua Dokkaebi",
+            "Kẻ hành hương ngày tận thế",
+            "Mưu lược gia thần bí",
+            "Oldest Dream",
         ),
     ),
     "com_chuot": PathwayDef(
@@ -259,50 +277,10 @@ PATHWAYS: dict[str, PathwayDef] = {
             "com chuot lao to",
         ),
     ),
-    "chung_mat": PathwayDef(
-        id="chung_mat",
-        name="Con Đường Chung Mạt",
-        group="special",
-        emoji="⏳",
-        potion_item_name="Di Vật Chung Mạt",
-        characteristic_name="Mảnh Vỡ Thời Không",
-        sequences=(
-            "Hạt giống sinh mệnh",
-            "Mầm non ký ức",
-            "Cánh hoa vạn sắc",
-            "Linh thể vô tức",
-            "Hành giả vận mệnh",
-            "Tiên phong điềm báo",
-            "Khách viếng tang lễ",
-            "Lệnh sứ tuyệt diệt",
-            "Ngụy thần chi chủ",
-            "Chung mạt quân vương",
-        ),
-    ),
-    "oldest_dream": PathwayDef(
-        id="oldest_dream",
-        name="Con Đường ■■",
-        group="special",
-        emoji="🌌",
-        potion_item_name="Trang Sách Kịch Bản Cổ",
-        characteristic_name="Mảnh Ký Ức Tinh Tú",
-        sequences=(
-            "Hóa thân",
-            "Người sống sót của kịch bản",
-            "Tinh tọa",
-            "Vua của thế giới không ngai",
-            "Thảm họa",
-            "Chòm sao thần thoại",
-            "Vua Dokkaebi",
-            "Kẻ hành hương ngày tận thế",
-            "Mưu lược gia thần bí",
-            "Oldest Dream",
-        ),
-    ),
 }
 
 LOTM_PATHWAY_IDS: tuple[str, ...] = ("fool", "door", "error", "sun")
-SPECIAL_PATHWAY_IDS: tuple[str, ...] = ("phong_phap", "thong_tri_vn", "com_chuot", "chung_mat", "oldest_dream")
+SPECIAL_PATHWAY_IDS: tuple[str, ...] = ("chung_mat", "oldest_dream", "com_chuot")
 PATHWAY_ORDER: tuple[str, ...] = LOTM_PATHWAY_IDS + SPECIAL_PATHWAY_IDS
 
 # Note: descriptions stay 100% mundane to keep Beyonder Pathways completely secret!
@@ -325,7 +303,7 @@ JOBS: dict[str, JobDef] = {
         id="congan",
         name="congan",
         emoji="🚓",
-        affinity_pathway_id="thong_tri_vn",
+        affinity_pathway_id="oldest_dream",
         description="Đứng chốt kiểm tra giấy tờ, tuần tra khu phố và xử lý hồ sơ.",
         work_scenarios=(
             "đứng chốt kiểm tra giấy tờ xe giữa trưa nắng 40 độ",
@@ -339,7 +317,7 @@ JOBS: dict[str, JobDef] = {
         id="codat",
         name="cò đất",
         emoji="🏘️",
-        affinity_pathway_id="phong_phap",
+        affinity_pathway_id="chung_mat",
         description="Dẫn khách đi xem đất nền, phân lô bán nền và chốt kèo bất động sản.",
         work_scenarios=(
             "dẫn khách xem lô đất 'mặt tiền đường lớn' nhưng đang là ruộng lúa",
@@ -430,82 +408,9 @@ def get_pathway_def(pathway_id: str | None) -> PathwayDef | None:
     return PATHWAYS.get(str(pathway_id).strip().lower())
 
 
-def get_pathway_effects(pathway_id: str | None, sequence_num: int | None) -> dict[str, float]:
-    """Trả về dict hiệu ứng chuyên biệt cho Con Đường tại Danh Sách `sequence_num`."""
-    pdef = get_pathway_def(pathway_id)
-    if pdef is None or sequence_num is None or sequence_num < 0 or sequence_num > 9:
-        return {}
-    idx = 9 - int(sequence_num)
-    table = PATHWAY_EFFECT_TABLES.get(pdef.id, {})
-    return {k: vals[idx] for k, vals in table.items()}
-
-
-def format_pathway_effect_summary(pathway_id: str | None, sequence_num: int | None) -> str:
-    """Mô tả ngắn gọn hiệu ứng của Con Đường tại Danh Sách hiện tại."""
-    eff = get_pathway_effects(pathway_id, sequence_num)
-    if not eff:
-        return "Không có hiệu ứng"
-    if "work_bonus_pct" in eff:
-        return f"+{int(eff['work_bonus_pct'])}% thưởng /work"
-    if "exp_bonus_pct" in eff:
-        return f"+{int(eff['exp_bonus_pct'])}% Tu Vi nhận được"
-    if "pet_exp_bonus_pct" in eff:
-        return f"+{int(eff['pet_exp_bonus_pct'])}% EXP Companion"
-    if "pet_gacha_mythic_add_pct" in eff:
-        return (
-            f"Gacha Companion: +{eff['pet_gacha_epic_add_pct']:.1f}% Epic, "
-            f"+{eff['pet_gacha_leg_add_pct']:.2f}% Leg, "
-            f"+{eff['pet_gacha_mythic_add_pct']:.2f}% Mythic"
-        )
-    if "pve_material_bonus_pct" in eff:
-        return f"+{int(eff['pve_material_bonus_pct'])}% nguyên liệu PvE (Linh Trần, Huyền Thiết, Linh Văn Trần)"
-    if "cd_stamina_refund_pct" in eff:
-        return f"{int(eff['cd_stamina_refund_pct'])}% tỉ lệ hoàn cooldown work/rob/id steal hoặc hoàn Linh Lực PvE"
-    if "story_amp_pct" in eff:
-        return f"+{int(eff['story_amp_pct'])}% cường hóa hiệu ứng Câu Chuyện"
-    return "Không có hiệu ứng"
-
-
-def aggregate_pathway_effects(
-    active_pathway_id: str | None,
-    active_sequence: int | None,
-    *,
-    has_all_paths_seq3: bool = False,
-) -> dict[str, float]:
-    """Tổng hợp hiệu ứng Con Đường đang kích hoạt (gộp thêm buff DS 3 mọi đường nếu có Chân Vương Của Vạn Lối)."""
-    totals: dict[str, float] = {
-        "work_bonus_pct": 0.0,
-        "exp_bonus_pct": 0.0,
-        "pet_exp_bonus_pct": 0.0,
-        "pet_gacha_epic_add_pct": 0.0,
-        "pet_gacha_leg_add_pct": 0.0,
-        "pet_gacha_mythic_add_pct": 0.0,
-        "pve_material_bonus_pct": 0.0,
-        "cd_stamina_refund_pct": 0.0,
-        "story_amp_pct": 0.0,
-    }
-    if has_all_paths_seq3:
-        # Nhận buff Danh Sách 3 của tất cả mọi con đường; với đường đang chọn, lấy mức cao hơn giữa DS hiện tại và DS 3
-        for pid in PATHWAY_ORDER:
-            seq_use = 3
-            if active_pathway_id == pid and active_sequence is not None and active_sequence < 3:
-                seq_use = int(active_sequence)
-            eff = get_pathway_effects(pid, seq_use)
-            for k, v in eff.items():
-                if k == "work_bonus_pct":
-                    # Tránh cộng chồng 3 đường work (sun + 2 đường cũ) vượt mức: lấy giá trị cao nhất cho work_bonus_pct
-                    totals[k] = max(totals[k], float(v))
-                elif k in totals:
-                    totals[k] = max(totals[k], float(v))
-    elif active_pathway_id and active_sequence is not None:
-        eff = get_pathway_effects(active_pathway_id, active_sequence)
-        for k, v in eff.items():
-            if k in totals:
-                totals[k] = float(v)
-    return totals
-
-
-def get_sequence_info(pathway_id: str | None, sequence_num: int | None) -> dict[str, Any]:
+def get_sequence_info(
+    pathway_id: str | None, sequence_num: int | None
+) -> dict[str, Any]:
     """Return balanced sequence metadata for a player (mortal if pathway_id is None)."""
     pdef = get_pathway_def(pathway_id)
     if pdef is None or sequence_num is None or sequence_num < 0 or sequence_num > 9:
@@ -519,8 +424,6 @@ def get_sequence_info(pathway_id: str | None, sequence_num: int | None) -> dict[
             "sequence_name": "Chưa thức tỉnh",
             "tier_label": "Phàm Nhân",
             "work_bonus_pct": 0,
-            "effects": {},
-            "effect_summary": "Không có hiệu ứng",
             "next_sequence": 9,
             "materials_for_next": 1,
             "max_breakthrough_pct": 100,
@@ -529,9 +432,12 @@ def get_sequence_info(pathway_id: str | None, sequence_num: int | None) -> dict[
     seq = int(sequence_num)
     rule = SEQUENCE_RULES[seq]
     next_seq = seq - 1 if seq > 0 else None
-    materials_for_next = SEQUENCE_RULES[next_seq]["materials_needed"] if next_seq is not None else 0
-    max_bt_pct = SEQUENCE_RULES[next_seq]["max_breakthrough_pct"] if next_seq is not None else 0
-    effects = get_pathway_effects(pdef.id, seq)
+    materials_for_next = (
+        SEQUENCE_RULES[next_seq]["materials_needed"] if next_seq is not None else 0
+    )
+    max_bt_pct = (
+        SEQUENCE_RULES[next_seq]["max_breakthrough_pct"] if next_seq is not None else 0
+    )
     return {
         "is_beyonder": True,
         "pathway_id": pdef.id,
@@ -541,9 +447,9 @@ def get_sequence_info(pathway_id: str | None, sequence_num: int | None) -> dict[
         "sequence_label": f"Danh Sách {seq}",
         "sequence_name": pdef.sequence_name(seq),
         "tier_label": rule["tier_label"],
-        "work_bonus_pct": int(effects.get("work_bonus_pct", 0)),
-        "effects": effects,
-        "effect_summary": format_pathway_effect_summary(pdef.id, seq),
+        "work_bonus_pct": path_bonus(pdef.id, seq) if pdef.id == "sun" else 0,
+        "effect_label": PATH_EFFECTS[pdef.id][0],
+        "effect_pct": path_bonus(pdef.id, seq),
         "next_sequence": next_seq,
         "materials_for_next": materials_for_next,
         "max_breakthrough_pct": max_bt_pct,
@@ -564,11 +470,21 @@ def compute_pathway_drop_weights(
 ) -> dict[str, float]:
     """Return per-pathway absolute drop probability for a single /work."""
     lotm_total = float(beyonder_lotm_drop_chance if is_beyonder else lotm_drop_chance)
-    spec_total = float(beyonder_special_drop_chance if is_beyonder else special_drop_chance)
+    spec_total = float(
+        beyonder_special_drop_chance if is_beyonder else special_drop_chance
+    )
     aff_bonus = float(beyonder_affinity_bonus if is_beyonder else affinity_drop_bonus)
 
-    lotm_ids = [pid for pid in LOTM_PATHWAY_IDS if not (is_beyonder and pid == current_pathway_id)]
-    spec_ids = [pid for pid in SPECIAL_PATHWAY_IDS if not (is_beyonder and pid == current_pathway_id)]
+    lotm_ids = [
+        pid
+        for pid in LOTM_PATHWAY_IDS
+        if not (is_beyonder and pid == current_pathway_id)
+    ]
+    spec_ids = [
+        pid
+        for pid in SPECIAL_PATHWAY_IDS
+        if not (is_beyonder and pid == current_pathway_id)
+    ]
 
     weights: dict[str, float] = {}
     if lotm_ids:
@@ -603,7 +519,7 @@ def roll_pathway_potion_drop(
 ) -> PathwayDef | None:
     """Roll whether a /work drops a Pathway potion, and which one.
 
-    When `guaranteed=True` (80-work pity), a potion ALWAYS drops, still weighted by
+    When `guaranteed=True` (100-work pity), a potion ALWAYS drops, still weighted by
     `compute_pathway_drop_weights` so off-banner ("lệch rate") outcomes remain possible.
     """
     r = rng or random
@@ -648,5 +564,5 @@ def compute_breakthrough_chance(next_seq: int, digestion: int) -> float:
 
 def make_digestion_bar(digestion: int, width: int = 12) -> str:
     pct = max(0, min(100, int(digestion)))
-    filled = int(round((pct / 100.0) * width))
+    filled = round((pct / 100.0) * width)
     return "█" * filled + "░" * (width - filled) + f" {pct}%"

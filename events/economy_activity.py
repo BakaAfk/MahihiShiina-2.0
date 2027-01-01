@@ -30,6 +30,12 @@ class EconomyActivityEngine(commands.Cog):
     def cog_unload(self):
         self.voice_reward_loop.cancel()
 
+    @staticmethod
+    def _parse_id_set(raw_ids: object) -> set[int]:
+        if not isinstance(raw_ids, (list, tuple, set)):
+            return set()
+        return {int(x) for x in raw_ids if x}
+
     def _is_member_or_channel_ignored(
         self,
         *,
@@ -37,11 +43,11 @@ class EconomyActivityEngine(commands.Cog):
         member: disnake.Member | None,
         eco_cfg: dict,
     ) -> bool:
-        ignored_channels = set(int(x) for x in (eco_cfg.get("ignored_channel_ids") or []) if x)
+        ignored_channels = self._parse_id_set(eco_cfg.get("ignored_channel_ids"))
         if channel_id and int(channel_id) in ignored_channels:
             return True
         if member is not None:
-            ignored_roles = set(int(x) for x in (eco_cfg.get("ignored_role_ids") or []) if x)
+            ignored_roles = self._parse_id_set(eco_cfg.get("ignored_role_ids"))
             if ignored_roles and any(r.id in ignored_roles for r in member.roles):
                 return True
         return False
@@ -65,12 +71,13 @@ class EconomyActivityEngine(commands.Cog):
                 group_bonus = int(mods.get("voice_group_bonus_pct", 0))
                 coin_pct += group_bonus
                 extra_exp_pct += group_bonus
-        final_coin = max(1, int(round(base_amount * (1.0 + coin_pct / 100.0)))) * mult
+        final_coin = max(1, round(base_amount * (1.0 + coin_pct / 100.0))) * mult
         return final_coin, extra_exp_pct
 
     @commands.Cog.listener()
     async def on_message(self, message: disnake.Message):
-        if message.author.bot or message.guild is None:
+        guild = message.guild
+        if message.author.bot or guild is None:
             return
         if not config.is_feature_enabled("economy", True):
             return
@@ -87,12 +94,20 @@ class EconomyActivityEngine(commands.Cog):
             return
 
         member = message.author if isinstance(message.author, disnake.Member) else None
-        channel_id = message.channel.parent_id if isinstance(message.channel, disnake.Thread) else message.channel.id
-        if self._is_member_or_channel_ignored(channel_id=channel_id, member=member, eco_cfg=eco_cfg):
+        channel_id = (
+            message.channel.parent_id
+            if isinstance(message.channel, disnake.Thread)
+            else message.channel.id
+        )
+        if self._is_member_or_channel_ignored(
+            channel_id=channel_id, member=member, eco_cfg=eco_cfg
+        ):
             return
 
+        if config.is_feature_enabled("pets", True):
+            await asyncio.to_thread(self.db.companion_chat, guild.id, message.author.id)
         cooldown = max(5, int(eco_cfg.get("msg_cooldown_sec", 60)))
-        key = (message.guild.id, message.author.id)
+        key = (guild.id, message.author.id)
         now = time.time()
         last = self._msg_cooldowns.get(key, 0.0)
         if (now - last) < cooldown:
@@ -106,13 +121,13 @@ class EconomyActivityEngine(commands.Cog):
         def _credit_chat():
             cult_on = config.is_feature_enabled("cultivation", True)
             final_coin, _ = self._compute_activity_reward(
-                message.guild.id,
+                guild.id,
                 message.author.id,
                 amount,
                 cult_on=cult_on,
             )
             self.db.credit(
-                message.guild.id,
+                guild.id,
                 message.author.id,
                 final_coin,
                 tx_type="activity_chat",
@@ -122,19 +137,23 @@ class EconomyActivityEngine(commands.Cog):
             )
             if cult_on:
                 base_exp = random.randint(10, 18)
-                self.db.add_cultivation_exp(message.guild.id, message.author.id, base_exp)
+                self.db.add_cultivation_exp(guild.id, message.author.id, base_exp)
 
         try:
             await asyncio.to_thread(_credit_chat)
             cult_cog = self.bot.get_cog("CultivationCommands")
-            if cult_cog is not None and hasattr(cult_cog, "maybe_trigger_ky_ngo"):
-                await cult_cog.maybe_trigger_ky_ngo(message.channel, message.guild.id, message.author, source="chat")
+            trigger_ky_ngo = getattr(cult_cog, "maybe_trigger_ky_ngo", None)
+            if callable(trigger_ky_ngo):
+                await trigger_ky_ngo(
+                    message.channel, guild.id, message.author, source="chat"
+                )
         except Exception as exc:
             print(f"[EconomyActivity] Lỗi cộng coin chat: {exc}")
 
     @commands.Cog.listener()
     async def on_raw_reaction_add(self, payload: disnake.RawReactionActionEvent):
-        if payload.guild_id is None:
+        guild_id = payload.guild_id
+        if guild_id is None:
             return
         if payload.member and payload.member.bot:
             return
@@ -146,11 +165,13 @@ class EconomyActivityEngine(commands.Cog):
         if reward <= 0:
             return
 
-        if self._is_member_or_channel_ignored(channel_id=payload.channel_id, member=payload.member, eco_cfg=eco_cfg):
+        if self._is_member_or_channel_ignored(
+            channel_id=payload.channel_id, member=payload.member, eco_cfg=eco_cfg
+        ):
             return
 
         cooldown = max(5, int(eco_cfg.get("reaction_cooldown_sec", 30)))
-        key = (payload.guild_id, payload.user_id)
+        key = (guild_id, payload.user_id)
         now = time.time()
         if (now - self._react_cooldowns.get(key, 0.0)) < cooldown:
             return
@@ -159,13 +180,13 @@ class EconomyActivityEngine(commands.Cog):
         def _credit_react():
             cult_on = config.is_feature_enabled("cultivation", True)
             final_coin, _ = self._compute_activity_reward(
-                payload.guild_id,
+                guild_id,
                 payload.user_id,
                 reward,
                 cult_on=cult_on,
             )
             self.db.credit(
-                payload.guild_id,
+                guild_id,
                 payload.user_id,
                 final_coin,
                 tx_type="activity_reaction",
@@ -191,13 +212,15 @@ class EconomyActivityEngine(commands.Cog):
 
         min_humans = max(1, int(eco_cfg.get("voice_min_humans", 2)))
         stream_mult = max(1.0, float(eco_cfg.get("voice_stream_multiplier", 1.5)))
-        ignored_channels = set(int(x) for x in (eco_cfg.get("ignored_channel_ids") or []) if x)
-        ignored_roles = set(int(x) for x in (eco_cfg.get("ignored_role_ids") or []) if x)
+        ignored_channels = self._parse_id_set(eco_cfg.get("ignored_channel_ids"))
+        ignored_roles = self._parse_id_set(eco_cfg.get("ignored_role_ids"))
 
         awards: list[tuple[int, int, int, int, bool]] = []
         for guild in self.bot.guilds:
             afk_id = guild.afk_channel.id if guild.afk_channel else None
-            for vc in list(guild.voice_channels) + list(getattr(guild, "stage_channels", [])):
+            for vc in list(guild.voice_channels) + list(
+                getattr(guild, "stage_channels", [])
+            ):
                 if (afk_id and vc.id == afk_id) or vc.id in ignored_channels:
                     continue
                 eligible: list[disnake.Member] = []
@@ -216,8 +239,8 @@ class EconomyActivityEngine(commands.Cog):
                 is_group3 = len(eligible) >= 3
                 for m in eligible:
                     is_streaming = bool(m.voice and m.voice.self_stream)
-                    amt = int(round(per_min * stream_mult)) if is_streaming else per_min
-                    exp_amt = int(round(8 * stream_mult)) if is_streaming else 8
+                    amt = round(per_min * stream_mult) if is_streaming else per_min
+                    exp_amt = round(8 * stream_mult) if is_streaming else 8
                     if amt > 0:
                         awards.append((guild.id, m.id, amt, exp_amt, is_group3))
 
@@ -244,7 +267,9 @@ class EconomyActivityEngine(commands.Cog):
                     record_tx=False,
                 )
                 if cult_on and exp_amt > 0:
-                    self.db.add_cultivation_exp(g_id, u_id, exp_amt, extra_pct=extra_exp_pct)
+                    self.db.add_cultivation_exp(
+                        g_id, u_id, exp_amt, extra_pct=extra_exp_pct
+                    )
 
         try:
             await asyncio.to_thread(_apply_batch)

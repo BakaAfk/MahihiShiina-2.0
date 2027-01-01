@@ -11,8 +11,15 @@ from typing import Any
 
 import config
 
-
 STORY_TIERS: dict[int, dict[str, Any]] = {
+    5: {
+        "tier": 5,
+        "code": "tier_unknown",
+        "label": "Tier ???",
+        "tag": "[Tier ???]",
+        "color": 0xFCD34D,
+        "score": 15,
+    },
     1: {
         "tier": 1,
         "code": "historical",
@@ -45,14 +52,6 @@ STORY_TIERS: dict[int, dict[str, Any]] = {
         "color": 0xEF4444,
         "score": 10,
     },
-    5: {
-        "tier": 5,
-        "code": "unknown",
-        "label": "???",
-        "tag": "[???]",
-        "color": 0x111827,
-        "score": 20,
-    },
 }
 
 STORY_ORDER: tuple[str, ...] = (
@@ -61,10 +60,15 @@ STORY_ORDER: tuple[str, ...] = (
     "absolute_strength",
     "mystic_punch",
     "lie_eater",
-    "tai_loc_qua_lon",
-    "thoi_khong_cua_than",
-    "diet_the_chan_dong",
-    "chan_vuong_van_loi",
+    "divine_time",
+    "war_master",
+    "world_shock",
+    "king_of_paths",
+    "beast_call",
+    "unbroken_vow",
+    "rally_banner",
+    "star_abyss",
+    "great_fortune",
 )
 
 LIE_EATER_ELIGIBLE_GAMES: frozenset[str] = frozenset(
@@ -89,6 +93,87 @@ class StoryDef:
 
 
 STORY_DEFS: dict[str, StoryDef] = {
+    "star_abyss": StoryDef(
+        "star_abyss",
+        "Hướng về những ngôi sao và vực sâu",
+        (1, 2),
+        "pve",
+        "Vượt Tháp tầng 50 hoặc Vực tầng 100.",
+        "Ngước nhìn bầu trời từ đáy vực.",
+        "Tăng hiệu quả hồi máu.",
+    ),
+    "great_fortune": StoryDef(
+        "great_fortune",
+        "Tài lộc quá lớn",
+        (1, 2),
+        "cultivation",
+        "Có cùng lúc 3 Tiên Thiên Cam hoặc Đỏ.",
+        "Ba vì sao hội tụ.",
+        "Tăng hiệu quả Tiên Thiên.",
+    ),
+    "beast_call": StoryDef(
+        "beast_call",
+        "Muôn thú hiệu triệu",
+        (1, 2, 3, 4),
+        "companion",
+        "Thu thập 50, 55, 60 hoặc 65 loài.",
+        "Muôn thú tề tựu.",
+        "Tăng chỉ số bạn đồng hành.",
+    ),
+    "unbroken_vow": StoryDef(
+        "unbroken_vow",
+        "Lời thề không phai",
+        (2, 4),
+        "companion",
+        "Sở hữu 1 hoặc đủ 5 loài Bạn đồng hành Thần Thoại.",
+        "Khế ước bền chặt vượt qua năm tháng.",
+        "Giảm 150 / 500 mmb mỗi lượt quay bạn đồng hành.",
+    ),
+    "rally_banner": StoryDef(
+        "rally_banner",
+        "Ngọn cờ quy tụ",
+        (3,),
+        "companion",
+        "Quay x10 nhận ít nhất 2 Bạn đồng hành Huyền Thoại trở lên.",
+        "Ngọn cờ vang danh triệu tập tinh anh.",
+        "Nhân ×1.5 tỉ lệ ra Huyền Thoại và Thần Thoại khi quay bạn đồng hành.",
+    ),
+    "divine_time": StoryDef(
+        "divine_time",
+        "Thời không của thần",
+        (2,),
+        "pathway",
+        "Đạt DS0 một Con Đường.",
+        "Thời không của thần",
+        "Nhân đôi tỉ lệ tiêu hóa và rơi Đặc Tính.",
+    ),
+    "war_master": StoryDef(
+        "war_master",
+        "Thượng nhân chiến tranh",
+        (2,),
+        "pve",
+        "Trang bị đủ Pháp Bảo Cam trở lên ở mọi ô khả dụng.",
+        "Thượng nhân chiến tranh",
+        "Pháp Bảo Cam/Đỏ được +1 cường hóa ảo, tối đa +16.",
+    ),
+    "world_shock": StoryDef(
+        "world_shock",
+        "Diệt thế chấn động",
+        (5,),
+        "work",
+        "Nhận ít nhất 1.700 mmb trong một ca làm.",
+        "Diệt thế chấn động",
+        "+30% phần thưởng chính của /work.",
+    ),
+    "king_of_paths": StoryDef(
+        "king_of_paths",
+        "Chân vương của vạn lối",
+        (5,),
+        "pathway",
+        "Đạt DS0 cả bảy Con Đường.",
+        "Chân vương của vạn lối",
+        "Kích hoạt DS3 mọi Con Đường và miễn phí đổi đường.",
+    ),
     "sages_eye": StoryDef(
         id="sages_eye",
         name="Con Ngươi Của Hiền Giả",
@@ -134,42 +219,6 @@ STORY_DEFS: dict[str, StoryDef] = {
         lore="Kẻ nuốt chửng dối trá bẻ cong cả kết cục thua cuộc trên bàn cược.",
         effect_summary="Có xác suất vô hiệu hóa khoản lỗ khi thua Casino PvE (có trần mỗi ván và trần ngày).",
     ),
-    "tai_loc_qua_lon": StoryDef(
-        id="tai_loc_qua_lon",
-        name="Tài Lộc Quá Lớn",
-        available_tiers=(1, 2),
-        category="destiny",
-        hidden_hint="Hội tụ cùng lúc ba Tiên Thiên Khí Vận cực phẩm trên thân.",
-        lore="Vận số chất chồng khiến mọi thiên phú bẩm sinh đều cộng hưởng mạnh mẽ.",
-        effect_summary="Tăng thêm hiệu lực của các chỉ số đến từ Tiên Thiên Khí Vận.",
-    ),
-    "thoi_khong_cua_than": StoryDef(
-        id="thoi_khong_cua_than",
-        name="Thời Không Của Thần",
-        available_tiers=(2,),
-        category="pathway",
-        hidden_hint="Đạt tới đỉnh cao Danh Sách 0 của một Con Đường Phi Phàm bất kỳ.",
-        lore="Khi bước lên ngai vị Chân Thần, các quy luật tiêu hóa và đặc tính đều thuận theo ý chí.",
-        effect_summary="Nhân đôi (x2) tỉ lệ tiêu hóa và rơi nguyên liệu đột phá Con Đường khi /work.",
-    ),
-    "diet_the_chan_dong": StoryDef(
-        id="diet_the_chan_dong",
-        name="Diệt Thế Chấn Động",
-        available_tiers=(5,),
-        category="work",
-        hidden_hint="Tạo ra một ca làm việc /work có thu nhập bùng nổ vượt xa phàm nhân.",
-        lore="Một đòn lao động chấn động thiên địa, mở ra tầng sức mạnh vượt ngoài quy chuẩn.",
-        effect_summary="Tăng +50% thưởng /work ở hệ số nhân bậc 3 (nhân sau Câu Chuyện).",
-    ),
-    "chan_vuong_van_loi": StoryDef(
-        id="chan_vuong_van_loi",
-        name="Chân Vương Của Vạn Lối",
-        available_tiers=(5,),
-        category="pathway",
-        hidden_hint="Đăng đỉnh Danh Sách 0 trên tất cả mọi Con Đường Phi Phàm.",
-        lore="Chủ nhân của vạn lối đi — nắm giữ quyền năng mọi con đường và tự do chuyển đổi.",
-        effect_summary="Nhận buff Danh Sách 3 của tất cả mọi Con Đường; chuyển đổi Con Đường hoàn toàn miễn phí.",
-    ),
 }
 
 _THRESHOLD_KEY_PREFIX: dict[str, str] = {
@@ -186,7 +235,11 @@ def _cfg_int(cfg: dict[str, Any] | None, key: str) -> int:
     if cfg and key in cfg and cfg[key] is not None:
         return int(cfg[key])
     runtime_cfg = config.get_setting("STORY_CONFIG", None)
-    if isinstance(runtime_cfg, dict) and key in runtime_cfg and runtime_cfg[key] is not None:
+    if (
+        isinstance(runtime_cfg, dict)
+        and key in runtime_cfg
+        and runtime_cfg[key] is not None
+    ):
         return int(runtime_cfg[key])
     return int(config.DEFAULT_SETTINGS["STORY_CONFIG"][key])
 
@@ -200,7 +253,9 @@ def get_tier_info(tier: int) -> dict[str, Any] | None:
     return dict(info) if info is not None else None
 
 
-def resolve_story_tier(story_id: str, value: int | float, cfg: dict[str, Any] | None = None) -> int:
+def resolve_story_tier(
+    story_id: str, value: float, cfg: dict[str, Any] | None = None
+) -> int:
     """Resolve the highest unlocked Story tier (0 if none met) for a metric value."""
     sid = str(story_id)
     sdef = STORY_DEFS.get(sid)
@@ -219,7 +274,9 @@ def resolve_story_tier(story_id: str, value: int | float, cfg: dict[str, Any] | 
     return 0
 
 
-def format_story_effect(story_id: str, tier: int, cfg: dict[str, Any] | None = None) -> str:
+def format_story_effect(
+    story_id: str, tier: int, cfg: dict[str, Any] | None = None
+) -> str:
     """Format the human-readable active buff description for an unlocked Story tier."""
     sid = str(story_id)
     t = int(tier)
@@ -227,6 +284,23 @@ def format_story_effect(story_id: str, tier: int, cfg: dict[str, Any] | None = N
     if sdef is None or t not in sdef.available_tiers:
         return ""
 
+    if sid in {
+        "divine_time",
+        "war_master",
+        "world_shock",
+        "king_of_paths",
+        "rally_banner",
+    }:
+        return sdef.effect_summary
+    if sid == "unbroken_vow":
+        discount = 500 if t >= 4 else 150
+        return f"Giảm {discount} mmb mỗi lượt quay bạn đồng hành."
+    if sid == "star_abyss":
+        return f"+{10 * t}% hiệu quả hồi máu."
+    if sid == "great_fortune":
+        return f"+{10 * t}% hiệu quả Tiên Thiên."
+    if sid == "beast_call":
+        return f"+{(0, 5, 15, 25, 40)[t]}% chỉ số bạn đồng hành."
     if sid == "sages_eye":
         pct = _cfg_int(cfg, f"pve_win_pct_t{t}")
         cap = _cfg_int(cfg, f"pve_win_cap_t{t}")
@@ -247,28 +321,16 @@ def format_story_effect(story_id: str, tier: int, cfg: dict[str, Any] | None = N
         pct = _cfg_int(cfg, f"lie_eater_save_pct_t{t}")
         cap = _cfg_int(cfg, f"lie_eater_save_cap_t{t}")
         return f"{pct}% tỉ lệ vô hiệu hóa khoản lỗ khi thua Casino PvE (tối đa {cap:,}/ván)"
-    if sid == "tai_loc_qua_lon":
-        pct = 20 if t >= 2 else 10
-        return f"Tăng +{pct}% hiệu lực mọi chỉ số từ Tiên Thiên Khí Vận"
-    if sid == "thoi_khong_cua_than":
-        return "Nhân đôi (x2) tỉ lệ tiêu hóa và rơi nguyên liệu đột phá Con Đường khi /work"
-    if sid == "diet_the_chan_dong":
-        return "+50% thưởng /work ở hệ số nhân bậc 3 (nhân độc lập sau Story)"
-    if sid == "chan_vuong_van_loi":
-        return "Nhận buff Danh Sách 3 của tất cả mọi Con Đường và chuyển đổi Con Đường miễn phí"
     return ""
 
 
 def compute_story_modifiers(
     unlocked_tiers: dict[str, int],
     cfg: dict[str, Any] | None = None,
-    *,
-    story_amp_pct: float = 0.0,
 ) -> dict[str, Any]:
     """Compute aggregated Story modifiers from a user's unlocked {story_id: tier} map.
 
     Higher tiers strictly replace lower tiers within the same Story (never additive).
-    `story_amp_pct`: hệ số cường hóa toàn bộ hiệu ứng Câu Chuyện từ Con Đường ■■ (Oldest Dream).
     """
     clean_tiers: dict[str, int] = {}
     if unlocked_tiers:
@@ -282,10 +344,10 @@ def compute_story_modifiers(
 
     unlocked_count = len(clean_tiers)
     highest_tier = max(clean_tiers.values(), default=0)
-    highest_tier_label = str(STORY_TIERS[highest_tier]["label"]) if highest_tier in STORY_TIERS else ""
+    highest_tier_label = (
+        str(STORY_TIERS[highest_tier]["label"]) if highest_tier in STORY_TIERS else ""
+    )
     total_score = sum(int(STORY_TIERS[t]["score"]) for t in clean_tiers.values())
-
-    amp_mult = 1.0 + max(0.0, float(story_amp_pct)) / 100.0
 
     sages_t = clean_tiers.get("sages_eye", 0)
     pve_win_profit_pct = _cfg_int(cfg, f"pve_win_pct_t{sages_t}") if sages_t else 0
@@ -306,32 +368,17 @@ def compute_story_modifiers(
     pve_save_chance_pct = _cfg_int(cfg, f"lie_eater_save_pct_t{lie_t}") if lie_t else 0
     pve_save_cap = _cfg_int(cfg, f"lie_eater_save_cap_t{lie_t}") if lie_t else 0
 
-    daily_casino_tier = min(4, highest_tier)
-    daily_casino_bonus_cap = _cfg_int(cfg, f"daily_casino_cap_t{daily_casino_tier}") if daily_casino_tier else 0
-
-    tai_loc_t = clean_tiers.get("tai_loc_qua_lon", 0)
-    innate_amp_pct = 20 if tai_loc_t >= 2 else (10 if tai_loc_t >= 1 else 0)
-    pathway_drop_mult = 2.0 if clean_tiers.get("thoi_khong_cua_than", 0) >= 2 else 1.0
-    tier3_work_pct = 50 if clean_tiers.get("diet_the_chan_dong", 0) >= 5 else 0
-    has_all_paths_seq3 = clean_tiers.get("chan_vuong_van_loi", 0) >= 5
-    free_pathway_switch = has_all_paths_seq3
-
-    if amp_mult > 1.0:
-        if pve_win_profit_pct > 0:
-            pve_win_profit_pct = int(round(pve_win_profit_pct * amp_mult))
-        if work_reward_pct > 0:
-            work_reward_pct = int(round(work_reward_pct * amp_mult))
-        if pve_cashback_pct > 0:
-            pve_cashback_pct = min(90, int(round(pve_cashback_pct * amp_mult)))
-        if work_cd_reduce_sec > 0:
-            work_cd_reduce_sec = int(round(work_cd_reduce_sec * amp_mult))
-            work_cd_reduce_min = int(round(work_cd_reduce_sec / 60.0))
-        if pve_save_chance_pct > 0:
-            pve_save_chance_pct = min(95, int(round(pve_save_chance_pct * amp_mult)))
-        if innate_amp_pct > 0:
-            innate_amp_pct = int(round(innate_amp_pct * amp_mult))
-        if tier3_work_pct > 0:
-            tier3_work_pct = int(round(tier3_work_pct * amp_mult))
+    legacy_tier = max(
+        (
+            t
+            for sid, t in clean_tiers.items()
+            if sid in _THRESHOLD_KEY_PREFIX and t <= 4
+        ),
+        default=0,
+    )
+    daily_casino_bonus_cap = (
+        _cfg_int(cfg, f"daily_casino_cap_t{legacy_tier}") if legacy_tier else 0
+    )
 
     return {
         "pve_win_profit_pct": pve_win_profit_pct,
@@ -341,15 +388,10 @@ def compute_story_modifiers(
         "pve_save_chance_pct": pve_save_chance_pct,
         "pve_save_cap": pve_save_cap,
         "work_reward_pct": work_reward_pct,
+        "world_shock_pct": 30 if "world_shock" in clean_tiers else 0,
         "work_cd_reduce_sec": work_cd_reduce_sec,
         "work_cd_reduce_min": work_cd_reduce_min,
         "daily_casino_bonus_cap": daily_casino_bonus_cap,
-        "innate_amp_pct": innate_amp_pct,
-        "pathway_drop_mult": pathway_drop_mult,
-        "tier3_work_pct": tier3_work_pct,
-        "has_all_paths_seq3": has_all_paths_seq3,
-        "free_pathway_switch": free_pathway_switch,
-        "story_amp_pct": round(float(story_amp_pct), 2),
         "highest_tier": highest_tier,
         "highest_tier_label": highest_tier_label,
         "total_score": total_score,

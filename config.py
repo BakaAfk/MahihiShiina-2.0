@@ -186,7 +186,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     },
     "PET_CONFIG": {
         "roll_1_cost": 1500,
-        "roll_10_cost": 13500,
+        "roll_10_cost": 15000,
         "rate_common": 58.9,
         "rate_rare": 30.0,
         "rate_epic": 10.0,
@@ -194,12 +194,14 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "rate_mythic": 0.1,
         "pity_epic": 15,
         "pity_legendary": 80,
-        "pity_mythic": 400,
-        "upgrade_essence_base": 10,
-        "upgrade_coin_base": 800,
-        "exp_daily": 12,
+        "pity_mythic": 800,
+        "max_legendary_rate": 5.0,
+        "max_mythic_rate": 1.0,
+        "acid_every_n_rolls": 10,
+        "acid_multiplier": 5.0,
+        "epic_ticket_essence_cost": 500,
+        "exp_daily": 15,
         "exp_work": 8,
-        "effect_scale_pct": 100,
     },
     "CULTIVATION_CONFIG": {
         "exp_multiplier": 1.0,
@@ -227,23 +229,26 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "raid_tickets": 3,
         "raid_min_account_age_days": 14,
         "hunt_raid_spawn_chance": 0.5,
+        "abyss_raid_spawn_chance": 1.5,
+        "boss_raid_spawn_chance": 2.0,
         "captcha_actions_per_hour": 60,
         "captcha_random_one_in": 150,
         "allowed_channel_ids": [],
     },
     "PATHWAY_CONFIG": {
-        "lotm_drop_chance": 0.03,
-        "special_drop_chance": 0.02,
-        "affinity_drop_bonus": 0.004,
-        "beyonder_lotm_drop_chance": 0.01,
-        "beyonder_special_drop_chance": 0.006,
-        "beyonder_affinity_bonus": 0.002,
-        "potion_pity_works": 200,
-        "digestion_chance": 0.044,
+        "lotm_drop_chance": 0.036,
+        "special_drop_chance": 0.024,
+        "affinity_drop_bonus": 0.005,
+        "beyonder_lotm_drop_chance": 0.015,
+        "beyonder_special_drop_chance": 0.01,
+        "beyonder_affinity_bonus": 0.003,
+        "potion_pity_works": 100,
+        "digestion_chance": 0.08,
         "digestion_gain_min": 20,
         "digestion_gain_max": 30,
-        "material_drop_chance": 0.024,
-        "material_pity_works": 40,
+        "material_drop_chance": 0.035,
+        "material_destiny_bonus_pct": 5,
+        "material_pity_works": 38,
         "lose_control_digestion_penalty": 20,
     },
     "CCCD_CONFIG": {
@@ -491,21 +496,23 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "STORY_CONFIG.daily_casino_cap_t3": {"type": "int", "min": 0, "max": 10000000},
     "STORY_CONFIG.daily_casino_cap_t4": {"type": "int", "min": 0, "max": 10000000},
     # Companion Pets
-    "PET_CONFIG.roll_1_cost": {"type": "int", "min": 50, "max": 1000000},
-    "PET_CONFIG.roll_10_cost": {"type": "int", "min": 500, "max": 10000000},
+    "PET_CONFIG.roll_1_cost": {"type": "int", "min": 100, "max": 500000},
+    "PET_CONFIG.roll_10_cost": {"type": "int", "min": 1000, "max": 5000000},
     "PET_CONFIG.rate_common": {"type": "float", "min": 0.0, "max": 100.0},
     "PET_CONFIG.rate_rare": {"type": "float", "min": 0.0, "max": 100.0},
     "PET_CONFIG.rate_epic": {"type": "float", "min": 0.0, "max": 100.0},
     "PET_CONFIG.rate_legendary": {"type": "float", "min": 0.0, "max": 100.0},
     "PET_CONFIG.rate_mythic": {"type": "float", "min": 0.0, "max": 100.0},
-    "PET_CONFIG.pity_epic": {"type": "int", "min": 2, "max": 200},
-    "PET_CONFIG.pity_legendary": {"type": "int", "min": 5, "max": 1000},
-    "PET_CONFIG.pity_mythic": {"type": "int", "min": 10, "max": 5000},
-    "PET_CONFIG.upgrade_essence_base": {"type": "int", "min": 1, "max": 10000},
-    "PET_CONFIG.upgrade_coin_base": {"type": "int", "min": 0, "max": 1000000},
+    "PET_CONFIG.pity_epic": {"type": "int", "min": 1, "max": 200},
+    "PET_CONFIG.pity_legendary": {"type": "int", "min": 1, "max": 500},
+    "PET_CONFIG.pity_mythic": {"type": "int", "min": 1, "max": 5000},
+    "PET_CONFIG.max_legendary_rate": {"type": "float", "min": 0.1, "max": 50.0},
+    "PET_CONFIG.max_mythic_rate": {"type": "float", "min": 0.1, "max": 20.0},
+    "PET_CONFIG.acid_every_n_rolls": {"type": "int", "min": 1, "max": 100},
+    "PET_CONFIG.acid_multiplier": {"type": "float", "min": 1.0, "max": 20.0},
+    "PET_CONFIG.epic_ticket_essence_cost": {"type": "int", "min": 50, "max": 50000},
     "PET_CONFIG.exp_daily": {"type": "int", "min": 0, "max": 200},
     "PET_CONFIG.exp_work": {"type": "int", "min": 0, "max": 200},
-    "PET_CONFIG.effect_scale_pct": {"type": "int", "min": 50, "max": 200},
     # Cultivation & Khi Van
     "CULTIVATION_CONFIG.exp_multiplier": {"type": "float", "min": 0.2, "max": 5.0},
     "CULTIVATION_CONFIG.chat_event_chance": {"type": "float", "min": 0.0, "max": 25.0},
@@ -531,6 +538,8 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "PVE_CONFIG.raid_tickets": {"type": "int", "min": 1, "max": 10},
     "PVE_CONFIG.raid_min_account_age_days": {"type": "int", "min": 0, "max": 365},
     "PVE_CONFIG.hunt_raid_spawn_chance": {"type": "float", "min": 0.0, "max": 100.0},
+    "PVE_CONFIG.abyss_raid_spawn_chance": {"type": "float", "min": 0.0, "max": 100.0},
+    "PVE_CONFIG.boss_raid_spawn_chance": {"type": "float", "min": 0.0, "max": 100.0},
     "PVE_CONFIG.captcha_actions_per_hour": {"type": "int", "min": 10, "max": 1000},
     "PVE_CONFIG.captcha_random_one_in": {"type": "int", "min": 0, "max": 10000},
     "PVE_CONFIG.allowed_channel_ids": {"type": "id_list"},
@@ -553,7 +562,8 @@ CONFIG_VALIDATION_RULES: dict[str, dict[str, Any]] = {
     "PATHWAY_CONFIG.digestion_chance": {"type": "float", "min": 0.05, "max": 1.0},
     "PATHWAY_CONFIG.digestion_gain_min": {"type": "int", "min": 1, "max": 100},
     "PATHWAY_CONFIG.digestion_gain_max": {"type": "int", "min": 1, "max": 100},
-    "PATHWAY_CONFIG.material_drop_chance": {"type": "float", "min": 0.05, "max": 1.0},
+    "PATHWAY_CONFIG.material_destiny_bonus_pct": {"type": "int", "min": 0, "max": 100},
+    "PATHWAY_CONFIG.material_drop_chance": {"type": "float", "min": 0.01, "max": 1.0},
     "PATHWAY_CONFIG.material_pity_works": {"type": "int", "min": 1, "max": 50},
     "PATHWAY_CONFIG.lose_control_digestion_penalty": {
         "type": "int",
@@ -1018,22 +1028,6 @@ def _validate_cross_field_invariants(settings: dict[str, Any]) -> None:
                 raise ValueError(
                     f"STORY_CONFIG.{prefix}_t2 không được lớn hơn {prefix}_t4."
                 )
-    pet = settings.get("PET_CONFIG", {})
-    total_rate = (
-        float(pet.get("rate_common", 58.9))
-        + float(pet.get("rate_rare", 30.0))
-        + float(pet.get("rate_epic", 10.0))
-        + float(pet.get("rate_legendary", 1.0))
-        + float(pet.get("rate_mythic", 0.1))
-    )
-    if not math.isfinite(total_rate) or abs(total_rate - 100.0) > 0.05:
-        raise ValueError(
-            f"Tổng 5 tỉ lệ rơi trong PET_CONFIG phải bằng đúng 100.0% (hiện tại: {total_rate:.2f}%)."
-        )
-    if int(pet.get("pity_epic", 15)) > int(pet.get("pity_legendary", 80)):
-        raise ValueError("PET_CONFIG.pity_epic không được lớn hơn pity_legendary.")
-    if int(pet.get("pity_legendary", 80)) > int(pet.get("pity_mythic", 400)):
-        raise ValueError("PET_CONFIG.pity_legendary không được lớn hơn pity_mythic.")
 
 
 def update_config_patch(patch: dict[str, Any]) -> list[dict[str, Any]]:
