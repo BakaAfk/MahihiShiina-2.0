@@ -261,25 +261,29 @@ class LenderLoanTermsModal(disnake.ui.Modal):
         default_interest = max(0, int(cfg.get("redeem_pct", 120)) - 100)
         max_interest = int(cfg.get("max_interest_pct", 200))
         components = [
-            disnake.ui.TextInput(
-                label=f"Lãi suất % (0 - {max_interest}%)",
-                custom_id="interest_pct",
-                style=disnake.TextInputStyle.short,
-                placeholder="Ví dụ: 20 (vay 1,000 phải trả 1,200)",
-                value=str(min(default_interest, max_interest)),
-                min_length=1,
-                max_length=4,
-                required=True,
+            disnake.ui.Label(
+                f"Lãi suất % (0 - {max_interest}%)",
+                disnake.ui.TextInput(
+                    custom_id="interest_pct",
+                    style=disnake.TextInputStyle.short,
+                    placeholder="Ví dụ: 20 (vay 1,000 phải trả 1,200)",
+                    value=str(min(default_interest, max_interest)),
+                    min_length=1,
+                    max_length=4,
+                    required=True,
+                ),
             ),
-            disnake.ui.TextInput(
-                label="Thời hạn trả (vd: 30m, 2h, 1d hoặc số phút)",
-                custom_id="due_duration",
-                style=disnake.TextInputStyle.short,
-                placeholder="Ví dụ: 2h hoặc 120",
-                value="2h",
-                min_length=1,
-                max_length=16,
-                required=True,
+            disnake.ui.Label(
+                "Thời hạn trả (vd: 30m, 2h, 1d hoặc số phút)",
+                disnake.ui.TextInput(
+                    custom_id="due_duration",
+                    style=disnake.TextInputStyle.short,
+                    placeholder="Ví dụ: 2h hoặc 120",
+                    value="2h",
+                    min_length=1,
+                    max_length=16,
+                    required=True,
+                ),
             ),
         ]
         super().__init__(title="Đặt điều kiện cho vay CCCD", components=components)

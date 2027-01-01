@@ -76,25 +76,29 @@ class CustomRoleModal(disnake.ui.Modal):
         self.guild_id = guild_id
         self.existing_meta = existing_meta or {}
         components = [
-            disnake.ui.TextInput(
-                label="Tên Role tùy chỉnh",
-                custom_id="role_name",
-                style=disnake.TextInputStyle.short,
-                placeholder="Ví dụ: Thần Bài Server",
-                value=str(self.existing_meta.get("name") or "")[:32] or None,
-                min_length=2,
-                max_length=32,
-                required=True,
+            disnake.ui.Label(
+                "Tên Role tùy chỉnh",
+                disnake.ui.TextInput(
+                    custom_id="role_name",
+                    style=disnake.TextInputStyle.short,
+                    placeholder="Ví dụ: Thần Bài Server",
+                    value=str(self.existing_meta.get("name") or "")[:32] or None,
+                    min_length=2,
+                    max_length=32,
+                    required=True,
+                ),
             ),
-            disnake.ui.TextInput(
-                label="Mã màu Hex (#RRGGBB)",
-                custom_id="role_color",
-                style=disnake.TextInputStyle.short,
-                placeholder="#7AA7CE",
-                value=str(self.existing_meta.get("color") or "#7AA7CE"),
-                min_length=6,
-                max_length=7,
-                required=True,
+            disnake.ui.Label(
+                "Mã màu Hex (#RRGGBB)",
+                disnake.ui.TextInput(
+                    custom_id="role_color",
+                    style=disnake.TextInputStyle.short,
+                    placeholder="#7AA7CE",
+                    value=str(self.existing_meta.get("color") or "#7AA7CE"),
+                    min_length=6,
+                    max_length=7,
+                    required=True,
+                ),
             ),
         ]
         super().__init__(title="Tùy chỉnh Role Màu Riêng", components=components)
@@ -220,25 +224,29 @@ class DashboardBadgeModal(disnake.ui.Modal):
         self.guild_id = guild_id
         self.existing_meta = existing_meta or {}
         components = [
-            disnake.ui.TextInput(
-                label="Nội dung Huy hiệu Web (tối đa 20 ký tự)",
-                custom_id="badge_label",
-                style=disnake.TextInputStyle.short,
-                placeholder="Ví dụ: Thần Tài • VIP",
-                value=str(self.existing_meta.get("label") or "")[:20] or None,
-                min_length=2,
-                max_length=20,
-                required=True,
+            disnake.ui.Label(
+                "Nội dung Huy hiệu Web (tối đa 20 ký tự)",
+                disnake.ui.TextInput(
+                    custom_id="badge_label",
+                    style=disnake.TextInputStyle.short,
+                    placeholder="Ví dụ: Thần Tài • VIP",
+                    value=str(self.existing_meta.get("label") or "")[:20] or None,
+                    min_length=2,
+                    max_length=20,
+                    required=True,
+                ),
             ),
-            disnake.ui.TextInput(
-                label="Mã màu nền Hex (#RRGGBB)",
-                custom_id="badge_color",
-                style=disnake.TextInputStyle.short,
-                placeholder="#7AA7CE",
-                value=str(self.existing_meta.get("color") or "#7AA7CE"),
-                min_length=6,
-                max_length=7,
-                required=True,
+            disnake.ui.Label(
+                "Mã màu nền Hex (#RRGGBB)",
+                disnake.ui.TextInput(
+                    custom_id="badge_color",
+                    style=disnake.TextInputStyle.short,
+                    placeholder="#7AA7CE",
+                    value=str(self.existing_meta.get("color") or "#7AA7CE"),
+                    min_length=6,
+                    max_length=7,
+                    required=True,
+                ),
             ),
         ]
         super().__init__(
