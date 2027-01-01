@@ -1,6 +1,6 @@
 import asyncio
-from pathlib import Path
 import re
+from pathlib import Path
 
 import disnake
 from disnake.ext import commands
@@ -55,7 +55,11 @@ class KarutaFilter(commands.Cog):
         userid: int | None = None,
     ) -> bool:
         existing = next(
-            (item for item in records if isinstance(item, dict) and item.get("category") == category),
+            (
+                item
+                for item in records
+                if isinstance(item, dict) and item.get("category") == category
+            ),
             None,
         )
         payload: dict = {}
@@ -72,7 +76,11 @@ class KarutaFilter(commands.Cog):
 
         current_value = existing.get("value")
         if isinstance(current_value, (int, float)):
-            is_better = record_value < current_value if prefer == "min" else record_value > current_value
+            is_better = (
+                record_value < current_value
+                if prefer == "min"
+                else record_value > current_value
+            )
             if not is_better:
                 return False
 
@@ -100,7 +108,14 @@ class KarutaFilter(commands.Cog):
         )
 
     def _get_or_create_user_record(self, user_records: list[dict], userid: int) -> dict:
-        record = next((item for item in user_records if isinstance(item, dict) and item.get("userid") == userid), None)
+        record = next(
+            (
+                item
+                for item in user_records
+                if isinstance(item, dict) and item.get("userid") == userid
+            ),
+            None,
+        )
         if record is None:
             record = {"userid": userid, "record": []}
             user_records.append(record)
@@ -126,8 +141,9 @@ class KarutaFilter(commands.Cog):
             cardcode=cardcode,
         )
 
-
-    def _parse_kci_fields(self, embed_texts: list[str]) -> tuple[str | None, int | None, float | None]:
+    def _parse_kci_fields(
+        self, embed_texts: list[str]
+    ) -> tuple[str | None, int | None, float | None]:
         cardcode = None
         grabber = None
         record_value = None
@@ -145,7 +161,9 @@ class KarutaFilter(commands.Cog):
                 if grabber_match:
                     grabber = int(grabber_match.group(1) or grabber_match.group(2))
 
-            if record_value is None and ("grab time" in lower or "taken in" in lower or "seconds" in lower):
+            if record_value is None and (
+                "grab time" in lower or "taken in" in lower or "seconds" in lower
+            ):
                 record_value = self._parse_time(line)
 
         # Fallback to original positional indices for full backward compatibility.
@@ -167,7 +185,17 @@ class KarutaFilter(commands.Cog):
         # Try keyword/bold match first, then fall back to original index 3.
         for line in embed_texts[1:]:
             lower = line.lower()
-            if any(token in lower for token in ("ticket", "bit", "gold", "burn", "you will receive", "received")):
+            if any(
+                token in lower
+                for token in (
+                    "ticket",
+                    "bit",
+                    "gold",
+                    "burn",
+                    "you will receive",
+                    "received",
+                )
+            ):
                 bold_match = re.search(r"\*\*(\d+)\*\*", line)
                 if bold_match:
                     try:
@@ -195,15 +223,35 @@ class KarutaFilter(commands.Cog):
         def _persist_kci() -> tuple[bool, bool]:
             server_records, user_records = self._load_record_lists()
             srv_changed = False
-            srv_changed |= self._update_record(server_records, "fastest_grab", grabber, cardcode, record_value, "min", message_link)
-            srv_changed |= self._update_record(server_records, "slowest_grab", grabber, cardcode, record_value, "max", message_link)
+            srv_changed |= self._update_record(
+                server_records,
+                "fastest_grab",
+                grabber,
+                cardcode,
+                record_value,
+                "min",
+                message_link,
+            )
+            srv_changed |= self._update_record(
+                server_records,
+                "slowest_grab",
+                grabber,
+                cardcode,
+                record_value,
+                "max",
+                message_link,
+            )
             if srv_changed:
                 self._save_json(self.server_record_path, server_records)
 
             user_record = self._get_or_create_user_record(user_records, grabber)
             usr_changed = False
-            usr_changed |= self._update_user_record(user_record, "fastest_grab", cardcode, record_value, "min", message_link)
-            usr_changed |= self._update_user_record(user_record, "slowest_grab", cardcode, record_value, "max", message_link)
+            usr_changed |= self._update_user_record(
+                user_record, "fastest_grab", cardcode, record_value, "min", message_link
+            )
+            usr_changed |= self._update_user_record(
+                user_record, "slowest_grab", cardcode, record_value, "max", message_link
+            )
             if usr_changed:
                 self._save_json(self.user_record_path, user_records)
             return srv_changed, usr_changed
@@ -228,9 +276,15 @@ class KarutaFilter(commands.Cog):
             return
 
         burn_message = message.reference.resolved if message.reference else None
-        if not isinstance(burn_message, disnake.Message) and message.reference and message.reference.message_id:
+        if (
+            not isinstance(burn_message, disnake.Message)
+            and message.reference
+            and message.reference.message_id
+        ):
             try:
-                burn_message = await message.channel.fetch_message(message.reference.message_id)
+                burn_message = await message.channel.fetch_message(
+                    message.reference.message_id
+                )
             except (disnake.NotFound, disnake.Forbidden, disnake.HTTPException):
                 burn_message = None
 
@@ -242,12 +296,22 @@ class KarutaFilter(commands.Cog):
 
         def _persist_burn() -> tuple[bool, bool]:
             server_records, user_records = self._load_record_lists()
-            srv_changed = self._update_record(server_records, "burn_highest", userid, None, burn_value, "max", message_link)
+            srv_changed = self._update_record(
+                server_records,
+                "burn_highest",
+                userid,
+                None,
+                burn_value,
+                "max",
+                message_link,
+            )
             if srv_changed:
                 self._save_json(self.server_record_path, server_records)
 
             user_record = self._get_or_create_user_record(user_records, userid)
-            usr_changed = self._update_user_record(user_record, "burn_highest", None, burn_value, "max", message_link)
+            usr_changed = self._update_user_record(
+                user_record, "burn_highest", None, burn_value, "max", message_link
+            )
             if usr_changed:
                 self._save_json(self.user_record_path, user_records)
             return srv_changed, usr_changed
@@ -263,7 +327,9 @@ class KarutaFilter(commands.Cog):
             if server_updated:
                 await message.channel.send("Cập nhật kỷ lục burn server thành công!")
             if user_updated:
-                await message.channel.send("Cập nhật kỷ lục burn người dùng thành công!")
+                await message.channel.send(
+                    "Cập nhật kỷ lục burn người dùng thành công!"
+                )
 
     @commands.Cog.listener()
     async def on_message(self, message: disnake.Message):
@@ -286,8 +352,6 @@ class KarutaFilter(commands.Cog):
             await self.burn_record(message, embed_texts)
         elif embed_texts[0] == "Card Details":
             await self.kci_record(message, embed_texts)
-            
-        
 
 
 def setup(bot: commands.Bot):

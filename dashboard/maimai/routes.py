@@ -11,12 +11,13 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from pathlib import Path
 import threading
 import time
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
-from aiohttp import web
+from aiohttp import MultipartReader, web
 
 ROOT = Path(__file__).resolve().parents[2]
 STATIC_MAIMAI_DIR = Path(__file__).resolve().parents[1] / "static" / "maimai"
@@ -35,7 +36,12 @@ class MaimaiUnavailableError(RuntimeError):
 
 
 def _shared_sega_cache_enabled() -> bool:
-    return os.getenv("MAIMAI_SHARED_SEGA_CACHE", "").strip().lower() in ("1", "true", "yes", "on")
+    return os.getenv("MAIMAI_SHARED_SEGA_CACHE", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
 
 
 def _get_recommender():
@@ -47,7 +53,9 @@ def _get_recommender():
         if _recommender is not None:
             return _recommender
 
-        missing = [name for name in REQUIRED_ARTIFACTS if not (ARTIFACTS_DIR / name).exists()]
+        missing = [
+            name for name in REQUIRED_ARTIFACTS if not (ARTIFACTS_DIR / name).exists()
+        ]
         if missing:
             raise MaimaiUnavailableError(
                 f"Chưa tìm thấy file artifacts trong `{ARTIFACTS_DIR.name}`: {', '.join(missing)}. "
@@ -114,12 +122,16 @@ async def _read_json_body(request: web.Request) -> dict[str, Any]:
         body = await request.json()
     except Exception as exc:
         raise web.HTTPBadRequest(
-            text=json.dumps({"detail": f"JSON body không hợp lệ: {exc}"}, ensure_ascii=False),
+            text=json.dumps(
+                {"detail": f"JSON body không hợp lệ: {exc}"}, ensure_ascii=False
+            ),
             content_type="application/json",
         )
     if not isinstance(body, dict):
         raise web.HTTPBadRequest(
-            text=json.dumps({"detail": "JSON body phải là object."}, ensure_ascii=False),
+            text=json.dumps(
+                {"detail": "JSON body phải là object."}, ensure_ascii=False
+            ),
             content_type="application/json",
         )
     return body
@@ -127,6 +139,17 @@ async def _read_json_body(request: web.Request) -> dict[str, Any]:
 
 def _json_error(detail: str, status: int = 400) -> web.Response:
     return web.json_response({"detail": detail}, status=status)
+
+
+async def _run_json_operation(operation: Callable[[], dict[str, Any]]) -> web.Response:
+    """Run synchronous work off the event loop and translate known API errors."""
+    try:
+        result = await asyncio.to_thread(operation)
+    except MaimaiUnavailableError as exc:
+        return _json_error(str(exc), status=503)
+    except ValueError as exc:
+        return _json_error(str(exc), status=400)
+    return web.json_response(result)
 
 
 # ── Page & Static Handlers ────────────────────────────────────────────────────
@@ -159,7 +182,7 @@ async def handle_meta(request: web.Request) -> web.Response:
         from dashboard.maimai.roulette import DAN_PRESETS, DAN_THEMES
         from dashboard.maimai.sega_cache import list_cached_profiles
 
-        categories = sorted(set(c["category"] for c in rec.charts if c.get("category")))
+        categories = sorted({c["category"] for c in rec.charts if c.get("category")})
         cached_profiles = list_cached_profiles() if _shared_sega_cache_enabled() else []
         return {
             "updatedAt": rec.catalog.get("updatedAt", ""),
@@ -170,7 +193,9 @@ async def handle_meta(request: web.Request) -> web.Response:
             "tagGroups": rec.tag_groups,
             "tags": rec.tags,
             "danPresets": DAN_PRESETS,
-            "danThemes": [{"id": k, "label": v["label"]} for k, v in DAN_THEMES.items()],
+            "danThemes": [
+                {"id": k, "label": v["label"]} for k, v in DAN_THEMES.items()
+            ],
             "cachedSegaProfiles": cached_profiles,
             "sharedCacheDisabled": not _shared_sega_cache_enabled(),
             "modelReport": rec.model_report,
@@ -210,13 +235,7 @@ async def handle_recommend(request: web.Request) -> web.Response:
         result["latencyMs"] = round((time.perf_counter() - t0) * 1000, 1)
         return result
 
-    try:
-        result = await asyncio.to_thread(_run)
-    except MaimaiUnavailableError as exc:
-        return _json_error(str(exc), status=503)
-    except ValueError as exc:
-        return _json_error(str(exc), status=400)
-    return web.json_response(result)
+    return await _run_json_operation(_run)
 
 
 async def handle_recommend_upload(request: web.Request) -> web.Response:
@@ -227,7 +246,7 @@ async def handle_recommend_upload(request: web.Request) -> web.Response:
             field = await reader.next()
             if field is None:
                 break
-            if field.name == "file":
+            if not isinstance(field, MultipartReader) and field.name == "file":
                 chunks = []
                 total = 0
                 while True:
@@ -236,7 +255,9 @@ async def handle_recommend_upload(request: web.Request) -> web.Response:
                         break
                     total += len(chunk)
                     if total > MAX_UPLOAD_BYTES:
-                        return _json_error("File JSON vượt quá giới hạn 5 MB.", status=413)
+                        return _json_error(
+                            "File JSON vượt quá giới hạn 5 MB.", status=413
+                        )
                     chunks.append(chunk)
                 raw_bytes = b"".join(chunks)
                 break
@@ -262,17 +283,13 @@ async def handle_recommend_upload(request: web.Request) -> web.Response:
     def _run() -> dict[str, Any]:
         rec = _get_recommender()
         t0 = time.perf_counter()
-        result = rec.recommend(raw_b50=raw_b50, server=server, pool=pool, mode=mode, top_k=top_k)
+        result = rec.recommend(
+            raw_b50=raw_b50, server=server, pool=pool, mode=mode, top_k=top_k
+        )
         result["latencyMs"] = round((time.perf_counter() - t0) * 1000, 1)
         return result
 
-    try:
-        result = await asyncio.to_thread(_run)
-    except MaimaiUnavailableError as exc:
-        return _json_error(str(exc), status=503)
-    except ValueError as exc:
-        return _json_error(str(exc), status=400)
-    return web.json_response(result)
+    return await _run_json_operation(_run)
 
 
 async def handle_demo(request: web.Request) -> web.Response:
@@ -303,13 +320,7 @@ async def handle_demo(request: web.Request) -> web.Response:
         result["rawB50"] = raw_b50
         return result
 
-    try:
-        result = await asyncio.to_thread(_run)
-    except MaimaiUnavailableError as exc:
-        return _json_error(str(exc), status=503)
-    except ValueError as exc:
-        return _json_error(str(exc), status=400)
-    return web.json_response(result)
+    return await _run_json_operation(_run)
 
 
 async def handle_chart_detail(request: web.Request) -> web.Response:
@@ -360,13 +371,7 @@ async def handle_roulette_spin(request: web.Request) -> web.Response:
             raw_played=body.get("playedHistory"),
         )
 
-    try:
-        result = await asyncio.to_thread(_run)
-    except MaimaiUnavailableError as exc:
-        return _json_error(str(exc), status=503)
-    except ValueError as exc:
-        return _json_error(str(exc), status=400)
-    return web.json_response(result)
+    return await _run_json_operation(_run)
 
 
 async def handle_dan_generate(request: web.Request) -> web.Response:
@@ -392,13 +397,7 @@ async def handle_dan_generate(request: web.Request) -> web.Response:
             raw_played=body.get("playedHistory"),
         )
 
-    try:
-        result = await asyncio.to_thread(_run)
-    except MaimaiUnavailableError as exc:
-        return _json_error(str(exc), status=503)
-    except ValueError as exc:
-        return _json_error(str(exc), status=400)
-    return web.json_response(result)
+    return await _run_json_operation(_run)
 
 
 # ── Tournament Mode 1v1 Endpoints ─────────────────────────────────────────────
@@ -428,13 +427,7 @@ async def handle_tournament_pool(request: web.Request) -> web.Response:
             player_b_history=body.get("playerBHistory"),
         )
 
-    try:
-        result = await asyncio.to_thread(_run)
-    except MaimaiUnavailableError as exc:
-        return _json_error(str(exc), status=503)
-    except ValueError as exc:
-        return _json_error(str(exc), status=400)
-    return web.json_response(result)
+    return await _run_json_operation(_run)
 
 
 async def handle_tournament_check_scores(request: web.Request) -> web.Response:
@@ -455,13 +448,7 @@ async def handle_tournament_check_scores(request: web.Request) -> web.Response:
             pool_generated_at_jst=str(body.get("poolGeneratedAtJst") or ""),
         )
 
-    try:
-        result = await asyncio.to_thread(_run)
-    except MaimaiUnavailableError as exc:
-        return _json_error(str(exc), status=503)
-    except ValueError as exc:
-        return _json_error(str(exc), status=400)
-    return web.json_response(result)
+    return await _run_json_operation(_run)
 
 
 # ── Skillset Trainer Endpoints ────────────────────────────────────────────────
@@ -483,13 +470,7 @@ async def handle_trainer_plan(request: web.Request) -> web.Response:
             raw_played=body.get("playedHistory"),
         )
 
-    try:
-        result = await asyncio.to_thread(_run)
-    except MaimaiUnavailableError as exc:
-        return _json_error(str(exc), status=503)
-    except ValueError as exc:
-        return _json_error(str(exc), status=400)
-    return web.json_response(result)
+    return await _run_json_operation(_run)
 
 
 # ── SEGA Cache & Smart Sync Endpoints ─────────────────────────────────────────
@@ -508,7 +489,9 @@ async def handle_sega_cache_list(request: web.Request) -> web.Response:
 
 async def handle_sega_cache_delete(request: web.Request) -> web.Response:
     if not _shared_sega_cache_enabled():
-        return _json_error("Danh sách cache server dùng chung đang tắt trên web public.", status=403)
+        return _json_error(
+            "Danh sách cache server dùng chung đang tắt trên web public.", status=403
+        )
 
     cache_key = request.match_info.get("cache_key", "")
 
@@ -562,7 +545,9 @@ async def handle_sega_fetch(request: web.Request) -> web.Response:
         parsed_all, _ = rec.parse_b50_payload(all_records)
 
         if not parsed_b50:
-            raise ValueError("Đã tải được dữ liệu từ SEGA nhưng không khớp được tên bài hát nào với catalog.")
+            raise ValueError(
+                "Đã tải được dữ liệu từ SEGA nhưng không khớp được tên bài hát nào với catalog."
+            )
 
         rec_result = None
         if _as_bool(body.get("runRecommend"), True):
@@ -600,13 +585,7 @@ async def handle_sega_fetch(request: web.Request) -> web.Response:
             "latencyMs": round((time.perf_counter() - t0) * 1000, 1),
         }
 
-    try:
-        result = await asyncio.to_thread(_run)
-    except MaimaiUnavailableError as exc:
-        return _json_error(str(exc), status=503)
-    except ValueError as exc:
-        return _json_error(str(exc), status=400)
-    return web.json_response(result)
+    return await _run_json_operation(_run)
 
 
 def register_maimai_routes(app: web.Application) -> None:
@@ -626,8 +605,12 @@ def register_maimai_routes(app: web.Application) -> None:
     app.router.add_post("/maimai/api/roulette/spin", handle_roulette_spin)
     app.router.add_post("/maimai/api/dan/generate", handle_dan_generate)
     app.router.add_post("/maimai/api/tournament/pool", handle_tournament_pool)
-    app.router.add_post("/maimai/api/tournament/check-scores", handle_tournament_check_scores)
+    app.router.add_post(
+        "/maimai/api/tournament/check-scores", handle_tournament_check_scores
+    )
     app.router.add_post("/maimai/api/trainer/plan", handle_trainer_plan)
     app.router.add_get("/maimai/api/sega/cache", handle_sega_cache_list)
-    app.router.add_delete("/maimai/api/sega/cache/{cache_key}", handle_sega_cache_delete)
+    app.router.add_delete(
+        "/maimai/api/sega/cache/{cache_key}", handle_sega_cache_delete
+    )
     app.router.add_post("/maimai/api/sega/fetch", handle_sega_fetch)

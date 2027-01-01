@@ -60,7 +60,9 @@ def compute_level_progress(total_exp: int, realm_idx: int = 7) -> LevelProgress:
 
     cap = min(max_lv, realm_level_cap(realm_idx))
     eff_lv = min(uncapped, cap)
-    is_capped = uncapped > cap or (eff_lv == cap and cap < max_lv and exp_val >= total_exp_for_level(cap + 1))
+    is_capped = uncapped > cap or (
+        eff_lv == cap and cap < max_lv and exp_val >= total_exp_for_level(cap + 1)
+    )
 
     floor_exp = total_exp_for_level(eff_lv)
     if eff_lv >= max_lv:

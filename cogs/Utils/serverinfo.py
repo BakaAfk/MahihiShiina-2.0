@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import disnake
 from disnake.ext import commands
@@ -27,10 +27,12 @@ class ServerInfo(commands.Cog):
         offline = sum(1 for m in humans if m.status == disnake.Status.offline)
 
         created_ts = int(guild.created_at.timestamp())
-        age_days = max(0, (datetime.now(timezone.utc) - guild.created_at).days)
+        age_days = max(0, (datetime.now(UTC) - guild.created_at).days)
         owner_text = guild.owner.mention if guild.owner else "Không xác định"
 
-        staff_roles = [r for r in reversed(guild.roles) if not r.is_default() and not r.managed][:2]
+        staff_roles = [
+            r for r in reversed(guild.roles) if not r.is_default() and not r.managed
+        ][:2]
 
         embed = make_embed(
             title=f"Thông tin Server — {guild.name}",
@@ -84,15 +86,23 @@ class ServerInfo(commands.Cog):
         if staff_roles:
             staff_lines = []
             for role in staff_roles:
-                members_str = ", ".join(m.display_name for m in role.members[:8]) or "Chưa có"
+                members_str = (
+                    ", ".join(m.display_name for m in role.members[:8]) or "Chưa có"
+                )
                 if len(role.members) > 8:
                     members_str += f" (+{len(role.members) - 8})"
                 staff_lines.append(f"**{role.name}:** {members_str}")
-            embed.add_field(name="Ban quản trị", value=truncate("\n".join(staff_lines), 1024), inline=False)
+            embed.add_field(
+                name="Ban quản trị",
+                value=truncate("\n".join(staff_lines), 1024),
+                inline=False,
+            )
 
         if bots:
             bots_preview = truncate(", ".join(b.mention for b in bots), 500)
-            embed.add_field(name=f"Danh sách Bot ({len(bots)})", value=bots_preview, inline=False)
+            embed.add_field(
+                name=f"Danh sách Bot ({len(bots)})", value=bots_preview, inline=False
+            )
 
         view = None
         dashboard_url = getattr(config, "DASHBOARD_PUBLIC_URL", "")
@@ -111,11 +121,15 @@ class ServerInfo(commands.Cog):
         else:
             await inter.response.send_message(embed=embed)
 
-    @commands.slash_command(name="serverinfo", description="Xem thông tin chi tiết của server")
+    @commands.slash_command(
+        name="serverinfo", description="Xem thông tin chi tiết của server"
+    )
     async def serverinfo(self, inter: disnake.ApplicationCommandInteraction):
         await self._run_serverinfo(inter)
 
-    @commands.slash_command(name="si", description="Alias của /serverinfo — Xem thông tin server")
+    @commands.slash_command(
+        name="si", description="Alias của /serverinfo — Xem thông tin server"
+    )
     async def si(self, inter: disnake.ApplicationCommandInteraction):
         await self._run_serverinfo(inter)
 

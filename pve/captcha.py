@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import random
 import statistics
+from dataclasses import dataclass
 
 from pve.data import get_game_data
 
@@ -48,9 +48,8 @@ def should_trigger_captcha(
             if stdev < float(interval_stdev_threshold):
                 return True, "low_jitter_macro"
 
-    if is_hunt and int(random_one_in) > 0:
-        if rng.randint(1, int(random_one_in)) == 1:
-            return True, "random_hunt_check"
+    if is_hunt and int(random_one_in) > 0 and rng.randint(1, int(random_one_in)) == 1:
+        return True, "random_hunt_check"
 
     return False, None
 

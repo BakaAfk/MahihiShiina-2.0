@@ -3,7 +3,14 @@ from disnake.ext import commands
 
 import config
 from utils.audit_logger import emit_log
-from utils.ui import Theme, is_same_log_channel, make_embed, send_error, truncate, try_send_dm_embed
+from utils.ui import (
+    Theme,
+    is_same_log_channel,
+    make_embed,
+    send_error,
+    truncate,
+    try_send_dm_embed,
+)
 
 
 class KickCommands(commands.Cog):
@@ -21,15 +28,20 @@ class KickCommands(commands.Cog):
         *,
         reason: str = commands.Param(description="Lý do kick"),
     ):
+        guild = inter.guild
+        if guild is None:
+            await send_error(inter, "Lệnh chỉ hoạt động trong server.")
+            return
+
         dm_embed = make_embed(
-            title=f"Bạn đã bị kick khỏi {inter.guild.name}",
+            title=f"Bạn đã bị kick khỏi {guild.name}",
             description=f"**Lý do:** {reason}",
             color=Theme.WARNING,
-            thumbnail=inter.guild.icon.url if inter.guild.icon else None,
+            thumbnail=guild.icon.url if guild.icon else None,
         )
         dm_sent = await try_send_dm_embed(user, dm_embed)
 
-        await inter.guild.kick(user, reason=reason)
+        await guild.kick(user, reason=reason)
 
         embed = make_embed(
             title="Đã Kick Thành Viên",
@@ -40,7 +52,11 @@ class KickCommands(commands.Cog):
             requester=inter.author,
         )
         embed.add_field(name="Moderator", value=inter.author.mention, inline=True)
-        embed.add_field(name="Thông báo DM", value="Đã gửi" if dm_sent else "Không gửi được", inline=True)
+        embed.add_field(
+            name="Thông báo DM",
+            value="Đã gửi" if dm_sent else "Không gửi được",
+            inline=True,
+        )
         embed.add_field(name="Lý do", value=truncate(reason, 1000), inline=False)
 
         await inter.response.send_message(embed=embed)
@@ -48,7 +64,7 @@ class KickCommands(commands.Cog):
         same_ch = is_same_log_channel(inter, config.LOG_CHANNEL_ID)
         await emit_log(
             self.bot,
-            guild_id=inter.guild.id,
+            guild_id=guild.id,
             category="moderation",
             action="kick",
             level="warn",
@@ -66,7 +82,11 @@ class KickCommands(commands.Cog):
     @kick.error
     async def kick_error(self, inter: disnake.ApplicationCommandInteraction, error):
         if isinstance(error, commands.MissingPermissions):
-            await send_error(inter, "Bạn cần quyền `Kick Members` để sử dụng lệnh này.", title="Thiếu quyền hạn")
+            await send_error(
+                inter,
+                "Bạn cần quyền `Kick Members` để sử dụng lệnh này.",
+                title="Thiếu quyền hạn",
+            )
         else:
             await send_error(inter, f"Không thể kick thành viên: `{error}`")
 

@@ -1,0 +1,34 @@
+# Install locally with:
+#   pip install pre-commit
+#   pre-commit install
+#
+# Runs automatically before every `git commit` to preserve code cleanliness.
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-merge-conflict
+      - id: check-yaml
+      - id: check-json
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+      - id: detect-private-key
+      - id: check-added-large-files
+        args: [--maxkb=1024]
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.8
+    hooks:
+      - id: ruff
+      - id: ruff-format
+
+  - repo: local
+    hooks:
+      - id: shiina-quality-gate
+        name: MahihiShiina Clean-Code Gate (ruff + ty + hygiene)
+        entry: python scripts/check_quality.py --staged
+        language: system
+        pass_filenames: false
+        always_run: true

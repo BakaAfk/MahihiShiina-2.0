@@ -15,11 +15,15 @@ class Counts(commands.Cog):
     def _load_counts(self) -> dict[str, int]:
         return load_truong_counts(config.TRUONG_COUNTER_FILE)
 
-    @commands.slash_command(description="Xem số lần yêu trường của bạn hoặc thành viên khác")
+    @commands.slash_command(
+        description="Xem số lần yêu trường của bạn hoặc thành viên khác"
+    )
     async def count(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        user: disnake.Member = commands.Param(default=None, description="Thành viên muốn kiểm tra (tùy chọn)"),
+        user: disnake.Member = commands.Param(
+            default=None, description="Thành viên muốn kiểm tra (tùy chọn)"
+        ),
     ):
         try:
             target = user or inter.author
@@ -28,7 +32,10 @@ class Counts(commands.Cog):
             count_value = count_dict.get(user_id, 0)
 
             ranked = sorted(count_dict.items(), key=lambda x: x[1], reverse=True)
-            rank_pos = next((idx for idx, (uid, _) in enumerate(ranked, start=1) if uid == user_id), None)
+            rank_pos = next(
+                (idx for idx, (uid, _) in enumerate(ranked, start=1) if uid == user_id),
+                None,
+            )
             top_value = ranked[0][1] if ranked else 0
             ratio = (count_value / top_value * 100) if top_value > 0 else 0.0
 
@@ -39,7 +46,9 @@ class Counts(commands.Cog):
                 thumbnail=target.display_avatar.url,
                 requester=inter.author,
             )
-            embed.add_field(name="Số lần", value=f"**{count_value:,}** lần", inline=True)
+            embed.add_field(
+                name="Số lần", value=f"**{count_value:,}** lần", inline=True
+            )
             embed.add_field(
                 name="Hạng hiện tại",
                 value=rank_label(rank_pos) if rank_pos else "Chưa xếp hạng",

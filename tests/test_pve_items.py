@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from collections import Counter
 import random
 import unittest
+from collections import Counter
+from typing import Any
 
 from pve.data import get_game_data
 from pve.forge import (
@@ -23,8 +24,22 @@ class TestPveItemsAndForge(unittest.TestCase):
     def test_deterministic_item_generation_and_affix_pools(self):
         """SPEC §12.3: Seed cố định -> xác định; affix không trùng, đúng pool ô, đúng khoảng; set/unique chuẩn."""
         gd = get_game_data()
-        it1 = generate_item(35, "cam", random.Random(12345), slot="weapon", school_id="kiem_tu", item_id="fixed1")
-        it2 = generate_item(35, "cam", random.Random(12345), slot="weapon", school_id="kiem_tu", item_id="fixed1")
+        it1 = generate_item(
+            35,
+            "cam",
+            random.Random(12345),
+            slot="weapon",
+            school_id="kiem_tu",
+            item_id="fixed1",
+        )
+        it2 = generate_item(
+            35,
+            "cam",
+            random.Random(12345),
+            slot="weapon",
+            school_id="kiem_tu",
+            item_id="fixed1",
+        )
         self.assertEqual(it1, it2)
 
         rng = random.Random(2026)
@@ -35,7 +50,9 @@ class TestPveItemsAndForge(unittest.TestCase):
                 affixes = item["affixes"]
                 self.assertEqual(len(affixes), gd.rarities[rarity]["affix_count"])
                 aff_ids = [a["id"] for a in affixes]
-                self.assertEqual(len(aff_ids), len(set(aff_ids)), "Affix không được trùng loại")
+                self.assertEqual(
+                    len(aff_ids), len(set(aff_ids)), "Affix không được trùng loại"
+                )
                 for a in affixes:
                     self.assertIn(a["id"], valid_pool)
                     lo, hi = gd.affixes[a["id"]]["ranges"][rarity]
@@ -85,14 +102,23 @@ class TestPveItemsAndForge(unittest.TestCase):
         expected = gd.drop_tables["tables"]["sub_boss"]
         for rid, exp_pct in expected.items():
             obs_pct = (counts[rid] / n) * 100.0
-            self.assertAlmostEqual(obs_pct, exp_pct, delta=1.0, msg=f"Phẩm {rid} lệch quá ±1%")
+            self.assertAlmostEqual(
+                obs_pct, exp_pct, delta=1.0, msg=f"Phẩm {rid} lệch quá ±1%"
+            )
 
         # Kiểm tra bảo hiểm Cam kích hoạt đúng khi cam_pity đạt 80
-        r79, p79, trig79 = roll_rarity("ZoneTest" if False else "sub_boss", random.Random(1), cam_pity=79, count_pity=True)
+        r79, p79, trig79 = roll_rarity(
+            "ZoneTest" if False else "sub_boss",
+            random.Random(1),
+            cam_pity=79,
+            count_pity=True,
+        )
         self.assertFalse(trig79)
         if r79 not in ("cam", "do"):
             self.assertEqual(p79, 80)
-        r80, p80, trig80 = roll_rarity("sub_boss", random.Random(1), cam_pity=80, count_pity=True)
+        r80, p80, trig80 = roll_rarity(
+            "sub_boss", random.Random(1), cam_pity=80, count_pity=True
+        )
         self.assertTrue(trig80)
         self.assertEqual(r80, "cam")
         self.assertEqual(p80, 0)
@@ -111,7 +137,7 @@ class TestPveItemsAndForge(unittest.TestCase):
         trials = 3_000
         total_sc = 0
         for _ in range(trials):
-            it = {
+            it: dict[str, Any] = {
                 "id": "sim",
                 "slot": "weapon",
                 "base_type": "truong_kiem",
@@ -170,7 +196,9 @@ class TestPveItemsAndForge(unittest.TestCase):
         self.assertEqual(drop_out.new_level, 11)
 
         # Kế Thừa, Tẩy Luyện, Luyện Hóa, Hoán Hình
-        dst_item = generate_item(50, "cam", random.Random(3), slot="weapon", base_type="dai_dao")
+        dst_item = generate_item(
+            50, "cam", random.Random(3), slot="weapon", base_type="dai_dao"
+        )
         tr_dst, tr_sc, tr_dust, src_dust = execute_transfer(plus12, dst_item)
         self.assertEqual(tr_dst["enhance"], 12)
         self.assertGreater(tr_sc, 0)

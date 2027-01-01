@@ -1,8 +1,8 @@
 import asyncio
 import os
-from pathlib import Path
 import shutil
 import tempfile
+from pathlib import Path
 
 import disnake
 from disnake import FFmpegPCMAudio
@@ -44,7 +44,9 @@ class TTSs(commands.Cog):
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        self.queues: dict[int, asyncio.Queue[tuple[disnake.VoiceChannel, str]]] = {}
+        self.queues: dict[
+            int, asyncio.Queue[tuple[disnake.VoiceChannel | disnake.StageChannel, str]]
+        ] = {}
         self.workers: dict[int, asyncio.Task] = {}
 
     def cog_unload(self):
@@ -52,9 +54,10 @@ class TTSs(commands.Cog):
             task.cancel()
 
     def _generate_tts_file(self, text: str, language: str) -> str:
-        tmp = tempfile.NamedTemporaryFile(prefix="tts_", suffix=".mp3", delete=False)
-        tmp_path = tmp.name
-        tmp.close()
+        with tempfile.NamedTemporaryFile(
+            prefix="tts_", suffix=".mp3", delete=False
+        ) as tmp:
+            tmp_path = tmp.name
         try:
             tts = gTTS(text=text, lang=language)
             tts.save(tmp_path)
@@ -63,7 +66,9 @@ class TTSs(commands.Cog):
             _safe_remove_file(tmp_path)
             raise
 
-    def _get_queue(self, guild_id: int) -> asyncio.Queue[tuple[disnake.VoiceChannel, str]]:
+    def _get_queue(
+        self, guild_id: int
+    ) -> asyncio.Queue[tuple[disnake.VoiceChannel | disnake.StageChannel, str]]:
         queue = self.queues.get(guild_id)
         if queue is None:
             queue = asyncio.Queue()
@@ -84,20 +89,27 @@ class TTSs(commands.Cog):
                 channel, file_path = await queue.get()
                 try:
                     voice_client = guild.voice_client
-                    if voice_client is None or not voice_client.is_connected():
-                        voice_client = await asyncio.wait_for(channel.connect(), timeout=15.0)
+                    if (
+                        not isinstance(voice_client, disnake.VoiceClient)
+                        or not voice_client.is_connected()
+                    ):
+                        voice_client = await asyncio.wait_for(
+                            channel.connect(), timeout=15.0
+                        )
                     elif voice_client.channel.id != channel.id:
                         await voice_client.move_to(channel)
 
                     finished = asyncio.Event()
 
-                    def _after_play(error):
+                    def _after_play(error, event: asyncio.Event = finished):
                         if error:
                             print(f"[TTS] Lỗi phát audio: {error}")
-                        loop.call_soon_threadsafe(finished.set)
+                        loop.call_soon_threadsafe(event.set)
 
                     voice_client.play(
-                        FFmpegPCMAudio(file_path, executable=_resolve_ffmpeg_executable()),
+                        FFmpegPCMAudio(
+                            file_path, executable=_resolve_ffmpeg_executable()
+                        ),
                         after=_after_play,
                     )
                     await finished.wait()
@@ -119,9 +131,16 @@ class TTSs(commands.Cog):
         channel: disnake.VoiceChannel | None,
         language: str,
     ):
-        if not channel:
-            if inter.author.voice and inter.author.voice.channel:
-                channel = inter.author.voice.channel
+        guild = inter.guild
+        if guild is None:
+            await send_error(inter, "Lệnh chỉ hoạt động trong server.")
+            return
+
+        target_channel: disnake.VoiceChannel | disnake.StageChannel | None = channel
+        if target_channel is None:
+            voice_state = getattr(inter.author, "voice", None)
+            if voice_state and voice_state.channel:
+                target_channel = voice_state.channel
             else:
                 await send_error(
                     inter,
@@ -144,9 +163,9 @@ class TTSs(commands.Cog):
             )
             return
 
-        queue = self._get_queue(inter.guild.id)
-        await queue.put((channel, file_path))
-        self._ensure_worker(inter.guild)
+        queue = self._get_queue(guild.id)
+        await queue.put((target_channel, file_path))
+        self._ensure_worker(guild)
 
         position = queue.qsize()
         is_queued = position > 1
@@ -156,7 +175,7 @@ class TTSs(commands.Cog):
             color=Theme.VOICE,
             requester=inter.author,
         )
-        embed.add_field(name="Kênh Voice", value=channel.mention, inline=True)
+        embed.add_field(name="Kênh Voice", value=target_channel.mention, inline=True)
         embed.add_field(name="Ngôn ngữ", value=f"`{language}`", inline=True)
         embed.add_field(
             name="Trạng thái",
@@ -165,7 +184,9 @@ class TTSs(commands.Cog):
         )
         await inter.edit_original_message(embed=embed)
 
-    @commands.slash_command(name="tts", description="Chuyển văn bản thành giọng nói trong kênh Voice")
+    @commands.slash_command(
+        name="tts", description="Chuyển văn bản thành giọng nói trong kênh Voice"
+    )
     async def tts(
         self,
         inter: disnake.ApplicationCommandInteraction,

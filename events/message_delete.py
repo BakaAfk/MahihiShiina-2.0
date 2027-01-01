@@ -19,7 +19,9 @@ class DeleteChecker(commands.Cog):
         if getattr(message.flags, "is_voice_message", False):
             parts.append("(Tin nhắn thoại / Voice message)")
         if message.stickers:
-            parts.append("(Stickers: " + ", ".join(s.name for s in message.stickers) + ")")
+            parts.append(
+                "(Stickers: " + ", ".join(s.name for s in message.stickers) + ")"
+            )
         if message.embeds and not message.content:
             parts.append(f"({len(message.embeds)} embed)")
         return "\n".join(parts) or "(Không có nội dung)"
@@ -28,7 +30,9 @@ class DeleteChecker(commands.Cog):
     async def on_message_delete(self, message: disnake.Message):
         if message.author.bot or message.guild is None:
             return
-        if config.is_log_exempt_channel(message.channel.id) or config.is_log_exempt_user(message.author.id):
+        if config.is_log_exempt_channel(
+            message.channel.id
+        ) or config.is_log_exempt_user(message.author.id):
             return
 
         found_message = None
@@ -52,9 +56,17 @@ class DeleteChecker(commands.Cog):
         )
         embed.add_field(name="Nội dung", value=truncate(content, 1024), inline=False)
         embed.add_field(name="Người gửi", value=message.author.mention, inline=True)
-        embed.add_field(name="Kênh", value=message.channel.mention, inline=True)
+        embed.add_field(
+            name="Kênh",
+            value=getattr(message.channel, "mention", f"<#{message.channel.id}>"),
+            inline=True,
+        )
         if found_message:
-            embed.add_field(name="Vị trí gần nhất", value=f"[Jump to message]({found_message.jump_url})", inline=True)
+            embed.add_field(
+                name="Vị trí gần nhất",
+                value=f"[Jump to message]({found_message.jump_url})",
+                inline=True,
+            )
 
         await emit_log(
             self.bot,
@@ -65,7 +77,10 @@ class DeleteChecker(commands.Cog):
             actor=message.author,
             channel=message.channel,
             title="Tin nhắn bị xóa",
-            summary=truncate(f"{message.author.display_name} xóa tin nhắn tại #{getattr(message.channel, 'name', message.channel.id)}: {content}", 1500),
+            summary=truncate(
+                f"{message.author.display_name} xóa tin nhắn tại #{getattr(message.channel, 'name', message.channel.id)}: {content}",
+                1500,
+            ),
             details={
                 "message_id": str(message.id),
                 "content": truncate(content, 1800),

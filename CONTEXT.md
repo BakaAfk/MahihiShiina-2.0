@@ -24,10 +24,18 @@ bot sech ver 2.0/
 ├── .env                         # Biến môi trường bí mật (gitignored — xem .env.example)
 ├── .env.example                 # Mẫu biến môi trường hỗ trợ
 ├── README.md                    # Giới thiệu, cài đặt nhanh & hướng dẫn deploy
+├── AGENTS.md                    # Quy ước bắt buộc cho collaborator & AI coding agents
+├── CONTRIBUTING.md              # Quy tắc đóng góp, chuẩn code sạch & duyệt PR
 ├── CONTEXT.md                   # (File này) Ngữ cảnh dự án, quy ước & ràng buộc vận hành
 ├── ARCHITECTURE.md              # Kiến trúc hệ thống, API routes, DB & bảo mật
 ├── CHANGELOG.md                 # Lịch sử thay đổi theo mốc thời gian / git history
 ├── TODO.md                      # Danh sách việc cần làm, ý tưởng & nợ kỹ thuật
+├── pyproject.toml               # Cấu hình chuẩn Ruff (format/lint) & ty (type check)
+├── .prettierrc.json             # Cấu hình Prettier cho frontend maimai & sim_v22.mjs
+├── .editorconfig                # Quy ước encoding/indent thống nhất cho mọi IDE
+├── .pre-commit-config.yaml      # Git hook kiểm tra tự động trước khi commit
+├── scripts/
+│   └── check_quality.py         # Cổng kiểm tra chất lượng mã sạch (local & CI)
 │
 ├── cogs/                        # Slash commands nhóm theo chức năng (tự load qua setup(bot))
 │   ├── AFK/                     # /afk, /afklist, /removeafk (/unafk)
@@ -129,7 +137,9 @@ Khi sửa đổi hoặc thêm tính năng, **phải giữ vững các nguyên t�
 5. **Dữ liệu runtime không commit lên Git**:
    - `data/`, `KarutaRecord/`, `server_config.json`, `cogs/AFK/afks.json`, `events/wispbyte_reminder.json`, `cogs/**/chuitruong.txt` đều nằm trong `.gitignore` để thao tác `git pull` / deploy từ GitHub không ghi đè dữ liệu đang chạy trên Wispbyte.
 6. **Đồng bộ UI Discord**:
-   - Sử dụng `utils/ui.py` (`Theme`, `make_embed`, `success_embed`, `warning_embed`, `send_error`) cho mọi slash command mới để giữ phong cách embed thống nhất, sạch, không lạm dụng emoji.
+   - Sử dụng `utils/ui.py` (`Theme`, `make_embed`, `success_embed`, `warning_embed`, `send_error`, `UserLike`, `InteractionLike`) cho mọi slash command mới để giữ phong cách embed thống nhất, sạch, không lạm dụng emoji và không dùng `disnake.Embed.Empty`.
+7. **Bảo toàn chuẩn mã sạch (Clean-Code Gate)**:
+   - Mọi PR phải vượt qua `python scripts/check_quality.py --base origin/main` (Ruff format, Ruff lint theo `pyproject.toml`, `ty` type check, hygiene và Prettier). Không thêm `# type: ignore` hoặc `# noqa` trần; xem chi tiết tại `CONTRIBUTING.md` và `AGENTS.md`.
 
 ---
 

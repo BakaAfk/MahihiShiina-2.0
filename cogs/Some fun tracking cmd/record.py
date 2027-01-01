@@ -8,7 +8,6 @@ import config
 from utils.data_files import load_json_file
 from utils.ui import Theme, info_embed, make_embed, send_error
 
-
 CATEGORY_DISPLAY: dict[str, str] = {
     "fastest_grab": "Fastest Grab",
     "slowest_grab": "Slowest Grab",
@@ -29,10 +28,16 @@ class Records(commands.Cog):
         if category in ("fastest_grab", "slowest_grab"):
             return f"**`{value}s`**"
         if category == "burn_highest":
-            return f"**`{value:,}`** gold/bits" if isinstance(value, (int, float)) else f"**`{value}`**"
+            return (
+                f"**`{value:,}`** gold/bits"
+                if isinstance(value, (int, float))
+                else f"**`{value}`**"
+            )
         return f"**`{value}`**"
 
-    def _add_record_fields(self, embed: disnake.Embed, records: list[dict], *, include_user: bool) -> int:
+    def _add_record_fields(
+        self, embed: disnake.Embed, records: list[dict], *, include_user: bool
+    ) -> int:
         added = 0
         for rec in records:
             if not isinstance(rec, dict):
@@ -54,7 +59,14 @@ class Records(commands.Cog):
         return added
 
     def _get_user_record_entry(self, records: list[dict], userid: int) -> dict | None:
-        return next((item for item in records if isinstance(item, dict) and item.get("userid") == userid), None)
+        return next(
+            (
+                item
+                for item in records
+                if isinstance(item, dict) and item.get("userid") == userid
+            ),
+            None,
+        )
 
     async def _run_record(
         self,
@@ -64,10 +76,15 @@ class Records(commands.Cog):
     ):
         try:
             if scope == "server":
-                records = await asyncio.to_thread(self._load_json, self.server_record_path, [])
+                records = await asyncio.to_thread(
+                    self._load_json, self.server_record_path, []
+                )
                 if not isinstance(records, list) or not records:
                     await inter.response.send_message(
-                        embed=info_embed("Karuta Server Records", "Chưa có dữ liệu kỷ lục nào của server.")
+                        embed=info_embed(
+                            "Karuta Server Records",
+                            "Chưa có dữ liệu kỷ lục nào của server.",
+                        )
                     )
                     return
 
@@ -75,7 +92,9 @@ class Records(commands.Cog):
                     title="Karuta Server Records",
                     description="Các kỷ lục nổi bật nhất từng được ghi nhận trong server.",
                     color=Theme.GOLD,
-                    thumbnail=inter.guild.icon.url if inter.guild and inter.guild.icon else None,
+                    thumbnail=inter.guild.icon.url
+                    if inter.guild and inter.guild.icon
+                    else None,
                     requester=inter.author,
                 )
                 added = self._add_record_fields(embed, records, include_user=True)
@@ -84,7 +103,9 @@ class Records(commands.Cog):
                 await inter.response.send_message(embed=embed)
                 return
 
-            records = await asyncio.to_thread(self._load_json, self.user_record_path, [])
+            records = await asyncio.to_thread(
+                self._load_json, self.user_record_path, []
+            )
             if not isinstance(records, list):
                 records = []
             selected_user = target or inter.author
@@ -107,7 +128,9 @@ class Records(commands.Cog):
                 thumbnail=selected_user.display_avatar.url,
                 requester=inter.author,
             )
-            self._add_record_fields(embed, user_entry.get("record", []), include_user=False)
+            self._add_record_fields(
+                embed, user_entry.get("record", []), include_user=False
+            )
             await inter.response.send_message(embed=embed)
 
         except Exception as exc:
@@ -117,8 +140,12 @@ class Records(commands.Cog):
     async def record(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        scope: str = commands.Param(choices=["server", "user"], description="Chọn loại kỷ lục muốn xem"),
-        target: disnake.User = commands.Param(default=None, description="Người dùng muốn xem kỷ lục (tùy chọn)"),
+        scope: str = commands.Param(
+            choices=["server", "user"], description="Chọn loại kỷ lục muốn xem"
+        ),
+        target: disnake.User = commands.Param(
+            default=None, description="Người dùng muốn xem kỷ lục (tùy chọn)"
+        ),
     ):
         await self._run_record(inter, scope, target)
 

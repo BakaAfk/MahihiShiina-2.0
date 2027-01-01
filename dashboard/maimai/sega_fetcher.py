@@ -54,6 +54,7 @@ def parse_play_date_jst_to_ts(play_date: str) -> float | None:
             continue
     return None
 
+
 SERVER_CONFIG = {
     "intl": {
         "site_id": "maimaidxex",
@@ -128,11 +129,15 @@ def _extract_profile(html: str) -> dict[str, Any]:
     rating_el = soup.select_one(".rating_block")
     player_name = name_el.get_text(strip=True) if name_el else ""
     rating_txt = rating_el.get_text(strip=True) if rating_el else ""
-    rating_num = int(re.sub(r"\D", "", rating_txt)) if re.search(r"\d", rating_txt) else None
+    rating_num = (
+        int(re.sub(r"\D", "", rating_txt)) if re.search(r"\d", rating_txt) else None
+    )
 
     dan_rank = None
     for img in soup.select("img[src*='course_rank']"):
-        m = re.search(r"course_rank_(\d+)", img.get("src", ""))
+        raw_src = img.get("src")
+        src_str = raw_src if isinstance(raw_src, str) else ""
+        m = re.search(r"course_rank_(\d+)", src_str)
         if m:
             dan_rank = int(m.group(1))
             break
@@ -166,7 +171,12 @@ def _detect_difficulty(block: Any, fallback_diff: str | None = None) -> str:
             pass
     cls = " ".join(block.get("class") or []).lower()
     for token, dname in DIFF_CLASS_PATTERNS:
-        if f"_{token}_" in cls or f"diff_{token}" in cls or f"music_{token}" in cls or f"playlog_{token}" in cls:
+        if (
+            f"_{token}_" in cls
+            or f"diff_{token}" in cls
+            or f"music_{token}" in cls
+            or f"playlog_{token}" in cls
+        ):
             return dname
     for img in block.find_all("img"):
         src = (img.get("src") or "").lower()
@@ -200,7 +210,9 @@ def _detect_fc_fs(block: Any) -> tuple[str | None, str | None]:
     return fc, fs
 
 
-def parse_score_blocks(html: str, fallback_diff: str | None = None) -> list[dict[str, Any]]:
+def parse_score_blocks(
+    html: str, fallback_diff: str | None = None
+) -> list[dict[str, Any]]:
     """Parse maimai DX NET score blocks from /home/ratingTargetMusic/ or /record/musicGenre/search/."""
     soup = BeautifulSoup(html, "html.parser")
     results: list[dict[str, Any]] = []
@@ -234,23 +246,30 @@ def parse_score_blocks(html: str, fallback_diff: str | None = None) -> list[dict
             continue
 
         chart_type = _detect_chart_type(block)
-        if block.parent and not block.select_one("img[src*='music_dx'], img[src*='music_standard']"):
-            parent_img = block.parent.select_one("img[src*='music_dx'], img[src*='music_standard']")
+        if block.parent and not block.select_one(
+            "img[src*='music_dx'], img[src*='music_standard']"
+        ):
+            parent_img = block.parent.select_one(
+                "img[src*='music_dx'], img[src*='music_standard']"
+            )
             if parent_img:
-                src = (parent_img.get("src") or "").lower()
+                raw_src = parent_img.get("src")
+                src = (raw_src if isinstance(raw_src, str) else "").lower()
                 chart_type = "dx" if "music_dx" in src else "std"
 
         diff = _detect_difficulty(block, fallback_diff=fallback_diff)
         fc, fs = _detect_fc_fs(block)
 
-        results.append({
-            "title": title,
-            "type": chart_type,
-            "difficulty": diff,
-            "achievementRate": ach_pct,
-            "fc": fc,
-            "fs": fs,
-        })
+        results.append(
+            {
+                "title": title,
+                "type": chart_type,
+                "difficulty": diff,
+                "achievementRate": ach_pct,
+                "fc": fc,
+                "fs": fs,
+            }
+        )
 
     return results
 
@@ -273,7 +292,9 @@ def parse_recent_playlog(html: str) -> list[dict[str, Any]]:
         title = title_el.get_text(" ", strip=True)
         # Often .basic_block has trailing/leading text; extract direct text or clean
         # In maimai DX NET, the song title is inside div.basic_block.p_5.f_13.break
-        exact_title_el = block.select_one("div.basic_block.break, div.m_5.p_5.t_l.f_13.break, .basic_block.f_13")
+        exact_title_el = block.select_one(
+            "div.basic_block.break, div.m_5.p_5.t_l.f_13.break, .basic_block.f_13"
+        )
         if exact_title_el:
             # Strip child spans like playlog level if any
             clone = BeautifulSoup(str(exact_title_el), "html.parser")
@@ -314,25 +335,31 @@ def parse_recent_playlog(html: str) -> list[dict[str, Any]]:
         diff = _detect_difficulty(block)
         fc, fs = _detect_fc_fs(block)
 
-        results.append({
-            "title": title,
-            "type": chart_type,
-            "difficulty": diff,
-            "achievementRate": ach_pct,
-            "dxScore": dx_score,
-            "dxScoreMax": dx_score_max,
-            "playDate": play_date,
-            "playTimestamp": parse_play_date_jst_to_ts(play_date),
-            "fc": fc,
-            "fs": fs,
-        })
+        results.append(
+            {
+                "title": title,
+                "type": chart_type,
+                "difficulty": diff,
+                "achievementRate": ach_pct,
+                "dxScore": dx_score,
+                "dxScoreMax": dx_score_max,
+                "playDate": play_date,
+                "playTimestamp": parse_play_date_jst_to_ts(play_date),
+                "fc": fc,
+                "fs": fs,
+            }
+        )
 
     return results
 
 
-def _select_aime_if_needed(client: httpx.Client, resp: httpx.Response, base_url: str, aime_idx: int) -> httpx.Response:
+def _select_aime_if_needed(
+    client: httpx.Client, resp: httpx.Response, base_url: str, aime_idx: int
+) -> httpx.Response:
     if "aimeList" in str(resp.url) or "aimeList/submit" in resp.text:
-        return client.get(f"{base_url}/aimeList/submit/?idx={aime_idx}", follow_redirects=True)
+        return client.get(
+            f"{base_url}/aimeList/submit/?idx={aime_idx}", follow_redirects=True
+        )
     return resp
 
 
@@ -385,7 +412,7 @@ def fetch_sega_smart(
     raw_cookie: str = "",
     session_id: str = "",
     cache_key: str = "",
-    sync_mode: str = "auto",         # auto | incremental | full | cache_only
+    sync_mode: str = "auto",  # auto | incremental | full | cache_only
     fetch_all_history: bool = True,
 ) -> dict[str, Any]:
     """
@@ -410,7 +437,9 @@ def fetch_sega_smart(
         }
 
     if server not in SERVER_CONFIG:
-        raise SegaFetchError(f"Server không hỗ trợ: {server}. Chỉ hỗ trợ 'intl' hoặc 'jp'.")
+        raise SegaFetchError(
+            f"Server không hỗ trợ: {server}. Chỉ hỗ trợ 'intl' hoặc 'jp'."
+        )
 
     cfg = SERVER_CONFIG[server]
     base_url = cfg["base_url"]
@@ -427,7 +456,9 @@ def fetch_sega_smart(
     if auth_mode == "session":
         sess = get_session(session_id)
         if not sess:
-            raise SegaFetchError("Phiên đăng nhập SEGA trong RAM đã hết hạn (30 phút). Vui lòng đăng nhập lại.")
+            raise SegaFetchError(
+                "Phiên đăng nhập SEGA trong RAM đã hết hạn (30 phút). Vui lòng đăng nhập lại."
+            )
         server = sess["server"]
         cfg = SERVER_CONFIG[server]
         base_url = cfg["base_url"]
@@ -441,7 +472,9 @@ def fetch_sega_smart(
         if user_id.strip():
             init_cookies["userId"] = user_id.strip()
         if not init_cookies:
-            raise SegaFetchError("Vui lòng nhập ít nhất cookie `clal` hoặc `userId` (hoặc chuỗi Cookie).")
+            raise SegaFetchError(
+                "Vui lòng nhập ít nhất cookie `clal` hoặc `userId` (hoặc chuỗi Cookie)."
+            )
     elif auth_mode == "credentials":
         if not sega_id.strip() or not password:
             raise SegaFetchError("Vui lòng nhập đầy đủ SEGA ID và mật khẩu.")
@@ -456,34 +489,55 @@ def fetch_sega_smart(
             follow_redirects=True,
         ) as client:
             if auth_mode == "credentials":
-                _login_client_with_credentials(client, sega_id, password, server, aime_idx)
+                _login_client_with_credentials(
+                    client, sega_id, password, server, aime_idx
+                )
 
             # 1. Verify /home/ & extract profile
             home_resp = client.get(f"{base_url}/home/")
             err = _detect_captcha_or_login_block(home_resp.text, str(home_resp.url))
             if err:
                 raise SegaFetchError(err)
-            if "login" in str(home_resp.url).lower() or "error" in str(home_resp.url).lower():
+            if (
+                "login" in str(home_resp.url).lower()
+                or "error" in str(home_resp.url).lower()
+            ):
                 raise SegaFetchError(
                     "Phiên đăng nhập maimai DX NET không hợp lệ hoặc đã hết hạn. Vui lòng kiểm tra lại tài khoản/cookie."
                 )
 
             profile = _extract_profile(home_resp.text)
             if not derived_key:
-                ident = profile.get("playerName") or init_cookies.get("userId") or "default"
+                ident = (
+                    profile.get("playerName") or init_cookies.get("userId") or "default"
+                )
                 derived_key = make_cache_key(server, f"player:{ident}")
 
             existing_cache = load_cache(derived_key)
-            has_full_cached = bool(existing_cache and existing_cache.get("fetchedFullHistory") and existing_cache.get("allRecords"))
-            watermark_sig = existing_cache.get("latestPlaySignature") if existing_cache else None
-            watermark_date = existing_cache.get("latestPlayDate") if existing_cache else None
-            old_recent = (existing_cache.get("recentRecords") or []) if existing_cache else []
+            has_full_cached = bool(
+                existing_cache
+                and existing_cache.get("fetchedFullHistory")
+                and existing_cache.get("allRecords")
+            )
+            watermark_sig = (
+                existing_cache.get("latestPlaySignature") if existing_cache else None
+            )
+            watermark_date = (
+                existing_cache.get("latestPlayDate") if existing_cache else None
+            )
+            old_recent = (
+                (existing_cache.get("recentRecords") or []) if existing_cache else []
+            )
 
             now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
             # 2. Fetch /record/ FIRST to check against cached watermark!
             rec_resp = client.get(f"{base_url}/record/")
-            recent_records = parse_recent_playlog(rec_resp.text) if rec_resp.status_code == 200 else []
+            recent_records = (
+                parse_recent_playlog(rec_resp.text)
+                if rec_resp.status_code == 200
+                else []
+            )
             new_plays, hit_watermark = extract_new_plays_until_watermark(
                 recent_records, watermark_sig, watermark_date
             )
@@ -518,18 +572,33 @@ def fetch_sega_smart(
             else:
                 rt_resp = client.get(f"{base_url}/home/ratingTargetMusic/")
                 b50_records = parse_score_blocks(rt_resp.text)
-                combined_recent = prepend_recent_history(new_plays, old_recent) if hit_watermark else recent_records
+                combined_recent = (
+                    prepend_recent_history(new_plays, old_recent)
+                    if hit_watermark
+                    else recent_records
+                )
 
                 if do_full:
                     all_records = []
                     for d in (0, 1, 2, 3, 4):
                         url = f"{base_url}/record/musicGenre/search/?genre=99&diff={d}"
                         r_diff = client.get(url)
-                        if r_diff.status_code == 200 and "login" not in str(r_diff.url).lower():
-                            all_records.extend(parse_score_blocks(r_diff.text, fallback_diff=DIFF_NAMES.get(d)))
+                        if (
+                            r_diff.status_code == 200
+                            and "login" not in str(r_diff.url).lower()
+                        ):
+                            all_records.extend(
+                                parse_score_blocks(
+                                    r_diff.text, fallback_diff=DIFF_NAMES.get(d)
+                                )
+                            )
                     all_records = merge_records(all_records, combined_recent)
                     all_records = merge_records(all_records, b50_records)
-                    sync_performed = "full_watermark_miss" if (has_full_cached and not hit_watermark) else "full"
+                    sync_performed = (
+                        "full_watermark_miss"
+                        if (has_full_cached and not hit_watermark)
+                        else "full"
+                    )
                     full_sync_at = now_iso
                     fetched_full = True
                 elif has_full_cached and existing_cache:
@@ -537,7 +606,11 @@ def fetch_sega_smart(
                     base_all = existing_cache.get("allRecords") or []
                     all_records = merge_records(base_all, new_plays)
                     all_records = merge_records(all_records, b50_records)
-                    sync_performed = "watermark_incremental" if hit_watermark else "incremental_partial"
+                    sync_performed = (
+                        "watermark_incremental"
+                        if hit_watermark
+                        else "incremental_partial"
+                    )
                     full_sync_at = existing_cache.get("fullSyncAt", now_iso)
                     fetched_full = True
                 else:
@@ -554,8 +627,16 @@ def fetch_sega_smart(
                     "(kiểm tra lại server INTL/JP hoặc thứ tự Aime Card)."
                 )
 
-            latest_sig = make_play_signature(combined_recent[0]) if combined_recent else (watermark_sig or "")
-            latest_date = (combined_recent[0].get("playDate") or "") if combined_recent else (watermark_date or "")
+            latest_sig = (
+                make_play_signature(combined_recent[0])
+                if combined_recent
+                else (watermark_sig or "")
+            )
+            latest_date = (
+                (combined_recent[0].get("playDate") or "")
+                if combined_recent
+                else (watermark_date or "")
+            )
 
             # Save sanitized score/profile cache to disk (NO credentials/cookies!)
             saved = save_cache(
@@ -576,7 +657,9 @@ def fetch_sega_smart(
 
             # Create/refresh in-memory session (RAM only) so user can check live scores quickly!
             active_cookies = _extract_client_cookies(client)
-            new_sid = create_session(server, active_cookies, derived_key, profile.get("playerName", ""))
+            new_sid = create_session(
+                server, active_cookies, derived_key, profile.get("playerName", "")
+            )
 
             return {
                 **saved,
@@ -590,7 +673,9 @@ def fetch_sega_smart(
     except SegaFetchError:
         raise
     except httpx.TimeoutException:
-        raise SegaFetchError("Kết nối tới máy chủ SEGA bị quá thời gian (timeout). Vui lòng thử lại.")
+        raise SegaFetchError(
+            "Kết nối tới máy chủ SEGA bị quá thời gian (timeout). Vui lòng thử lại."
+        )
     except httpx.HTTPError as e:
         raise SegaFetchError(f"Lỗi mạng khi kết nối tới SEGA: {e}")
 
@@ -644,7 +729,9 @@ def fetch_recent_plays_live(
                     "cacheKey": eff_cache_key,
                     "sessionId": None,
                 }
-        raise SegaFetchError("Người chơi chưa có phiên SEGA còn hạn (hãy kết nối SEGA hoặc dùng Cookie).")
+        raise SegaFetchError(
+            "Người chơi chưa có phiên SEGA còn hạn (hãy kết nối SEGA hoặc dùng Cookie)."
+        )
 
     cfg = SERVER_CONFIG.get(eff_server, SERVER_CONFIG["intl"])
     base_url = cfg["base_url"]
@@ -657,14 +744,18 @@ def fetch_recent_plays_live(
             follow_redirects=True,
         ) as client:
             if use_creds:
-                _login_client_with_credentials(client, sega_id, password, eff_server, aime_idx)
+                _login_client_with_credentials(
+                    client, sega_id, password, eff_server, aime_idx
+                )
 
             rec_resp = client.get(f"{base_url}/record/")
             err = _detect_captcha_or_login_block(rec_resp.text, str(rec_resp.url))
             if err:
                 raise SegaFetchError(err)
             if "login" in str(rec_resp.url).lower():
-                raise SegaFetchError("Phiên đăng nhập SEGA đã hết hạn. Vui lòng đăng nhập lại.")
+                raise SegaFetchError(
+                    "Phiên đăng nhập SEGA đã hết hạn. Vui lòng đăng nhập lại."
+                )
 
             recent_records = parse_recent_playlog(rec_resp.text)
             all_records = recent_records
@@ -680,18 +771,35 @@ def fetch_recent_plays_live(
                         cached.get("latestPlayDate"),
                     )
                     merged = merge_records(cached.get("allRecords") or [], new_plays)
-                    combined_recent = prepend_recent_history(new_plays, cached.get("recentRecords") or []) if hit_wm else recent_records
+                    combined_recent = (
+                        prepend_recent_history(
+                            new_plays, cached.get("recentRecords") or []
+                        )
+                        if hit_wm
+                        else recent_records
+                    )
                     cached["allRecords"] = merged
                     cached["recentRecords"] = combined_recent
                     if combined_recent:
-                        cached["latestPlaySignature"] = make_play_signature(combined_recent[0])
-                        cached["latestPlayDate"] = combined_recent[0].get("playDate", "")
-                    cached["recentSyncAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                        cached["latestPlaySignature"] = make_play_signature(
+                            combined_recent[0]
+                        )
+                        cached["latestPlayDate"] = combined_recent[0].get(
+                            "playDate", ""
+                        )
+                    cached["recentSyncAt"] = time.strftime(
+                        "%Y-%m-%dT%H:%M:%SZ", time.gmtime()
+                    )
                     save_cache(eff_cache_key, cached)
                     all_records = merged
                     recent_records = combined_recent
 
-            new_sid = create_session(eff_server, _extract_client_cookies(client), eff_cache_key, profile.get("playerName", ""))
+            new_sid = create_session(
+                eff_server,
+                _extract_client_cookies(client),
+                eff_cache_key,
+                profile.get("playerName", ""),
+            )
             return {
                 "live": True,
                 "server": eff_server,
@@ -708,15 +816,35 @@ def fetch_recent_plays_live(
 
 
 # Backward-compatible aliases
-def fetch_from_sega_credentials(sega_id: str, password: str, server: str = "intl", aime_idx: int = 0, fetch_all_history: bool = True) -> dict[str, Any]:
+def fetch_from_sega_credentials(
+    sega_id: str,
+    password: str,
+    server: str = "intl",
+    aime_idx: int = 0,
+    fetch_all_history: bool = True,
+) -> dict[str, Any]:
     return fetch_sega_smart(
-        auth_mode="credentials", server=server, sega_id=sega_id, password=password,
-        aime_idx=aime_idx, fetch_all_history=fetch_all_history,
+        auth_mode="credentials",
+        server=server,
+        sega_id=sega_id,
+        password=password,
+        aime_idx=aime_idx,
+        fetch_all_history=fetch_all_history,
     )
 
 
-def fetch_from_sega_cookies(clal: str = "", user_id: str = "", raw_cookie: str = "", server: str = "intl", fetch_all_history: bool = True) -> dict[str, Any]:
+def fetch_from_sega_cookies(
+    clal: str = "",
+    user_id: str = "",
+    raw_cookie: str = "",
+    server: str = "intl",
+    fetch_all_history: bool = True,
+) -> dict[str, Any]:
     return fetch_sega_smart(
-        auth_mode="cookie", server=server, clal=clal, user_id=user_id,
-        raw_cookie=raw_cookie, fetch_all_history=fetch_all_history,
+        auth_mode="cookie",
+        server=server,
+        clal=clal,
+        user_id=user_id,
+        raw_cookie=raw_cookie,
+        fetch_all_history=fetch_all_history,
     )

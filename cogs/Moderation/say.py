@@ -26,7 +26,9 @@ def parse_reply_target(raw: str | None) -> tuple[int | None, int | None]:
     m = _MSG_LINK_RE.match(text)
     if m:
         return int(m.group("channel_id")), int(m.group("message_id"))
-    raise ValueError("`reply_to` phải là ID tin nhắn (chỉ gồm số) hoặc link tin nhắn Discord hợp lệ.")
+    raise ValueError(
+        "`reply_to` phải là ID tin nhắn (chỉ gồm số) hoặc link tin nhắn Discord hợp lệ."
+    )
 
 
 def is_say_admin(author: disnake.abc.User | disnake.Member) -> bool:
@@ -36,7 +38,9 @@ def is_say_admin(author: disnake.abc.User | disnake.Member) -> bool:
     perms = getattr(author, "guild_permissions", None)
     if perms is not None and bool(getattr(perms, "administrator", False)):
         return True
-    admin_roles = {int(x) for x in (config.get_setting("ADMIN_ROLE_IDS", []) or []) if x}
+    admin_roles = {
+        int(x) for x in (config.get_setting("ADMIN_ROLE_IDS", []) or []) if x
+    }
     if admin_roles:
         member_roles = {int(r.id) for r in getattr(author, "roles", [])}
         if member_roles.intersection(admin_roles):
@@ -72,7 +76,9 @@ class SayCommands(commands.Cog):
             await send_error(inter, "Nội dung tin nhắn không được để trống.")
             return
         if len(content) > 2000:
-            await send_error(inter, "Nội dung tin nhắn vượt quá giới hạn **2000 ký tự** của Discord.")
+            await send_error(
+                inter, "Nội dung tin nhắn vượt quá giới hạn **2000 ký tự** của Discord."
+            )
             return
 
         try:
@@ -82,7 +88,11 @@ class SayCommands(commands.Cog):
             return
 
         target_channel = channel
-        if target_channel is None and link_ch_id is not None and inter.guild is not None:
+        if (
+            target_channel is None
+            and link_ch_id is not None
+            and inter.guild is not None
+        ):
             resolved = inter.guild.get_channel_or_thread(link_ch_id)
             if isinstance(resolved, (disnake.TextChannel, disnake.Thread)):
                 target_channel = resolved
@@ -90,20 +100,29 @@ class SayCommands(commands.Cog):
             target_channel = inter.channel
 
         if target_channel is None or not hasattr(target_channel, "send"):
-            await send_error(inter, "Không xác định được kênh văn bản hợp lệ để gửi tin nhắn.")
+            await send_error(
+                inter, "Không xác định được kênh văn bản hợp lệ để gửi tin nhắn."
+            )
             return
 
-        if link_ch_id is not None and int(getattr(target_channel, "id", 0)) != link_ch_id:
+        if (
+            link_ch_id is not None
+            and int(getattr(target_channel, "id", 0)) != link_ch_id
+        ):
             await send_error(
                 inter,
                 f"Link tin nhắn `reply_to` thuộc kênh <#{link_ch_id}>, không khớp với kênh đích <#{target_channel.id}>.",
             )
             return
 
-        if inter.guild is not None and getattr(target_channel, "guild", None) is not None:
-            if target_channel.guild.id != inter.guild.id:
-                await send_error(inter, "Kênh đích không thuộc server hiện tại.")
-                return
+        target_guild = getattr(target_channel, "guild", None)
+        if (
+            inter.guild is not None
+            and target_guild is not None
+            and target_guild.id != inter.guild.id
+        ):
+            await send_error(inter, "Kênh đích không thuộc server hiện tại.")
+            return
 
         await inter.response.defer(ephemeral=True)
 
@@ -119,7 +138,9 @@ class SayCommands(commands.Cog):
         allowed_mentions = (
             disnake.AllowedMentions.all()
             if allow_mentions
-            else disnake.AllowedMentions(everyone=False, roles=False, users=True, replied_user=True)
+            else disnake.AllowedMentions(
+                everyone=False, roles=False, users=True, replied_user=True
+            )
         )
 
         send_kwargs: dict = {
@@ -134,13 +155,19 @@ class SayCommands(commands.Cog):
         try:
             sent = await target_channel.send(**send_kwargs)
         except disnake.Forbidden:
-            await send_error(inter, f"Bot không có quyền gửi tin nhắn tại <#{target_channel.id}>.")
+            await send_error(
+                inter, f"Bot không có quyền gửi tin nhắn tại <#{target_channel.id}>."
+            )
             return
         except disnake.HTTPException as exc:
             await send_error(inter, f"Không thể gửi tin nhắn: `{exc}`")
             return
 
-        jump_note = f"\n[Mở tin nhắn vừa gửi]({sent.jump_url})" if getattr(sent, "jump_url", None) else ""
+        jump_note = (
+            f"\n[Mở tin nhắn vừa gửi]({sent.jump_url})"
+            if getattr(sent, "jump_url", None)
+            else ""
+        )
         embed = success_embed(
             "Bot đã gửi tin nhắn",
             f"Đã phát ngôn tại <#{target_channel.id}>.{jump_note}",
@@ -149,7 +176,9 @@ class SayCommands(commands.Cog):
         if content:
             embed.add_field(name="Nội dung", value=truncate(content, 900), inline=False)
         if reply_msg_id is not None:
-            embed.add_field(name="Trả lời tin nhắn ID", value=f"`{reply_msg_id}`", inline=True)
+            embed.add_field(
+                name="Trả lời tin nhắn ID", value=f"`{reply_msg_id}`", inline=True
+            )
         if attachment is not None:
             embed.add_field(name="Tệp đính kèm", value=attachment.filename, inline=True)
 
@@ -186,7 +215,9 @@ class SayCommands(commands.Cog):
     async def say(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        message: str = commands.Param(description="Nội dung bot sẽ nói (tối đa 2000 ký tự)"),
+        message: str = commands.Param(
+            description="Nội dung bot sẽ nói (tối đa 2000 ký tự)"
+        ),
         channel: disnake.TextChannel | disnake.Thread | None = commands.Param(
             default=None,
             description="Kênh hoặc Thread muốn gửi (mặc định: kênh hiện tại)",
@@ -204,7 +235,9 @@ class SayCommands(commands.Cog):
             description="Cho phép ping @everyone / @here / Role (mặc định: Tắt để an toàn)",
         ),
     ):
-        await self._run_say(inter, message, channel, reply_to, attachment, allow_mentions)
+        await self._run_say(
+            inter, message, channel, reply_to, attachment, allow_mentions
+        )
 
 
 def setup(bot: commands.Bot):

@@ -2,7 +2,7 @@
 *Concept A (Diablo-lite) được chuyển thể theo bối cảnh Tu Tiên × Quỷ Bí, tiền tệ Shiina Coin và kiến trúc hiện có của bot.*
 
 > [!NOTE]
-> **Cơ sở chuyển thể.** Tôi đã clone và đọc repo [BakaAfk/MahihiShiina-2.0](https://github.com/BakaAfk/MahihiShiina-2.0) tại `C:\Users\LOQ\.gemini\antigravity\scratch\MahihiShiina-2.0`. Các file chính:
+> **Cơ sở chuyển thể.** Tài liệu dựa trên repo [BakaAfk/MahihiShiina-2.0](https://github.com/BakaAfk/MahihiShiina-2.0). Các file chính:
 > - `CONTEXT.md`, `ARCHITECTURE.md`, `config.py`
 > - `utils/economy_db.py`, `utils/destiny_data.py`, `utils/pathway_data.py`, `utils/ui.py`
 > - `cogs/Economy/*`, `events/economy_activity.py`
@@ -165,7 +165,7 @@ Lý do có trần và lý do không có chỉ số Né giữ nguyên như GDD v1
 
 ### 3.3 Tu Pháp (3 class)
 > [!IMPORTANT]
-> **Đã được thay thế bởi [Phụ lục v2.2 — Chiến đấu bằng Trang Bị](file:///C:/Users/LOQ/.gemini/antigravity/brain/d4ea339f-4f39-4349-ba86-f418a89bd48d/gdd_phu_luc_v22_trang_bi.md):** 6 Lưu Phái theo Kiếm Lai (yếu tố phụ, mỗi phái 1 Bản Mệnh Thần Thông), chiêu thức đến từ vũ khí (16 Chủ Khí + 8 Phụ Khí). Thể Tu / Ảnh Tu / Pháp Tu bên dưới chỉ còn là tài liệu lịch sử.
+> **Đã được thay thế bởi [Phụ lục v2.2 — Chiến đấu bằng Trang Bị](./GDD_PhuLuc_v22_TrangBi.md):** 6 Lưu Phái theo Kiếm Lai (yếu tố phụ, mỗi phái 1 Bản Mệnh Thần Thông), chiêu thức đến từ vũ khí (16 Chủ Khí + 8 Phụ Khí). Thể Tu / Ảnh Tu / Pháp Tu bên dưới chỉ còn là tài liệu lịch sử.
 Chọn lần đầu khi dùng `/nhanvat`, qua Select Menu, theo kiểu bảng chọn của `/khivan`. Đổi Tu Pháp cần **Chuyển Tu Đan** (5.000 SC ở `/shop`, cùng mức giá với *Thuốc Chuyển Đổi Con Đường*).
 
 | | 🗿 **Thể Tu** | 🌑 **Ảnh Tu** | 🔥 **Pháp Tu** |
@@ -471,7 +471,7 @@ Mọi boss có cơ chế **⚠️ Tụ Lực**: cứ hành động thứ 4, boss
 | 5 | Tuyết Viên | Tuyết Lang | Băng Linh (Làm Chậm) | Vong Linh Kỵ Sĩ |
 
 ### 6.3 Mười Yêu Vương (boss solo)
-> **Cập nhật v2.2:** cột **Công** của boss đã được chỉnh lại (tăng 3–32%) sau khi mô phỏng chiến đấu bằng trang bị. Xem [Phụ lục v2.2 §4](file:///C:/Users/LOQ/.gemini/antigravity/brain/d4ea339f-4f39-4349-ba86-f418a89bd48d/gdd_phu_luc_v22_trang_bi.md). Sinh Lực, Thủ, Tốc và cơ chế riêng của boss giữ nguyên.
+> **Cập nhật v2.2:** cột **Công** của boss đã được chỉnh lại (tăng 3–32%) sau khi mô phỏng chiến đấu bằng trang bị. Xem [Phụ lục v2.2 §4](./GDD_PhuLuc_v22_TrangBi.md). Sinh Lực, Thủ, Tốc và cơ chế riêng của boss giữ nguyên.
 Chỉ số nền giữ nguyên bản mô phỏng v1: winrate trung bình khoảng **90%** với Tiểu Yêu Vương và **75%** với Yêu Vương khi có Pháp Bảo kỳ vọng.
 | Boss | Cấp | Sinh Lực | Công | Thủ | Tốc | Cơ chế riêng | Dạy người chơi |
 |---|---|---|---|---|---|---|---|

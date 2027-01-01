@@ -8,7 +8,14 @@ from disnake.ext import commands, tasks
 import config
 from utils.audit_logger import emit_log
 from utils.data_files import load_json_file, save_json_file
-from utils.ui import Theme, format_duration, is_same_log_channel, make_embed, send_error, truncate
+from utils.ui import (
+    Theme,
+    format_duration,
+    is_same_log_channel,
+    make_embed,
+    send_error,
+    truncate,
+)
 
 
 class MuteCommands(commands.Cog):
@@ -34,7 +41,9 @@ class MuteCommands(commands.Cog):
 
     def _record_mute(self, guild_id: int, user_id: int, unmute_at: float) -> None:
         guild_key = str(guild_id)
-        if guild_key not in self.active_mutes or not isinstance(self.active_mutes[guild_key], dict):
+        if guild_key not in self.active_mutes or not isinstance(
+            self.active_mutes[guild_key], dict
+        ):
             self.active_mutes[guild_key] = {}
         self.active_mutes[guild_key][str(user_id)] = unmute_at
         self._save_mutes()
@@ -66,7 +75,11 @@ class MuteCommands(commands.Cog):
                 author=member,
                 thumbnail=member.display_avatar.url,
             )
-            embed.add_field(name="Thực hiện bởi", value=self.bot.user.mention if self.bot.user else "Bot", inline=True)
+            embed.add_field(
+                name="Thực hiện bởi",
+                value=self.bot.user.mention if self.bot.user else "Bot",
+                inline=True,
+            )
             embed.add_field(name="Lý do", value="Hết thời gian cấm chat", inline=True)
             await emit_log(
                 self.bot,
@@ -109,17 +122,28 @@ class MuteCommands(commands.Cog):
         self,
         inter: disnake.ApplicationCommandInteraction,
         user: disnake.Member = commands.Param(description="Thành viên cần cấm chat"),
-        duration: int = commands.Param(name="time", description="Thời gian mute (giây)", ge=1),
+        duration: int = commands.Param(
+            name="time", description="Thời gian mute (giây)", ge=1
+        ),
         reason: str = commands.Param(description="Lý do cấm chat"),
     ):
-        muted_role = inter.guild.get_role(config.MUTED_ROLE_ID)
+        guild = inter.guild
+        if guild is None:
+            await send_error(inter, "Lệnh chỉ hoạt động trong server.")
+            return
+
+        muted_role = guild.get_role(config.MUTED_ROLE_ID)
         if not muted_role:
-            await send_error(inter, "Chưa cấu hình role mute. Dùng `/config role muted_role` để thiết lập.", title="Thiếu cấu hình")
+            await send_error(
+                inter,
+                "Chưa cấu hình role mute. Dùng `/config role muted_role` để thiết lập.",
+                title="Thiếu cấu hình",
+            )
             return
 
         await user.add_roles(muted_role, reason=reason)
         unmute_at = time.time() + duration
-        self._record_mute(inter.guild.id, user.id, unmute_at)
+        self._record_mute(guild.id, user.id, unmute_at)
 
         embed = make_embed(
             title="Đã Cấm Chat Thành Viên",
@@ -142,7 +166,7 @@ class MuteCommands(commands.Cog):
         same_ch = is_same_log_channel(inter, config.LOG_CHANNEL_ID)
         await emit_log(
             self.bot,
-            guild_id=inter.guild.id,
+            guild_id=guild.id,
             category="moderation",
             action="mute",
             level="warn",
@@ -158,19 +182,27 @@ class MuteCommands(commands.Cog):
         )
 
         if duration <= 300:
+
             async def _unmute_soon():
                 await asyncio.sleep(duration)
-                guild_mutes = self.active_mutes.get(str(inter.guild.id), {})
-                if str(user.id) in guild_mutes and guild_mutes[str(user.id)] <= time.time() + 1:
-                    self._remove_mute_record(inter.guild.id, user.id)
-                    await self._auto_unmute(inter.guild, user.id)
+                guild_mutes = self.active_mutes.get(str(guild.id), {})
+                if (
+                    str(user.id) in guild_mutes
+                    and guild_mutes[str(user.id)] <= time.time() + 1
+                ):
+                    self._remove_mute_record(guild.id, user.id)
+                    await self._auto_unmute(guild, user.id)
 
             asyncio.create_task(_unmute_soon())
 
     @mute.error
     async def mute_error(self, inter: disnake.ApplicationCommandInteraction, error):
         if isinstance(error, commands.MissingPermissions):
-            await send_error(inter, "Bạn cần quyền `Mute Members` để sử dụng lệnh này.", title="Thiếu quyền hạn")
+            await send_error(
+                inter,
+                "Bạn cần quyền `Mute Members` để sử dụng lệnh này.",
+                title="Thiếu quyền hạn",
+            )
         else:
             await send_error(inter, f"Không thể cấm chat thành viên: `{error}`")
 
@@ -181,13 +213,18 @@ class MuteCommands(commands.Cog):
         inter: disnake.ApplicationCommandInteraction,
         user: disnake.Member = commands.Param(description="Thành viên cần gỡ cấm chat"),
     ):
-        muted_role = inter.guild.get_role(config.MUTED_ROLE_ID)
+        guild = inter.guild
+        if guild is None:
+            await send_error(inter, "Lệnh chỉ hoạt động trong server.")
+            return
+
+        muted_role = guild.get_role(config.MUTED_ROLE_ID)
         if not muted_role:
             await send_error(inter, "Chưa cấu hình role mute.", title="Thiếu cấu hình")
             return
 
         await user.remove_roles(muted_role, reason=f"Unmuted by {inter.author}")
-        self._remove_mute_record(inter.guild.id, user.id)
+        self._remove_mute_record(guild.id, user.id)
 
         embed = make_embed(
             title="Đã Gỡ Cấm Chat",
@@ -204,7 +241,7 @@ class MuteCommands(commands.Cog):
         same_ch = is_same_log_channel(inter, config.LOG_CHANNEL_ID)
         await emit_log(
             self.bot,
-            guild_id=inter.guild.id,
+            guild_id=guild.id,
             category="moderation",
             action="unmute",
             level="info",
@@ -221,7 +258,11 @@ class MuteCommands(commands.Cog):
     @unmute.error
     async def unmute_error(self, inter: disnake.ApplicationCommandInteraction, error):
         if isinstance(error, commands.MissingPermissions):
-            await send_error(inter, "Bạn cần quyền `Mute Members` để sử dụng lệnh này.", title="Thiếu quyền hạn")
+            await send_error(
+                inter,
+                "Bạn cần quyền `Mute Members` để sử dụng lệnh này.",
+                title="Thiếu quyền hạn",
+            )
         else:
             await send_error(inter, f"Không thể gỡ cấm chat: `{error}`")
 

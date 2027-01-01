@@ -1,6 +1,6 @@
 import json
-from pathlib import Path
 import time
+from pathlib import Path
 
 import disnake
 from disnake.ext import commands, tasks
@@ -32,7 +32,9 @@ class WispbyteReminder(commands.Cog):
             try:
                 with self.state_file.open("r", encoding="utf-8") as file:
                     data = json.load(file)
-                if isinstance(data, dict) and isinstance(data.get("last_checkin"), (int, float)):
+                if isinstance(data, dict) and isinstance(
+                    data.get("last_checkin"), (int, float)
+                ):
                     return {
                         "last_checkin": float(data["last_checkin"]),
                         "last_reminded": (
@@ -85,12 +87,18 @@ class WispbyteReminder(commands.Cog):
             ),
             color=Theme.WARNING,
         )
-        embed.add_field(name="Mốc tự dừng (14 ngày)", value=f"<t:{deadline}:F>\n(<t:{deadline}:R>)", inline=False)
+        embed.add_field(
+            name="Mốc tự dừng (14 ngày)",
+            value=f"<t:{deadline}:F>\n(<t:{deadline}:R>)",
+            inline=False,
+        )
         return embed
 
     async def _send_owner_reminder(self, now: float) -> bool:
         try:
-            owner = self.bot.get_user(config.OWNER_ID) or await self.bot.fetch_user(config.OWNER_ID)
+            owner = self.bot.get_user(config.OWNER_ID) or await self.bot.fetch_user(
+                config.OWNER_ID
+            )
             if not owner:
                 return False
             await owner.send(
@@ -127,7 +135,9 @@ class WispbyteReminder(commands.Cog):
         if inter.component.custom_id != CHECKIN_BUTTON_ID:
             return
         if inter.author.id != config.OWNER_ID:
-            await send_error(inter, "Chỉ Owner mới có thể xác nhận check-in.", title="Không có quyền")
+            await send_error(
+                inter, "Chỉ Owner mới có thể xác nhận check-in.", title="Không có quyền"
+            )
             return
 
         now = time.time()
@@ -156,7 +166,9 @@ class WispbyteReminder(commands.Cog):
         ),
     ):
         if inter.author.id != config.OWNER_ID:
-            await send_error(inter, "Chỉ Owner mới có thể sử dụng lệnh này.", title="Không có quyền")
+            await send_error(
+                inter, "Chỉ Owner mới có thể sử dụng lệnh này.", title="Không có quyền"
+            )
             return
 
         now = time.time()
@@ -179,7 +191,11 @@ class WispbyteReminder(commands.Cog):
             await inter.response.defer(ephemeral=True)
             ok = await self._send_owner_reminder(now)
             embed = (
-                success_embed("Đã gửi DM thử nghiệm", "Hãy kiểm tra hộp thư DM từ bot.", requester=inter.author)
+                success_embed(
+                    "Đã gửi DM thử nghiệm",
+                    "Hãy kiểm tra hộp thư DM từ bot.",
+                    requester=inter.author,
+                )
                 if ok
                 else make_embed(
                     title="Không thể gửi DM",
@@ -198,9 +214,19 @@ class WispbyteReminder(commands.Cog):
             color=Theme.INFO,
             requester=inter.author,
         )
-        embed.add_field(name="Check-in gần nhất", value=f"<t:{int(last_checkin)}:F>", inline=False)
-        embed.add_field(name="Nhắc kế tiếp (12 ngày)", value=f"<t:{next_remind}:F>\n(<t:{next_remind}:R>)", inline=True)
-        embed.add_field(name="Hạn 14 ngày Wispbyte", value=f"<t:{deadline}:F>\n(<t:{deadline}:R>)", inline=True)
+        embed.add_field(
+            name="Check-in gần nhất", value=f"<t:{int(last_checkin)}:F>", inline=False
+        )
+        embed.add_field(
+            name="Nhắc kế tiếp (12 ngày)",
+            value=f"<t:{next_remind}:F>\n(<t:{next_remind}:R>)",
+            inline=True,
+        )
+        embed.add_field(
+            name="Hạn 14 ngày Wispbyte",
+            value=f"<t:{deadline}:F>\n(<t:{deadline}:R>)",
+            inline=True,
+        )
         await inter.response.send_message(embed=embed, ephemeral=True)
 
 

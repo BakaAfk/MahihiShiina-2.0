@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import disnake
 from disnake.ext import commands, tasks
@@ -54,16 +54,25 @@ class ServerLogger(commands.Cog):
         if first.guild is None or config.is_log_exempt_channel(first.channel.id):
             return
 
-        authors = sorted({m.author.display_name for m in messages if m.author and not m.author.bot})
-        sample_authors = ", ".join(authors[:8]) + (f" (+{len(authors) - 8})" if len(authors) > 8 else "")
+        authors = sorted(
+            {m.author.display_name for m in messages if m.author and not m.author.bot}
+        )
+        sample_authors = ", ".join(authors[:8]) + (
+            f" (+{len(authors) - 8})" if len(authors) > 8 else ""
+        )
+        channel_mention = getattr(first.channel, "mention", f"<#{first.channel.id}>")
         embed = make_embed(
             title="Xóa tin nhắn hàng loạt (Bulk Delete)",
-            description=f"**{len(messages)}** tin nhắn đã bị xóa cùng lúc tại {first.channel.mention}.",
+            description=f"**{len(messages)}** tin nhắn đã bị xóa cùng lúc tại {channel_mention}.",
             color=Theme.WARNING,
             footer=f"Channel ID: {first.channel.id}",
         )
         if sample_authors:
-            embed.add_field(name="Tác giả liên quan", value=truncate(sample_authors, 1000), inline=False)
+            embed.add_field(
+                name="Tác giả liên quan",
+                value=truncate(sample_authors, 1000),
+                inline=False,
+            )
 
         await emit_log(
             self.bot,
@@ -89,7 +98,7 @@ class ServerLogger(commands.Cog):
     async def on_member_join(self, member: disnake.Member):
         if member.guild is None or member.bot:
             return
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         age_days = max(0, (now - member.created_at).days)
         is_new_acc = age_days < 7
 
@@ -101,8 +110,16 @@ class ServerLogger(commands.Cog):
             thumbnail=member.display_avatar.url,
             footer=f"Tổng thành viên: {member.guild.member_count}",
         )
-        embed.add_field(name="Tuổi tài khoản", value=f"**{age_days}** ngày" + (" (Tài khoản mới)" if is_new_acc else ""), inline=True)
-        embed.add_field(name="Ngày tạo", value=f"<t:{int(member.created_at.timestamp())}:R>", inline=True)
+        embed.add_field(
+            name="Tuổi tài khoản",
+            value=f"**{age_days}** ngày" + (" (Tài khoản mới)" if is_new_acc else ""),
+            inline=True,
+        )
+        embed.add_field(
+            name="Ngày tạo",
+            value=f"<t:{int(member.created_at.timestamp())}:R>",
+            inline=True,
+        )
 
         await emit_log(
             self.bot,
@@ -128,7 +145,11 @@ class ServerLogger(commands.Cog):
         if member.guild is None or member.bot:
             return
         roles = [r.name for r in member.roles if not r.is_default()]
-        days_in = max(0, (datetime.now(timezone.utc) - member.joined_at).days) if member.joined_at else 0
+        days_in = (
+            max(0, (datetime.now(UTC) - member.joined_at).days)
+            if member.joined_at
+            else 0
+        )
 
         embed = make_embed(
             title="Thành viên rời server",
@@ -138,9 +159,15 @@ class ServerLogger(commands.Cog):
             thumbnail=member.display_avatar.url,
             footer=f"Còn lại: {member.guild.member_count} thành viên",
         )
-        embed.add_field(name="Thời gian gắn bó", value=f"**{days_in}** ngày", inline=True)
+        embed.add_field(
+            name="Thời gian gắn bó", value=f"**{days_in}** ngày", inline=True
+        )
         if roles:
-            embed.add_field(name="Roles trước khi rời", value=truncate(", ".join(roles), 1000), inline=False)
+            embed.add_field(
+                name="Roles trước khi rời",
+                value=truncate(", ".join(roles), 1000),
+                inline=False,
+            )
 
         await emit_log(
             self.bot,
@@ -169,14 +196,21 @@ class ServerLogger(commands.Cog):
         try:
             async for entry in guild.audit_logs(limit=3, action=action):
                 if entry.target and entry.target.id == target_id:
-                    return entry.user, entry.reason
+                    actor = (
+                        entry.user if isinstance(entry.user, disnake.abc.User) else None
+                    )
+                    return actor, entry.reason
         except (disnake.Forbidden, disnake.HTTPException):
             pass
         return None, None
 
     @commands.Cog.listener()
-    async def on_member_ban(self, guild: disnake.Guild, user: disnake.User | disnake.Member):
-        actor, reason = await self._find_recent_audit_actor(guild, user.id, disnake.AuditLogAction.ban)
+    async def on_member_ban(
+        self, guild: disnake.Guild, user: disnake.User | disnake.Member
+    ):
+        actor, reason = await self._find_recent_audit_actor(
+            guild, user.id, disnake.AuditLogAction.ban
+        )
 
         # Avoid duplicate Discord embed if banned by the bot's own /ban command (which already sends an embed)
         by_self = bool(actor and self.bot.user and actor.id == self.bot.user.id)
@@ -189,7 +223,8 @@ class ServerLogger(commands.Cog):
             actor=actor,
             target=user,
             title="Thành viên bị Ban",
-            summary=f"{user} ({user.id}) bị ban khỏi server." + (f" Lý do: {reason}" if reason else ""),
+            summary=f"{user} ({user.id}) bị ban khỏi server."
+            + (f" Lý do: {reason}" if reason else ""),
             details={"reason": reason or "Không rõ", "via_bot_command": by_self},
             send_to_discord=not by_self,
             respect_ignore_user=False,
@@ -197,7 +232,9 @@ class ServerLogger(commands.Cog):
 
     @commands.Cog.listener()
     async def on_member_unban(self, guild: disnake.Guild, user: disnake.User):
-        actor, reason = await self._find_recent_audit_actor(guild, user.id, disnake.AuditLogAction.unban)
+        actor, reason = await self._find_recent_audit_actor(
+            guild, user.id, disnake.AuditLogAction.unban
+        )
 
         by_self = bool(actor and self.bot.user and actor.id == self.bot.user.id)
         await emit_log(
@@ -238,7 +275,10 @@ class ServerLogger(commands.Cog):
                 channel=after.channel,
                 title="Tham gia Voice",
                 summary=f"{member.display_name} vào phòng voice #{after.channel.name}",
-                details={"channel_id": str(after.channel.id), "channel_name": after.channel.name},
+                details={
+                    "channel_id": str(after.channel.id),
+                    "channel_name": after.channel.name,
+                },
                 send_to_discord=False,  # Lưu DB đầy đủ, không spam kênh log Discord trừ khi cần
             )
         elif before.channel is not None and after.channel is None:
@@ -252,10 +292,17 @@ class ServerLogger(commands.Cog):
                 channel=before.channel,
                 title="Rời Voice",
                 summary=f"{member.display_name} rời phòng voice #{before.channel.name}",
-                details={"channel_id": str(before.channel.id), "channel_name": before.channel.name},
+                details={
+                    "channel_id": str(before.channel.id),
+                    "channel_name": before.channel.name,
+                },
                 send_to_discord=False,
             )
-        elif before.channel is not None and after.channel is not None and before.channel.id != after.channel.id:
+        elif (
+            before.channel is not None
+            and after.channel is not None
+            and before.channel.id != after.channel.id
+        ):
             await emit_log(
                 self.bot,
                 guild_id=member.guild.id,
@@ -310,7 +357,10 @@ class ServerLogger(commands.Cog):
             channel=channel,
             title="Tạo kênh mới",
             summary=f"Đã tạo kênh #{channel.name} ({channel.type})",
-            details={"channel_type": str(channel.type), "category": channel.category.name if channel.category else None},
+            details={
+                "channel_type": str(channel.type),
+                "category": channel.category.name if channel.category else None,
+            },
             respect_ignore_user=False,
         )
 
@@ -333,11 +383,19 @@ class ServerLogger(commands.Cog):
         )
 
     @commands.Cog.listener()
-    async def on_guild_channel_update(self, before: disnake.abc.GuildChannel, after: disnake.abc.GuildChannel):
+    async def on_guild_channel_update(
+        self, before: disnake.abc.GuildChannel, after: disnake.abc.GuildChannel
+    ):
         if config.is_log_exempt_channel(after.id):
             return
         # Skip automated member-counter channel renames to avoid flooding logs
-        counter_ids = set(int(v) for v in (config.get_setting("MEMBER_COUNTER_CHANNEL_IDS", {}) or {}).values() if v)
+        counter_ids = {
+            int(v)
+            for v in (
+                config.get_setting("MEMBER_COUNTER_CHANNEL_IDS", {}) or {}
+            ).values()
+            if v
+        }
         if after.id in counter_ids:
             return
         if before.name != after.name:
@@ -364,7 +422,11 @@ class ServerLogger(commands.Cog):
             level="info",
             title="Tạo Role mới",
             summary=f"Đã tạo role @{role.name} ({role.id})",
-            details={"role_id": str(role.id), "role_name": role.name, "color": str(role.color)},
+            details={
+                "role_id": str(role.id),
+                "role_name": role.name,
+                "color": str(role.color),
+            },
             respect_ignore_user=False,
         )
 
@@ -413,9 +475,18 @@ class ServerLogger(commands.Cog):
     # --- Slash Command Error Logging ---
 
     @commands.Cog.listener()
-    async def on_slash_command_error(self, inter: disnake.ApplicationCommandInteraction, error: Exception):
+    async def on_slash_command_error(
+        self, inter: disnake.ApplicationCommandInteraction, error: Exception
+    ):
         # Ignore common permission/check errors handled locally
-        if isinstance(error, (commands.MissingPermissions, commands.CommandOnCooldown, commands.CheckFailure)):
+        if isinstance(
+            error,
+            (
+                commands.MissingPermissions,
+                commands.CommandOnCooldown,
+                commands.CheckFailure,
+            ),
+        ):
             return
         cmd_name = getattr(inter.application_command, "qualified_name", "unknown")
         await emit_log(
@@ -429,7 +500,11 @@ class ServerLogger(commands.Cog):
             channel=inter.channel,
             title=f"Lỗi lệnh /{cmd_name}",
             summary=f"{type(error).__name__}: {error}",
-            details={"command": cmd_name, "error_type": type(error).__name__, "error": str(error)},
+            details={
+                "command": cmd_name,
+                "error_type": type(error).__name__,
+                "error": str(error),
+            },
             send_to_discord=False,
             respect_ignore_user=False,
         )

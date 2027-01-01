@@ -1,5 +1,5 @@
 # ⚔️ Phụ lục GDD v2.2 — Chiến đấu bằng Trang Bị, 6 Lưu Phái & Bản Mệnh Thần Thông
-*Thay thế hoàn toàn Phụ lục v2.1. Bổ sung cho [GDD Trấn Yêu Tháp](file:///C:/Users/LOQ/.gemini/antigravity/brain/d4ea339f-4f39-4349-ba86-f418a89bd48d/gdd_mahihi_tran_yeu_thap.md).*
+*Thay thế hoàn toàn Phụ lục v2.1. Bổ sung cho [GDD Trấn Yêu Tháp](./GDD_TranYeuThap.md).*
 
 > [!IMPORTANT]
 > **Thay đổi so với v2.1:**
@@ -173,7 +173,7 @@ Hai Pháp Bảo Đỏ không phải binh khí (**Thời Không Giới Chỉ**, *
 
 ## 4. Mô phỏng lại cân bằng boss
 
-**Phương pháp:** script [sim_v22.mjs](file:///C:/Users/LOQ/.gemini/antigravity/brain/d4ea339f-4f39-4349-ba86-f418a89bd48d/scratch/sim_v22.mjs) mô phỏng **12 build** (6 Lưu Phái × 2 bộ vũ khí) với trang bị kỳ vọng, mỗi boss **800–1.500 trận/build**. Sau đó dò nhị phân **Công của từng boss** để winrate trung bình đạt **90%** (Tiểu Yêu Vương) / **75%** (Yêu Vương). Sinh Lực, Thủ và Tốc của boss giữ nguyên v1.
+**Phương pháp:** script [sim_v22.mjs](./sim_v22.mjs) mô phỏng **12 build** (6 Lưu Phái × 2 bộ vũ khí) với trang bị kỳ vọng, mỗi boss **800–1.500 trận/build**. Sau đó dò nhị phân **Công của từng boss** để winrate trung bình đạt **90%** (Tiểu Yêu Vương) / **75%** (Yêu Vương). Sinh Lực, Thủ và Tốc của boss giữ nguyên v1.
 
 **12 build đã mô phỏng:**
 1. Kiếm Tu + Trường Kiếm + Hồ Lô

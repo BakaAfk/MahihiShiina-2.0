@@ -17,6 +17,9 @@ class SetNickname(commands.Cog):
         user: disnake.Member | None,
     ):
         target = user or inter.author
+        if not isinstance(target, disnake.Member):
+            await send_error(inter, "Lệnh chỉ hoạt động trong server.")
+            return
         old_nick = target.display_name
         await target.edit(nick=nickname)
 
@@ -35,15 +38,23 @@ class SetNickname(commands.Cog):
     async def setnick(
         self,
         inter: disnake.ApplicationCommandInteraction,
-        nickname: str = commands.Param(description="Nickname mới (tối đa 32 ký tự)", max_length=32),
-        user: disnake.Member = commands.Param(default=None, description="Thành viên cần đổi nickname"),
+        nickname: str = commands.Param(
+            description="Nickname mới (tối đa 32 ký tự)", max_length=32
+        ),
+        user: disnake.Member = commands.Param(
+            default=None, description="Thành viên cần đổi nickname"
+        ),
     ):
         await self._run_setnick(inter, nickname, user)
 
     @setnick.error
     async def setnick_error(self, inter: disnake.ApplicationCommandInteraction, error):
         if isinstance(error, commands.MissingPermissions):
-            await send_error(inter, "Bạn cần quyền `Manage Nicknames` để sử dụng lệnh này.", title="Thiếu quyền hạn")
+            await send_error(
+                inter,
+                "Bạn cần quyền `Manage Nicknames` để sử dụng lệnh này.",
+                title="Thiếu quyền hạn",
+            )
         else:
             await send_error(inter, f"Không thể đổi nickname: `{error}`")
 

@@ -12,10 +12,15 @@ class MemberCounter(commands.Cog):
 
     async def _rename_if_changed(self, channel_id: int, new_name: str) -> None:
         channel = self.bot.get_channel(channel_id)
-        if channel is None or channel.name == new_name:
+        edit_fn = getattr(channel, "edit", None)
+        if (
+            channel is None
+            or getattr(channel, "name", None) == new_name
+            or not callable(edit_fn)
+        ):
             return
         try:
-            await channel.edit(name=new_name)
+            await edit_fn(name=new_name)
         except (disnake.Forbidden, disnake.HTTPException) as exc:
             print(f"[MemberCounter] Không thể đổi tên kênh {channel_id}: {exc}")
 
@@ -47,10 +52,18 @@ class MemberCounter(commands.Cog):
                 dnd_count += 1
 
         ids = config.MEMBER_COUNTER_CHANNEL_IDS
-        await self._rename_if_changed(ids["online"], f"🟢・Online: {online_count} / {total_count}")
-        await self._rename_if_changed(ids["offline"], f"⚫・Offline: {offline_count} / {total_count}")
-        await self._rename_if_changed(ids["idle"], f"🌙・Idle: {idle_count} / {total_count}")
-        await self._rename_if_changed(ids["dnd"], f"🔴・DND: {dnd_count} / {total_count}")
+        await self._rename_if_changed(
+            ids["online"], f"🟢・Online: {online_count} / {total_count}"
+        )
+        await self._rename_if_changed(
+            ids["offline"], f"⚫・Offline: {offline_count} / {total_count}"
+        )
+        await self._rename_if_changed(
+            ids["idle"], f"🌙・Idle: {idle_count} / {total_count}"
+        )
+        await self._rename_if_changed(
+            ids["dnd"], f"🔴・DND: {dnd_count} / {total_count}"
+        )
 
     @count_members.before_loop
     async def before_count_members(self):

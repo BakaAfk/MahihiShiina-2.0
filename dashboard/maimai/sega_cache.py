@@ -68,13 +68,15 @@ def save_cache(cache_key: str, payload: dict[str, Any]) -> dict[str, Any]:
 
 def make_play_signature(rec: dict[str, Any]) -> str:
     """Unique fingerprint for a playlog entry in /record/ used as cache watermark."""
-    return "|".join([
-        str(rec.get("playDate") or "").strip(),
-        str(rec.get("title") or "").strip(),
-        str(rec.get("type") or "dx").strip().lower(),
-        str(rec.get("difficulty") or "master").strip().lower(),
-        f"{float(rec.get('achievementRate') or 0.0):.4f}",
-    ])
+    return "|".join(
+        [
+            str(rec.get("playDate") or "").strip(),
+            str(rec.get("title") or "").strip(),
+            str(rec.get("type") or "dx").strip().lower(),
+            str(rec.get("difficulty") or "master").strip().lower(),
+            f"{float(rec.get('achievementRate') or 0.0):.4f}",
+        ]
+    )
 
 
 def extract_new_plays_until_watermark(
@@ -128,23 +130,27 @@ def prepend_recent_history(
 def list_cached_profiles() -> list[dict[str, Any]]:
     """Return lightweight metadata for all locally cached SEGA profiles."""
     out = []
-    for p in sorted(CACHE_DIR.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True):
+    for p in sorted(
+        CACHE_DIR.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True
+    ):
         try:
             with open(p, "r", encoding="utf-8") as f:
                 d = json.load(f)
             prof = d.get("profile") or {}
-            out.append({
-                "cacheKey": d.get("cacheKey", p.stem),
-                "server": d.get("server", "intl"),
-                "playerName": prof.get("playerName") or "maimai Player",
-                "displayedRating": prof.get("displayedRating"),
-                "b50Count": len(d.get("b50Records") or []),
-                "allCount": len(d.get("allRecords") or []),
-                "recentCount": len(d.get("recentRecords") or []),
-                "latestPlayDate": d.get("latestPlayDate", ""),
-                "cachedAt": d.get("cachedAt", ""),
-                "fullSyncAt": d.get("fullSyncAt", ""),
-            })
+            out.append(
+                {
+                    "cacheKey": d.get("cacheKey", p.stem),
+                    "server": d.get("server", "intl"),
+                    "playerName": prof.get("playerName") or "maimai Player",
+                    "displayedRating": prof.get("displayedRating"),
+                    "b50Count": len(d.get("b50Records") or []),
+                    "allCount": len(d.get("allRecords") or []),
+                    "recentCount": len(d.get("recentRecords") or []),
+                    "latestPlayDate": d.get("latestPlayDate", ""),
+                    "cachedAt": d.get("cachedAt", ""),
+                    "fullSyncAt": d.get("fullSyncAt", ""),
+                }
+            )
         except Exception:
             continue
     return out
@@ -158,7 +164,9 @@ def delete_cache(cache_key: str) -> bool:
     return False
 
 
-def merge_records(existing: list[dict[str, Any]], incoming: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def merge_records(
+    existing: list[dict[str, Any]], incoming: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
     """
     Merge incoming scores (e.g. from /record/ recent 50 plays) into cached allRecords,
     keeping highest achievementRate and best FC/FS badge per (title, type, difficulty).
@@ -166,39 +174,45 @@ def merge_records(existing: list[dict[str, Any]], incoming: list[dict[str, Any]]
     fc_rank = {None: 0, "FC": 1, "FC+": 2, "AP": 3, "AP+": 4}
     fs_rank = {None: 0, "FS": 1, "FS+": 2, "FDX": 3, "FDX+": 4}
 
-    by_key: dict[str, dict[str, Any]] = {}
-    for rec in existing:
-        k = f"{rec.get('title','')}|{rec.get('type','dx')}|{rec.get('difficulty','master')}"
-        by_key[k] = dict(rec)
+    def record_key(record: dict[str, Any]) -> str:
+        return f"{record.get('title', '')}|{record.get('type', 'dx')}|{record.get('difficulty', 'master')}"
 
-    for rec in incoming:
-        k = f"{rec.get('title','')}|{rec.get('type','dx')}|{rec.get('difficulty','master')}"
-        prev = by_key.get(k)
-        if prev is None:
-            by_key[k] = dict(rec)
-        else:
-            if float(rec.get("achievementRate", 0)) > float(prev.get("achievementRate", 0)):
-                prev["achievementRate"] = rec["achievementRate"]
-            if fc_rank.get(rec.get("fc"), 0) > fc_rank.get(prev.get("fc"), 0):
-                prev["fc"] = rec.get("fc")
-            if fs_rank.get(rec.get("fs"), 0) > fs_rank.get(prev.get("fs"), 0):
-                prev["fs"] = rec.get("fs")
-            if rec.get("dxScore") is not None:
-                if prev.get("dxScore") is None or int(rec["dxScore"]) > int(prev["dxScore"]):
-                    prev["dxScore"] = rec["dxScore"]
-                    prev["dxScoreMax"] = rec.get("dxScoreMax")
+    by_key = {record_key(record): dict(record) for record in existing}
+    for record in incoming:
+        key = record_key(record)
+        best = by_key.get(key)
+        if best is None:
+            by_key[key] = dict(record)
+            continue
+
+        if float(record.get("achievementRate", 0)) > float(
+            best.get("achievementRate", 0)
+        ):
+            best["achievementRate"] = record["achievementRate"]
+        for badge, ranks in (("fc", fc_rank), ("fs", fs_rank)):
+            if ranks.get(record.get(badge), 0) > ranks.get(best.get(badge), 0):
+                best[badge] = record.get(badge)
+        if record.get("dxScore") is not None and (
+            best.get("dxScore") is None or int(record["dxScore"]) > int(best["dxScore"])
+        ):
+            best["dxScore"] = record["dxScore"]
+            best["dxScoreMax"] = record.get("dxScoreMax")
     return list(by_key.values())
 
 
 # ── In-memory ephemeral session store (RAM only, 30-min TTL) ──────────────────
 def _prune_sessions():
     now = time.time()
-    expired = [k for k, v in _SESSIONS.items() if now - v["createdAt"] > SESSION_TTL_SECONDS]
+    expired = [
+        k for k, v in _SESSIONS.items() if now - v["createdAt"] > SESSION_TTL_SECONDS
+    ]
     for k in expired:
         _SESSIONS.pop(k, None)
 
 
-def create_session(server: str, cookies: dict[str, str], cache_key: str, player_name: str = "") -> str:
+def create_session(
+    server: str, cookies: dict[str, str], cache_key: str, player_name: str = ""
+) -> str:
     _prune_sessions()
     sid = secrets.token_urlsafe(18)
     _SESSIONS[sid] = {

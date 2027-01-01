@@ -1,8 +1,8 @@
 import time
 
 import disnake
-from disnake.ext import commands
 import psutil
+from disnake.ext import commands
 
 from utils.ui import Theme, format_duration, make_embed, progress_bar
 
@@ -20,7 +20,9 @@ class Stat(commands.Cog):
         ram_total = mem.total / 1048576
 
         start_time = getattr(self.bot, "start_time", None)
-        uptime_text = format_duration(time.time() - start_time) if start_time else "Không rõ"
+        uptime_text = (
+            format_duration(time.time() - start_time) if start_time else "Không rõ"
+        )
         ws_ms = round(self.bot.latency * 1000)
 
         peak = max(cpu, mem.percent)
@@ -57,7 +59,9 @@ class Stat(commands.Cog):
         )
         await inter.response.send_message(embed=embed)
 
-    @commands.slash_command(name="load", description="Kiểm tra hiệu năng và trạng thái của bot")
+    @commands.slash_command(
+        name="load", description="Kiểm tra hiệu năng và trạng thái của bot"
+    )
     async def load(self, inter: disnake.ApplicationCommandInteraction):
         await self._run_load(inter)
 
